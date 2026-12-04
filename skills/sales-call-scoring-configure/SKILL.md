@@ -1,12 +1,11 @@
 ---
 name: sales-call-scoring-configure
-description: "Configure, set up, or repair AI Call Scoring (a.k.a. Call Coaching / Coaching Competencies) on an ECI-enabled Salesforce org. Flips ECICallScoringEnabled via SOAP Metadata API, enables Einstein Generative AI Platform if off, and manages Coaching Competency records (EnablementCompetencyDef Tooling API): install the 6 OOTB set, the 7 Momentum best-practice prompts, or conversationally author/edit/activate/deactivate custom competencies (8-active + 16000/255-char caps). TRIGGER when: user wants to turn on AI Call Scoring or Call Coaching, install OOTB or best-practice competencies, create/edit custom competencies, re-enable after sandbox refresh, or verify/repair partial Call Coaching setup on a 68+ ECI org. DO NOT TRIGGER when: no ECI license (direct to Agentforce for Sales), user wants to enable ECI/Momentum themselves (out of scope — Setup), Pipeline Management (use sales-agentforce-pipeline-management-configure), or custom agent (use agentforce-generate)."
+description: "Configure, set up, or repair AI Call Scoring (a.k.a. Call Coaching / Coaching Competencies) on an ECI-enabled Salesforce org. Flips ECICallScoringEnabled via SOAP Metadata API, enables Einstein Generative AI Platform if off, and manages Coaching Competency records (EnablementCompetencyDef Tooling API): install the 6 OOTB set, the 7 Momentum best-practice prompts, or conversationally author/edit/activate/deactivate custom competencies (8-active + 16000/255-char caps). TRIGGER when: user wants to turn on AI Call Scoring or Call Coaching, install OOTB or best-practice competencies, create/edit custom competencies, re-enable after sandbox refresh, or verify/repair partial Call Coaching setup on a 68+ ECI org. DO NOT TRIGGER when: no ECI license (direct to Agentforce for Sales), user wants to enable ECI/Momentum themselves (out of scope — Setup), or custom agent (use agentforce-generate)."
 metadata:
   version: "1.0"
   domains: ["Sales"]
   minApiVersion: "68.0"
   relatedSkills:
-    - "sales-agentforce-pipeline-management-configure"
     - "agentforce-generate"
   cliTools:
     - tool: ["sf"]
@@ -193,9 +192,8 @@ Re-read `enableECICallScoring`. Require `true`. Print SOAP response on failure.
 
 - **API version is v68.0**, not v64.0. `enableECICallScoring` is not
   present in the `ConversationalIntelligenceSettings` schema at lower API
-  versions on some builds — v68 is the safe minimum. The Pipeline skill uses
-  v64 because its target field (`SalesDealAgentSettings.enableDealAgent`) is
-  present there; Call Scoring is not.
+  versions on some builds — v68 is the safe minimum. Other Sales configure skills may use
+  v64 because their target fields are present there; Call Scoring is not.
 - **Do NOT use `sf mdapi deploy`** for this pref. It has a silent failure
   mode where the CLI reports success but the pref doesn't flip. Use raw
   SOAP `updateMetadata` — the response's `<success>` boolean is authoritative.
@@ -226,8 +224,8 @@ Re-read `enableECICallScoring`. Require `true`. Print SOAP response on failure.
   transient "still finishing turning on — wait a few minutes and re-run"
   message rather than a terminal failure.
 - **Every SOAP call is bounded by a 30s timeout** (`CURL_TIMEOUT` in
-  `enable-call-scoring.sh`, matching the only existing timeout precedent in
-  this repo — the Pipeline skill's `setup-all.sh`) and classified via
+  `enable-call-scoring.sh`, matching the standard timeout pattern used in
+  other Sales configure skills) and classified via
   `shared/soap.sh`'s `parse_soap_response` into `true` / `false` /
   `AUTH_ERROR:...` / `TYPE_UNAVAILABLE:...` / `WRITE_ERROR:…` /
   `NETWORK_ERROR`. This distinguishes "org isn't licensed for this setting"
@@ -245,10 +243,8 @@ Re-read `enableECICallScoring`. Require `true`. Print SOAP response on failure.
 
 ## References
 
-- **Reference skill** (canonical single-OrgPref pattern):
-  `skills/sales-agentforce-pipeline-management-configure/`
-- **SOAP helpers**: `scripts/shared/soap.sh` (copied from the Pipeline skill —
-  `redact_token`, `parse_soap_response`)
+- **SOAP helpers**: `scripts/shared/soap.sh`
+  (`redact_token`, `parse_soap_response`)
 - **Server-side gate** (declarative access check):
   `ConversationalIntelligence.accessChecks.xml`
   — `orgHasCallScoring` = ECI arm OR River Rush arm; `orgHasECICallScoringWithAI`

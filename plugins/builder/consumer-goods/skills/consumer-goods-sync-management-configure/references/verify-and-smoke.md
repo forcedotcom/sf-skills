@@ -120,8 +120,9 @@ false "missing" hits unless the comparison is both **case-insensitive** and **na
   ```bash
   # 1) find the sfdx project root — `retrieve --output-dir` MUST resolve to a path inside it
   ROOT="$PWD"; while [ "$ROOT" != "/" ] && [ ! -f "$ROOT/sfdx-project.json" ]; do ROOT="$(dirname "$ROOT")"; done
-  WORK="$ROOT/.sync-verify-tmp"           # in-project scratch dir — NOT mktemp -d (that path is outside the project → error)
-  trap 'rm -rf "$WORK"' EXIT              # ALWAYS clean up, even on early return / failure
+  [ -f "$ROOT/sfdx-project.json" ] || { echo "ERROR: no sfdx-project.json found" >&2; exit 1; }
+  WORK=$(mktemp -d "$ROOT/.sync-verify-XXXXXX")   # unique, run-owned scratch dir created INSIDE the project (a bare `mktemp -d` lands in /var/folders → outside the project → error)
+  trap 'rm -rf "$WORK"' EXIT              # ALWAYS clean up — only ever deletes the dir this run created
   # 2) SOURCE-format retrieve (~45s here; the MDAPI --target-metadata-dir path hung >2min)
   sf project retrieve start --metadata "StaticResource:<baselineName>" \
     --target-org <org> --output-dir "$WORK"

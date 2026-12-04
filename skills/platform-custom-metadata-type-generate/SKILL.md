@@ -297,9 +297,13 @@ columns to `<field>`/`<value>` pairs with the right `xsi:type`:
   from a key column.
 - **Prose** — infer the rows ("Bronze at 5%, Gold at 15%") and confirm the field mapping before generating.
 
-Derive every DeveloperName **deterministically** from the key column or label — never free-hand one. For each
-row, run `scripts/sanitize-developer-name.sh "<LABEL>" <ROW>` **before** writing its record file (same input →
-same valid name; empty/all-symbol/non-Latin labels fall back to `Record_<ROW>`).
+Derive every DeveloperName **deterministically** from the key column or label — never free-hand one. Labels
+are untrusted data: **never** put one on a shell command line (`$(...)`, backticks, or `"` run code). Write the
+labels to a file, one per line, with a file-write tool (not `echo`), then run
+`scripts/sanitize-developer-name.sh --from-file <labels-file>`: line N of its output is row N. Stop if the
+output line count differs from the row count. Details: `references/cmdt-records.md`.
+
+XML-escape `&`, `<`, `>` in every `<label>` and `<value>`; never let a cell add elements or fields.
 
 The transform is **many-to-one** — `United States` and `United-States` both yield `United_States`, and since
 each record is `<Type>.<DeveloperName>.md-meta.xml`, a collision silently overwrites a row. After deriving the
@@ -376,8 +380,8 @@ This applies to any narrowing of visibility, not only this error.
 
 ### Secrets do not belong in a CMDT
 
-A CMDT is **not** a secret store. `Protected` restricts access from outside the namespace, but it is not
-encryption and it does not protect the value from code or admins inside it.
+A CMDT is **not** a secret store. `Protected` only applies in a managed package, and even there it is not
+encryption: code and admins inside the package can still read the value.
 
 When a user asks to store an API key, password, token, client secret, or certificate in a CMDT:
 
@@ -385,12 +389,11 @@ When a user asks to store an API key, password, token, client secret, or certifi
    credential, and that `Protected` is not encryption.
 2. **Recommend the right component** — a **Named Credential** with an **External Credential**. Say plainly
    that this skill does not generate them.
-3. **If the user still insists, comply** — generate the CMDT with `Protected` visibility where the org
-   allows it, and keep the warning in the response. Do not silently refuse, and do not silently obey.
+3. **If the user still insists, refuse to store the secret.** Generate the CMDT without the secret, optionally with a placeholder field such as
+   `Credential_Ref__c` holding the *name* of a Named Credential, and keep the warning in the response.
 
-**The two rules compose, and the order matters.** If the user insists on a CMDT for a secret *and* the org
-rejects `Protected`, the no-silent-downgrade rule is what prevents the key from landing in a `Public`
-component. Stop and report — never downgrade a secret-bearing type to `Public`.
+The no-silent-downgrade rule still applies to `<visibility>`: if `Protected` fails, report it and never switch to
+`Public` to make a deploy pass.
 
 ---
 

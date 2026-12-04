@@ -15,7 +15,7 @@ Example — a resumed setup where the org shows some features already set up and
 ```text
 Incident Management Setup (via service-itsm-agentic-setup-incident-management)
 
-Target org: <org>   (all steps below run against this org)
+All steps below run against the org.
 IT Service Enablement and Incident Management are on.
 
 Here are the features available for Incident Management. Select one or more to configure:
@@ -104,7 +104,7 @@ Example — the user stopped after the Priority Matrix and a routing address for
 Incident Management Setup — Finished
 (via service-itsm-agentic-setup-incident-management)
 
-Target org: <org>
+All steps ran against the org.
 ```
 
 | #  | Feature | Status |

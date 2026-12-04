@@ -30,10 +30,21 @@
 #   3  deploy skipped (no target org) — nothing was written
 #   4  aborted by SE (declined confirmation) — nothing was written
 
-set -uo pipefail
+# -e is on, so every command whose failure this script handles itself (to emit
+# a DEPLOY SUMMARY and a specific exit code) captures its status in the same
+# statement (`cmd && RC=0 || RC=$?`, `cmd || handler`) — a bare `cmd` followed by
+# `$?` would exit before the handler ran.
+set -euo pipefail
 
+# realpath so a symlinked invocation still finds the sibling helper script.
+SELF_DIR=$(python3 -c 'import os,sys;print(os.path.dirname(os.path.realpath(sys.argv[1])))' "${BASH_SOURCE[0]}")
 SKIP_MSG="No target org configured. Deploy skipped (nothing written)."
-SNAPSHOT_ROOT="${FSM_ROLLBACK_ROOT:-/tmp/fsm-migration/rollback}"
+# No fixed fallback path: with neither override set (e.g. FSM_WORK was not re-exported),
+# a predictable /tmp dir could be pre-created by another user. mktemp gives a private 0700 dir.
+if [[ -n "${FSM_ROLLBACK_ROOT:-}" ]]; then SNAPSHOT_ROOT="$FSM_ROLLBACK_ROOT"
+elif [[ -n "${FSM_WORK:-}" ]]; then SNAPSHOT_ROOT="$FSM_WORK/rollback"
+else SNAPSHOT_ROOT=$(mktemp -d -t fsm-rollback.XXXXXX) || { echo "ERROR: cannot create rollback dir" >&2; exit 1; }
+fi
 
 ASSUME_YES=0
 while [[ "${1:-}" == "--yes" ]]; do
@@ -65,10 +76,18 @@ for FLOW in "${FLOWS[@]}"; do
   fi
 done
 
-# API name = filename minus the .flow-meta.xml suffix.
+# API name = filename minus the .flow-meta.xml suffix. It is interpolated into
+# the snapshot SOQL below, so reject anything outside a valid Flow API name
+# (letters/digits/underscore, starting with a letter) before it can reach a query.
 API_NAMES=()
 for FLOW in "${FLOWS[@]}"; do
-  API_NAMES+=("$(basename "$FLOW" .flow-meta.xml)")
+  NAME="$(basename "$FLOW" .flow-meta.xml)"
+  if ! [[ "$NAME" =~ ^[A-Za-z][A-Za-z0-9_]*$ ]]; then
+    echo "ERROR: invalid Flow API name derived from filename: '$NAME'" >&2
+    echo "DEPLOY SUMMARY: 0 deployed, aborted (invalid flow API name)"
+    exit 1
+  fi
+  API_NAMES+=("$NAME")
 done
 
 # ── Step 1 — FR-014 rollback snapshot (READ-only, before any write) ──────────
@@ -79,7 +98,7 @@ done
 # the deploy (we never write without a snapshot in hand).
 STAMP=$(date +%Y%m%d-%H%M%S)-$$
 SNAPSHOT_DIR="$SNAPSHOT_ROOT/$STAMP"
-mkdir -p "$SNAPSHOT_DIR"
+mkdir -p "$SNAPSHOT_DIR" || { echo "ERROR: cannot create snapshot dir $SNAPSHOT_DIR" >&2; echo "DEPLOY SUMMARY: 0 deployed, aborted (snapshot failed)"; exit 1; }
 MANIFEST="$SNAPSHOT_DIR/snapshot.json"
 
 abort_snapshot() {
@@ -91,16 +110,15 @@ abort_snapshot() {
 # Build a SOQL IN-list of the target API names.
 IN_LIST=""
 for NAME in "${API_NAMES[@]}"; do
-  [[ -n "$IN_LIST" ]] && IN_LIST+=","
+  if [[ -n "$IN_LIST" ]]; then IN_LIST+=","; fi
   IN_LIST+="'$NAME'"
 done
 
 # NOTE: no `2>&1` — the CLI prints warnings (update notices, apiVersion) to
 # stderr even on success, and merging them would corrupt the JSON we parse.
 SNAP_QUERY="SELECT ApiName, Label, IsActive, ActiveVersionId, LatestVersionId FROM FlowDefinitionView WHERE ApiName IN ($IN_LIST)"
-SNAP_OUT=$(sf data query --target-org "$ALIAS" --query "$SNAP_QUERY" --json)
-SNAP_RC=$?
-[[ $SNAP_RC -ne 0 ]] && abort_snapshot "rollback snapshot query failed (sf exit $SNAP_RC)"
+SNAP_OUT=$(sf data query --target-org "$ALIAS" --query "$SNAP_QUERY" --json) && SNAP_RC=0 || SNAP_RC=$?
+[[ $SNAP_RC -eq 0 ]] || abort_snapshot "rollback snapshot query failed (sf exit $SNAP_RC)"
 
 # Render the manifest: one entry per REQUESTED flow, marking whether it already
 # existed in the org (existedBeforeDeploy) and its prior state if so. The
@@ -134,8 +152,7 @@ manifest = {"capturedAt": os.environ["STAMP"], "org": os.environ["ORG"], "flows"
 with open(os.environ["MANIFEST"], "w") as f:
     json.dump(manifest, f, indent=2)
 print(existing)
-')
-[[ $? -ne 0 ]] && abort_snapshot "rollback snapshot could not be rendered"
+') || abort_snapshot "rollback snapshot could not be rendered"
 
 NEW_COUNT=$(( ${#API_NAMES[@]} - EXISTING ))
 echo "Rollback snapshot: $MANIFEST"
@@ -164,27 +181,21 @@ fi
 # This script never deploys an Active flow. The only way a migrated flow goes
 # Active is a human clicking Activate in the org UI after validation and
 # device testing (SKILL.md Step 8) — never a flag on this script.
-WORKDIR=$(mktemp -d -t dcflow-deploy.XXXXXX)
+# A half-staged deploy copy must never reach the org, so every staging step
+# below aborts the deploy on failure rather than carrying on.
+stage_fail() { echo "ERROR: $1" >&2; echo "DEPLOY SUMMARY: 0 deployed, aborted (staging failed)"; exit 1; }
+WORKDIR=$(mktemp -d -t dcflow-deploy.XXXXXX) || stage_fail "could not create staging dir"
 trap 'rm -rf "$WORKDIR"' EXIT
-mkdir -p "$WORKDIR/force-app/main/default/flows"
+mkdir -p "$WORKDIR/force-app/main/default/flows" || stage_fail "could not create staging project"
 for FLOW in "${FLOWS[@]}"; do
   DEST="$WORKDIR/force-app/main/default/flows/$(basename "$FLOW")"
-  cp "$FLOW" "$DEST"
-  # Force <status>Draft</status> in the deploy copy. If the file has no
-  # <status> element, inject one before </Flow>. Portable across BSD/GNU sed
-  # via a Python one-liner. Source file on disk is never modified.
-  SRC="$DEST" python3 - <<'PY'
-import os, re
-p = os.environ["SRC"]
-s = open(p).read()
-if re.search(r"<status>.*?</status>", s, flags=re.S):
-    s = re.sub(r"<status>.*?</status>", "<status>Draft</status>", s, count=1, flags=re.S)
-else:
-    s = s.replace("</Flow>", "    <status>Draft</status>\n</Flow>", 1)
-open(p, "w").write(s)
-PY
+  cp "$FLOW" "$DEST" || stage_fail "could not stage $FLOW"
+  # Force <status>Draft</status> in the deploy copy (element-level, so a literal
+  # "<status>" inside a description or formula is never touched). Source file on
+  # disk is never modified.
+  python3 "$SELF_DIR/force_draft_status.py" "$DEST" || stage_fail "could not force Draft status on $FLOW"
 done
-cat > "$WORKDIR/sfdx-project.json" <<'JSON'
+cat > "$WORKDIR/sfdx-project.json" <<'JSON' || stage_fail "could not write sfdx-project.json"
 {
   "packageDirectories": [{"path": "force-app", "default": true}],
   "namespace": "",
@@ -193,14 +204,13 @@ cat > "$WORKDIR/sfdx-project.json" <<'JSON'
 }
 JSON
 
-# No `2>&1`: keep CLI stderr warnings out of the JSON we parse. Deploy errors
+# No `2>&1': keep CLI stderr warnings out of the JSON we parse. Deploy errors
 # come back through --json as componentFailures.
 OUTPUT=$(cd "$WORKDIR" && sf project deploy start \
   --source-dir "force-app/main/default/flows" \
   --target-org "$ALIAS" \
   --wait 60 \
-  --json)
-RC=$?
+  --json) && RC=0 || RC=$?
 
 # Renderer prints the human status lines to stderr and the deployed/error counts
 # ("<deployed> <errors>") on its single stdout line for the summary.

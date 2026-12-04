@@ -1,7 +1,9 @@
 ---
 name: experience-app-mcp-delivery-generate
-description: "Package and deliver an existing Salesforce hosted MCP server/App MCP for an Experience Site as an MCP configuration file or a Claude plugin repository. Discover the serving URL and External Client Application client ID, generate client configuration, optionally bundle skills in a plugin, and provide local testing and private GitHub handoff instructions. Plugin packaging supports Claude only; reject requests for Codex, ChatGPT, or other plugin platforms. Use for connecting clients and packaging delivery, not for creating or activating the Salesforce MCP server."
+description: "Package and deliver an existing Salesforce hosted MCP server/App MCP for an Experience Site as an MCP configuration file or a Claude plugin repository. Discover the serving URL and Agentic Identity agent ID (client ID), generate client configuration, optionally bundle skills in a plugin, and provide local testing and private GitHub handoff instructions. Plugin packaging supports Claude only; reject requests for Codex, ChatGPT, or other plugin platforms. Use for connecting clients and packaging delivery, not for creating or activating the Salesforce MCP server."
 metadata:
+  relatedSkills:
+  - experience-app-mcp-generate
   version: "1.0"
   minApiVersion: "68.0"
   cliTools:
@@ -18,11 +20,11 @@ metadata:
 
 # Deliver an Experience Site MCP Connection
 
-Create a standalone MCP configuration file or a local Claude plugin for an existing hosted server. This skill owns client connection discovery and ECA client-ID retrieval. It reads Salesforce configuration and creates local files; publishing requires a separate user request.
+Create a standalone MCP configuration file or a local Claude plugin for an existing hosted server. This skill owns client connection discovery and client-ID lookup. It reads Salesforce configuration and creates local files; publishing requires a separate user request.
 
 `<skill-dir>` is the absolute directory containing this `SKILL.md`. Run discovery helpers from the selected SFDX project root and write delivery files to the user's chosen destination.
 
-Reuse the org/site/server/ECA identities, exact site developer name, serving URL and validation results already established in the current context. Discover only missing, stale, conflicting or unverified facts. Ask only for choices that have not already been supplied.
+Reuse the org/site/server identities, agent ID, exact site developer name, serving URL and validation results already established in the current context. Discover only missing, stale, conflicting or unverified facts. Ask only for choices that have not already been supplied.
 
 ## Supported plugin platform
 
@@ -59,10 +61,10 @@ For a Claude plugin, load [package format and publishing](references/plugin-form
 - Where to create the plugin's GitHub repository locally: an absolute path to a **new directory**. Never assume the Salesforce project or this skill's directory is the destination.
 - Kebab-case plugin name, short purpose/description, author, and semantic version (suggest `1.0.0` for the first release). Ask for the intended private `github.com` repository owner/name and license if the user knows them; both can be skipped for local testing. Do not invent author details or choose a license for them.
 - Ask: **“Do you want to bundle any skills in this plugin?”** If yes, ask whether the user wants to include one or more existing skills, create one or more new skills, or both. For each new skill, ask for its goal, intended users, and the MCP tasks it should help with. For each existing skill, ask for the absolute folder path containing `SKILL.md`.
-- Establish the OAuth callback port choice for every plugin request. Reuse an explicitly selected port or an explicit decision to skip from this session; otherwise ask: **“Provide the callback port matching your ECA's registered callback URL, or choose to skip setting a fixed port.”** If provided, pass it as the numeric `mcp.callbackPort` (integer 1–65535); the Claude Code profile writes it as `oauth.callbackPort`. Omit the field from both the generation config and `.mcp.json` when the user skips it or cannot provide a port—do not add a default, `null`, empty string or guessed port. Note any unverified callback registration as pending; packaging does not modify the ECA.
+- Establish the OAuth callback port choice for every plugin request. Reuse an explicitly selected port or an explicit decision to skip from this session; otherwise ask: **“Provide the callback port matching your agent's managed ECA callback URL, or choose to skip setting a fixed port.”** Alternatively, with the user's approval to retrieve from the org (see step 3), read it from the helper's `callbackUrls`: the port of a localhost/loopback URL; if several ports, ask which; if none, ask or skip. If provided, pass it as the numeric `mcp.callbackPort` (integer 1–65535); the Claude Code profile writes it as `oauth.callbackPort`. Omit the field from both the generation config and `.mcp.json` when the user skips it or cannot provide a port—do not add a default, `null`, empty string or guessed port. Note any unverified callback registration as pending; packaging does not modify the agent's managed ECA.
 - Ask: **“Would you like to add a plugin icon? Provide an image file path, or skip for now.”** Reuse an image only if the user selected it for this plugin; do not reuse a removed icon or substitute Anthropic branding. Supply `iconPath` according to the reference's input requirements. Omit it when the user skips and continue with local testing.
 
-Do not repeatedly ask for permission to inspect configuration, read the selected skill, generate new local files in the chosen scope, or validate them. Resolve ambiguity and incompatible existing files before proceeding. Do not deploy or activate a server, change ECA settings or permissions, authenticate as another user, or create/push any GitHub repository as part of packaging alone.
+Do not repeatedly ask for permission to inspect configuration, read the selected skill, generate new local files in the chosen scope, or validate them. Resolve ambiguity and incompatible existing files before proceeding. Do not deploy or activate a server, change agent or managed ECA settings or permissions, authenticate as another user, or create/push any GitHub repository as part of packaging alone.
 
 ## 2. Discover and confirm the connection
 
@@ -70,9 +72,9 @@ Do not repeatedly ask for permission to inspect configuration, read the selected
 node "<skill-dir>/scripts/discover_mcp_context.mjs" <target-org-alias> [SERVER_DEV_NAME]
 ```
 
-The helper prints only selected non-secret org fields, Tooling MCP server/access records, Network sites with their developer names, and ECA names/record IDs. Use the selected site's `DeveloperName` from this output. It captures `sf org display` internally; never print its full raw response because it contains an access token. A non-empty `errors` array or `incomplete` status indicates a failed or incomplete lookup, not absence. Report which lookup failed and resolve only the missing facts.
+The helper prints only selected non-secret org fields, Tooling MCP server/access records, and Network sites with their developer names. Use the selected site's `DeveloperName` from this output. It captures `sf org display` internally; never print its full raw response because it contains an access token. A non-empty `errors` array or `incomplete` status indicates a failed or incomplete lookup, not absence. Report which lookup failed and resolve only the missing facts.
 
-Select the exact deployed server and site from those results. Confirm the selected server's activation state; if it is inactive or activation lookup failed, report readiness as pending rather than activating it. An ECA need not share the server's name, and the server inventory does not prove an ECA association. Reuse a previously selected ECA or ask the user to choose its DeveloperName from the inventory.
+Select the exact deployed server and site from those results. Confirm the selected server's activation state; if it is inactive or activation lookup failed, report readiness as pending rather than activating it.
 
 Users do not need to know the full serving URL. Reuse an authoritative HTTPS URL from the existing server setup when available. Otherwise the generator builds the URL from route components; the path depends on the org environment:
 
@@ -92,19 +94,21 @@ Pass `mcp.environment`, `mcp.domain`, `mcp.siteDeveloperName` and `mcp.mcpName` 
 
 Do not invoke business tools to determine a route. A correctly constructed URL does not prove the selected org has Experience Site MCP support enabled, its server is active, or OAuth and user access work. Record those connection checks as unverified until checked in the intended client.
 
-## 3. Retrieve the ECA client ID
+## 3. Get the agent ID (client ID)
 
-Read [ECA lookup and recovery](references/eca-consumer-key.md).
+Read [agent ID lookup](references/agent-client-id.md).
 
-If the caller already supplied a consumer key from a successful lookup in this session for the same selected org and ECA, reuse it. Otherwise run:
+The client ID is the agent ID of the agent set up in Agentic Identity. Reuse an agent ID already supplied in this session for the same org. Otherwise ask the user to set up an agent in Agentic Identity and provide its agent ID; do not say where it lives in Setup.
+
+Alternatively, look it up: ask for the agent's developer name if not known, then **ask the user for approval before retrieving anything from the org**. After approval, run:
 
 ```bash
-node "<skill-dir>/scripts/retrieve_eca_consumer_key.mjs" <target-org-alias> <ECA_DEV_NAME> --json
+node "<skill-dir>/scripts/retrieve_agent_client_id.mjs" <target-org-alias> <AGENT_DEV_NAME> --json
 ```
 
 Use the returned **`clientId`** as the public OAuth client ID in the delivery output. Never fetch a consumer secret or copy an access/refresh token.
 
-A non-zero exit means lookup/validation failed. Exit `0` with `status: not_found` proves no deployed ECA matched; `status: selection_required` lists consumer IDs/names and requires a selection. On `selection_required`, ask once which consumer to use, then rerun with its ID before `--json`. Do not guess a key or print candidate keys. Packaging does not change callback URLs, scopes, or permissions; note any needed readiness work in the generated README/handoff.
+A non-zero exit means lookup failed (including a missing consumer key when the user may lack permission to view it; then ask for the agent ID directly). Exit `0` with `status: not_found` means no component matched; `status: selection_required` lists `candidates`: ask once which to use, then rerun with that full name as the third argument. Do not guess an ID. Packaging does not change callback URLs, scopes, or permissions; note any needed readiness work in the generated README/handoff.
 
 ## 4. Deliver configuration or prepare plugin skills
 
@@ -139,4 +143,4 @@ Run `claude plugin validate <absolute-plugin-path>` after generation and after a
 
 Read the generated `README.md` and present its local testing and publication instructions to the user. Preserve its separate command blocks, safe path quoting and stop-on-error guidance. Adapt the instructions when the user's actual repository, account, version or installed CLI requires it; follow the reference for those cases. Present the launch command for the user to run, without starting an interactive Claude session automatically.
 
-Report the local folder, files, chosen site/server/ECA, final serving URL, selected authentication profile, actual validation results and unresolved routing/OAuth or licensing work. Creating a repository, uploading, tagging or submitting requires a separate user request; presenting the README's commands does not authorize executing them. Keep hosting private unless the user explicitly requests another visibility, and review directory eligibility separately. Report publication or approval only when actually completed. Make the final documentation link in the completion message [Submit your plugin](https://claude.com/docs/plugins/submit).
+Report the local folder, files, chosen site/server/agent, final serving URL, selected authentication profile, actual validation results and unresolved routing/OAuth or licensing work. Creating a repository, uploading, tagging or submitting requires a separate user request; presenting the README's commands does not authorize executing them. Keep hosting private unless the user explicitly requests another visibility, and review directory eligibility separately. Report publication or approval only when actually completed. Make the final documentation link in the completion message [Submit your plugin](https://claude.com/docs/plugins/submit).

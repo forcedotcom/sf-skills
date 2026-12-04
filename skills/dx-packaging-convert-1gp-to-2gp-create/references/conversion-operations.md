@@ -249,13 +249,41 @@ Query the 1GP packaging org through Salesforce CLI Tooling API to confirm the 03
 After released versions are known, collect the source-version choice and DX-project choice. Ask each option separately. Every option question displays its own default, and `default` applies only to that one question. Never silently reuse a DX project.
 
 - **Project:** never reuse an existing project just because one exists from a previous conversation or run. If the customer chooses the default new project, resolve and state the exact target path before `validate-project-and-namespace` runs `sf project generate`. If that path already exists, stop and ask whether to use the existing project or a different path. Never overwrite it.
-- **Patch version:** require the exact major.minor.patch value and confirm it appears in `released_versions`. Also confirm the corresponding major.minor version was converted first.
+- **Patch version:** require the exact major.minor.patch value and confirm it appears in `released_versions`. Immediately check that the corresponding converted major.minor.0 is **Released**, as described below, before asking the project question, remaining settings, or preflight confirmations. This check does not apply to the latest-major-minor choice.
+
+**Patch prerequisite (Dev Hub, read-only):**
+
+Use the already validated Dev Hub alias and source 033 package ID. Resolve the converted package on that Dev Hub:
+
+```bash
+sf data query --use-tooling-api --target-org '<devhub-alias>' \
+  --query "SELECT Id FROM Package2 WHERE ConvertedFromPackageId = '<033>'" --json
+```
+
+Use the validated returned 0Ho ID, and the numeric major and minor from the selected patch M.N.P, to read its converted base versions:
+
+```bash
+sf data query --use-tooling-api --target-org '<devhub-alias>' \
+  --query "SELECT Id, SubscriberPackageVersionId, MajorVersion, MinorVersion, PatchVersion, IsReleased, ConvertedFromVersionId FROM Package2Version WHERE Package2Id = '<0Ho>' AND MajorVersion = <M> AND MinorVersion = <N> AND PatchVersion = 0 AND ConvertedFromVersionId != null" --json
+```
+
+Use inputs exactly as validated under Input validation; never interpolate unvalidated package IDs or version text. Run both reads in the same authenticated CLI environment as the existing org validations.
+
+- Continue to the DX-project question only if **at least one** returned converted base version has `IsReleased = true`. For 1.0.1, the required base is 1.0.0; another patch or another package does not qualify.
+- Inspect all matching records. Do not select only the newest build: a newer Beta build does not invalidate an existing Released base.
+- If matching versions exist but all are Beta, explain that the converted major.minor base must be promoted to Released first, then stop. Do not run the patch conversion or promote the base automatically; this workflow does not add a prerequisite-promotion branch. In a blocked response, explain this prerequisite and next action only. Do not list deferred project/settings/preflight questions, draft a patch conversion command, or offer to perform prerequisite promotion.
+- If no converted Package2 or no matching converted base exists, explain that the major.minor base must first be converted and promoted, then stop.
+- If a query fails, the package lookup is ambiguous, or the results do not establish the required state, explain the problem and stop. Do not treat source 1GP release state or the customer's assertion as proof that the converted 2GP base is Released.
+
+Once the prerequisite is resolved, rerun the patch workflow and recheck the Dev Hub. Preserve the existing conversion and promotion confirmations.
 
 **Status:** `implemented`
 
 **Inputs:**
 
 - `released_versions` *(`List<Object>`)* — Source - output of validate-source-package.
+- `package_id` *(`String`)* — Validated source 033 package ID from collect-conversion-details.
+- `devhub_alias` *(`String`)* — Validated Dev Hub alias from validate-devhub-alias.
 
 **Depends on:** `validate-source-package`
 

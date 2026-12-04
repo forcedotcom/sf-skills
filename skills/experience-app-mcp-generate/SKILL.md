@@ -1,6 +1,6 @@
 ---
 name: experience-app-mcp-generate
-description: "Create, extend, deploy, review readiness for, or activate an App MCP, a Salesforce custom hosted MCP server for an Aura Experience Site. Trigger when the user wants to expose an Experience UI or backend action to agents, create local ECA and server metadata, add eligible global invocable Apex or autolaunched Flow tools, add Prompt Builder templates as MCP prompts or tools, preview or perform server activation, deploy the existing MCP stack, or review its readiness. For server setup, always ask whether the user wants HXL widgets for eligible Apex-backed tools through platform-mcp-tool-widget-coordinate. For a standalone request to generate Custom Lightning Types or widgets for an Apex-backed MCP tool, route directly to platform-mcp-tool-widget-coordinate; do not trigger this skill for HXL generation alone. Do not trigger for remote MCP registration or generic Apex and Flow work unrelated to Experience Site agent access."
+description: "Create, extend, deploy, review readiness for, or activate an App MCP, a Salesforce custom hosted MCP server for an Aura Experience Site. Trigger when the user wants to expose an Experience UI or backend action to agents, create local server metadata, add eligible global invocable Apex or autolaunched Flow tools, add Prompt Builder templates as MCP prompts or tools, preview or perform server activation, deploy the existing MCP stack, or review its readiness. For server setup, always ask whether the user wants HXL widgets for eligible Apex-backed tools through platform-mcp-tool-widget-coordinate. For a standalone request to generate Custom Lightning Types or widgets for an Apex-backed MCP tool, route directly to platform-mcp-tool-widget-coordinate; do not trigger this skill for HXL generation alone. Do not trigger for remote MCP registration or generic Apex and Flow work unrelated to Experience Site agent access."
 metadata:
   relatedSkills:
   - experience-app-mcp-delivery-generate
@@ -21,7 +21,7 @@ metadata:
 
 # Set Up Custom MCP for an Experience Site
 
-End-to-end recipe: **ExternalClientApplication (ECA) → custom hosted MCP server → tools and prompts → deploy → optional HXL widgets + Custom Lightning Types + MCP widget resources → activate → verify → optional client delivery**. The Experience Site scopes naming and discovery; the MCP server is org-level.
+End-to-end recipe: **Agentic Identity agent (OAuth client ID) → custom hosted MCP server → tools and prompts → deploy → optional HXL widgets + Custom Lightning Types + MCP widget resources → activate → verify → optional client delivery**. The Experience Site scopes naming and discovery; the MCP server is org-level.
 
 Supports Aura Experience Sites with local ExperienceBundle source. The inventory checks the selected site's view components to determine source support.
 
@@ -29,7 +29,7 @@ Supports Aura Experience Sites with local ExperienceBundle source. The inventory
 
 - `<skill-dir>` means the absolute directory containing this `SKILL.md`. Keep the shell working directory at the SFDX project root, replace `<skill-dir>` before running bundled scripts, and resolve `references/...` links relative to this `SKILL.md`.
 - Run Phase 0 before every entry path, including repair, resume, and preview/activate-only requests. Proceed only on `decision: continue`.
-- Reconcile with existing state before creating or changing anything. Reuse compatible ECAs, servers, and tool bindings by default. On interruption, use [the progress check](#check-progress--after-phase-2-or-on-resume).
+- Reconcile with existing state before creating or changing anything. Reuse compatible servers and tool bindings by default. On interruption, use [the progress check](#check-progress--after-phase-1-or-on-resume).
 - `McpServerDefinition` and related runtime records are Tooling API objects. Query them with `sf data query --use-tooling-api` or `sf api request rest` against `/tooling/query`; the default `sf data query` endpoint does not support them.
 - For authoring, create a missing `sfdx-project.json` with `packageDirectories` `[{"path": "force-app", "default": true}]` and `sourceApiVersion` `"68.0"`. Preserve existing configuration; review/deploy-only requests require an existing project.
 - `<default-package>` is the `path` of the `packageDirectories` entry with `"default": true`, or the first entry when none is marked. Pass `<default-package>/main/default` as the metadata directory to the render scripts. Phase 1 still inspects every package directory for the site.
@@ -38,17 +38,11 @@ Supports Aura Experience Sites with local ExperienceBundle source. The inventory
 
 ## Review or deploy an existing stack
 
-Run Phase 0, recover confirmed site/server/ECA identities, then use the progress check and [existing-stack review](references/mcp-objects.md#existing-stack-review). For readiness/review requests, inspect and report findings and unknowns only; do not create files, retrieve, repair, deploy, activate, or audit end-user permissions. For deployment requests, reconcile existing files and intended bindings, then continue at Phase 5 using applicable prior approvals; author only explicitly requested missing changes. Script success or file presence does not establish readiness.
+Run Phase 0, recover confirmed site/server identities, then use the progress check and [existing-stack review](references/mcp-objects.md#existing-stack-review). For readiness/review requests, inspect and report findings and unknowns only; do not create files, retrieve, repair, deploy, activate, or audit end-user permissions. For deployment requests, reconcile existing files and intended bindings, then continue at Phase 5 using applicable prior approvals; author only explicitly requested missing changes. Script success or file presence does not establish readiness.
 
-## Repair existing ECA or MCP metadata
+## Repair existing MCP metadata
 
-For ECA files, run the renderer in read-only comparison mode:
-```bash
-node "<skill-dir>/scripts/render_eca.mjs" <default-package>/main/default <ECA_DEV_NAME> --check
-```
-Follow the report's field findings, `expectedValues`, and `nextActions`. To resolve `unverifiedFields`, rerun the Phase 2 render command with confirmed inputs plus `--check`. Differences are baseline findings, not automatic errors or permission to change intentional overrides. For field ownership, read [references/eca-fields.md](references/eca-fields.md).
-
-For MCP repairs, read `assets/__MCP_SERVER_NAME__.mcpServerDefinition-meta.xml` and [references/mcp-objects.md](references/mcp-objects.md). Patch only approved root-field differences; preserve tools, prompts, resources, and relationships. Use `merge_tools.mjs` for binding changes.
+Read `assets/__MCP_SERVER_NAME__.mcpServerDefinition-meta.xml` and [references/mcp-objects.md](references/mcp-objects.md). Patch only approved root-field differences; preserve tools, prompts, resources, and relationships. Use `merge_tools.mjs` for binding changes.
 
 ## Phase 0 — Preflight
 
@@ -72,7 +66,7 @@ Read the JSON `decision`:
    node "<skill-dir>/scripts/list_sites.mjs"
    ```
    Stop if the script fails. Report only each site's name and status, without framework, metadata/source-format labels, or extra discovery explanations. Match the user's site to an entry; if unclear, show the choices and ask the user to select one. The site scopes naming and UI review; the MCP server remains org-level.
-2. **Check the selected entry's status before continuing.** For `ready`, report **Ready** and continue with its supported Aura ExperienceBundle views. For `unsupported`, stop with a short report only: the site name and **Unsupported**, one sentence that this skill supports only Aura Experience Sites with local ExperienceBundle source, and that no ECA, MCP server, or tool bindings were created. Omit script output, framework details, file-by-file lists, and next steps unless asked; if you created `sfdx-project.json` only to run the scripts, mention it in one clause. For `metadata-incomplete`, report its `reason` when present and resolve the selected site's source errors or Network-to-bundle association; obtain its ExperienceBundle or DigitalExperienceBundle and Network metadata as needed, then rerun the inventory. Inspect the entry's metadata evidence for its Network name and `<urlPathPrefix>`. For `ui-not-found`, or a requested site absent from the inventory, ask the user to confirm the site and provide its ExperienceBundle source location or authorize retrieval, then rerun the inventory. Continue with a `ready` entry and usable UI source. Problems with unselected sites do not block this workflow.
+2. **Check the selected entry's status before continuing.** For `ready`, report **Ready** and continue with its supported Aura ExperienceBundle views. For `unsupported`, stop with a short report only: the site name and **Unsupported**, one sentence that this skill supports only Aura Experience Sites with local ExperienceBundle source, and that no MCP server or tool bindings were created. Omit script output, framework details, file-by-file lists, and next steps unless asked; if you created `sfdx-project.json` only to run the scripts, mention it in one clause. For `metadata-incomplete`, report its `reason` when present and resolve the selected site's source errors or Network-to-bundle association; obtain its ExperienceBundle or DigitalExperienceBundle and Network metadata as needed, then rerun the inventory. Inspect the entry's metadata evidence for its Network name and `<urlPathPrefix>`. For `ui-not-found`, or a requested site absent from the inventory, ask the user to confirm the site and provide its ExperienceBundle source location or authorize retrieval, then rerun the inventory. Continue with a `ready` entry and usable UI source. Problems with unselected sites do not block this workflow.
 3. List deployed Experience Sites in the target org:
    ```sql
    SELECT Name, UrlPathPrefix FROM Network
@@ -91,35 +85,27 @@ Read the JSON `decision`:
    If a matching MCP Server already exists, then check with the user if it can be reused.
 5. Report to the user on whether we're creating a new MCP server with the derived name or if we're going to use an existing one.
 
-## Phase 2 — ECA (reuse-or-create)
+## Phase 2 — Agentic Identity agent
 
-When reviewing rendered ECA metadata or changing its settings after rendering, read `references/eca-fields.md` to locate the owning metadata component and field. Treat callback URLs, OAuth scopes, permitted-user policy, and refresh-token policy as client-affecting settings: show the proposed diff and confirm before changing them. For a new ECA, read `references/eca-fields.md` to review permitted-user policy choices before rendering. Default to admin preauthorization; suggest self-authorization for all authenticated site users and apply it only if chosen.
+This skill never creates, edits, or deploys ECA metadata. The OAuth client is the managed ECA that Agentic Identity generates for an agent, and the agent ID is its consumer key, used as the OAuth client ID.
 
-1. Confirm the ECA DeveloperName, then check for an existing ECA matching it:
-   ```sql
-   SELECT Id, DeveloperName FROM ExternalClientApplication
-   ```
-   Confirm its OAuth scopes include `MCP` and `RefreshToken`, and that its callback URLs cover the confirmed MCP clients. If the clients or their callback URLs aren't known yet, ask before deciding that the ECA is compatible.
-2. **If a compatible ECA is found: reuse it, read-only.** Report what it is and where it points. Do not touch it unless the user explicitly asks for a change — and even then, show the diff and warn about breaking live clients before writing.
-3. **If absent:** If local ECA files exist, run the comparison above, reuse compatible files, and create only confirmed missing components from its named templates. Review differences before changing files; never delete files or bypass overwrite protection to rerender a partial set. If no local files exist, confirm the MCP clients and their exact OAuth redirect URIs, show the planned files, confirm the local write, then render:
-   ```bash
-   node "<skill-dir>/scripts/render_eca.mjs" <default-package>/main/default <ECA_DEV_NAME> <ECA_LABEL> <ECA_DESC> <CONTACT_EMAIL> "<callback-urls>"
-   ```
-   Run the ECA comparison above on rendered or reused local files and review its findings before proposing a diff. If the permitted-user and refresh-token policies were not already reviewed in the conversation, ask the user to review them because they control who may authorize and how long refresh tokens remain valid.
+1. Ask the user to set up an agent in Agentic Identity and provide its agent ID. Do not say where it lives in Setup.
+2. If they don't have the agent ID, ask for the Agentic Identity agent's developer name instead; `experience-app-mcp-delivery-generate` looks up the client ID from the managed ECA and asks approval before retrieving.
+3. Record whichever was supplied and hand it to Phase 8. This does not block Phases 3–7.
 
-## Check progress — after Phase 2 or on resume
+## Check progress — after Phase 1 or on resume
 
-For new setups, run this after Phase 1 selects the site/server and Phase 2 confirms the ECA name. On resume, run Phase 0 first, recover those identifiers from the conversation or workspace, and ask only for missing or ambiguous choices. Include the optional confirmed site bundle for local readiness checks.
+For new setups, run this after Phase 1 selects the site/server. On resume, run Phase 0 first, recover those identifiers from the conversation or workspace, and ask only for missing or ambiguous choices. Include the optional confirmed site bundle for local readiness checks.
 
 ```bash
-node "<skill-dir>/scripts/check_setup_progress.mjs" <target-org-alias> <SERVER_DEV_NAME> <ECA_DEV_NAME> [--site <SITE_BUNDLE>]
+node "<skill-dir>/scripts/check_setup_progress.mjs" <target-org-alias> <SERVER_DEV_NAME> [--site <SITE_BUNDLE>]
 ```
 
 Present its `checks` and follow `nextAction`, `pendingVerification`, and `resumeRules`. Exit `0` means the audit ran, not setup completion; `auditStatus: partial` leaves affected reads unknown. Retain existing confirmation rules and resolve unknowns before dependent writes.
 
 ## Phase 3 — Custom MCP server (render inactive, via Metadata API)
 
-1. Before reconciling existing state, read the object model and metadata invariants in `references/mcp-objects.md`. Query `McpServerDefinition` by the confirmed DeveloperName. If absent and a local server definition exists, inspect and reconcile it against the bundled template and confirmed inputs using [Repair existing ECA or MCP metadata](#repair-existing-eca-or-mcp-metadata); preserve its bindings, reuse the repaired component, and continue remaining binding review. Local metadata is not deployed state. Continue to step 2 only when the local component is missing. If the org component is partial, retrieve it and merge into it; re-rendering would drop tools, prompts, or resources that the scan did not reconstruct. Before retrieval, identify any destination file that already exists and confirm whether it may be overwritten, then retrieve the existing `McpServerDefinition:<name>` metadata so that a local `<default-package>/main/default/mcpServerDefinitions/<name>.mcpServerDefinition-meta.xml` file exists for Phase 4 to merge into. Phase 4 uses `merge_tools.mjs` to preserve existing bindings while adding approved tools and prompts. If the server is complete, reuse it and ask before changing its bindings. For a new setup or requested extension, do not skip Phase 4 merely because the server has bindings; during an interrupted setup, skip only when the intended bindings are confirmed from prior user decisions and verified complete locally and in the org.
+1. Before reconciling existing state, read the object model and metadata invariants in `references/mcp-objects.md`. Query `McpServerDefinition` by the confirmed DeveloperName. If absent and a local server definition exists, inspect and reconcile it against the bundled template and confirmed inputs using [Repair existing MCP metadata](#repair-existing-mcp-metadata); preserve its bindings, reuse the repaired component, and continue remaining binding review. Local metadata is not deployed state. Continue to step 2 only when the local component is missing. If the org component is partial, retrieve it and merge into it; re-rendering would drop tools, prompts, or resources that the scan did not reconstruct. Before retrieval, identify any destination file that already exists and confirm whether it may be overwritten, then retrieve the existing `McpServerDefinition:<name>` metadata so that a local `<default-package>/main/default/mcpServerDefinitions/<name>.mcpServerDefinition-meta.xml` file exists for Phase 4 to merge into. Phase 4 uses `merge_tools.mjs` to preserve existing bindings while adding approved tools and prompts. If the server is complete, reuse it and ask before changing its bindings. For a new setup or requested extension, do not skip Phase 4 merely because the server has bindings; during an interrupted setup, skip only when the intended bindings are confirmed from prior user decisions and verified complete locally and in the org.
 2. When the local server component is missing, show the destination file and confirm the local write, then render the metadata component into the same SFDX project (no bindings yet). `<SERVER_LABEL>` must be human-readable (e.g. "Support Automation MCP") — never the bare DeveloperName repeated as the label:
    ```bash
    node "<skill-dir>/scripts/render_mcp_server.mjs" <default-package>/main/default <SERVER_DEV_NAME> <SERVER_LABEL> <SERVER_DESC>
@@ -135,13 +121,9 @@ Ask add-or-skip per eligible candidate and whether a selected template should be
 
 ## Phase 5 — Deploy the MCP stack
 
-Only after the ECA, server, backing actions/templates, and bindings are ready:
+Only after the server, backing actions/templates, and bindings are ready:
 
-1. Show the exact metadata files changed during this workflow or selected from the existing stack for deployment. This normally includes the rendered ECA files, implemented Apex classes and their companion metadata or Flows, and the MCP server definition. **Ask the user to confirm deployment**, unless an applicable prior approval covers the same target, files, and actions, then deploy exactly those tracked metadata files using the two-wave ECA exception below. Keep the remaining stack deployment multi-file and atomic across metadata types. Do not deploy the package directory or a whole metadata-type directory.
-
-   **ECA deploy order — two waves required.** If the tracked files include ECA metadata, deploy the `ExternalClientApplication` parent file alone in a first deploy, then deploy the other child types in a second deploy. Deploying all ECA files in one call fails silently or leaves children undeployed.
-
-   When resuming after a verified parent deployment, reuse that wave. If successful deployment evidence for any child component is unavailable, report its deployed state as unknown and propose a narrow retry of the exact tracked child files under the applicable deployment approval. Exclude the verified parent and reused components outside this run's approved changes; keep child deployment incomplete until the retry succeeds.
+1. Show the exact metadata files changed during this workflow or selected from the existing stack for deployment. This normally includes implemented Apex classes and their companion metadata or Flows, and the MCP server definition. **Ask the user to confirm deployment**, unless an applicable prior approval covers the same target, files, and actions, then deploy exactly those tracked metadata files. Keep the remaining stack deployment multi-file and atomic across metadata types. Do not deploy the package directory or a whole metadata-type directory.
 
    Stop if deployment fails. Do not activate a partially deployed server.
 2. Confirm that the deployed `McpServerDefinition` contains every approved tool and prompt. Verify that the backing actions/templates deployed successfully; widget generation requires the real deployed Apex action contract, not stale local source.
@@ -171,4 +153,4 @@ Continue after Phase 6 succeeds or is skipped. For an explicit preview/activate-
 
 ## Phase 8 — Deliver the MCP connection
 
-After successful deployment, activation and verification, offer an MCP configuration or Claude plugin through **`experience-app-mcp-delivery-generate`**. Invoke it when the user requests delivery or accepts the offer; reuse an earlier request or acceptance. If the user declines, finish with the Phase 7 results. For a preview-only, activation-only or metadata-only request, finish at that request's boundary unless delivery was also requested.
+After successful deployment, activation and verification, offer an MCP configuration or Claude plugin through **`experience-app-mcp-delivery-generate`**, passing the Phase 2 agent ID or Agentic Identity developer name. Invoke it when the user requests delivery or accepts the offer; reuse an earlier request or acceptance. If the user declines, finish with the Phase 7 results. For a preview-only, activation-only or metadata-only request, finish at that request's boundary unless delivery was also requested.

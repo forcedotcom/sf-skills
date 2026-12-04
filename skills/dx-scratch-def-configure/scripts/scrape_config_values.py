@@ -31,6 +31,11 @@ SOURCE_MD_URL = (
     "sfdx-dev-scratch-orgs-def-file-config-values.md"
 )
 
+DEF_FILE_MD_URL = (
+    "https://developer.salesforce.com/docs/platform/sfdx-dev/guide/"
+    "sfdx-dev-scratch-orgs-def-file.md"
+)
+
 # Title-case product phrases in PUBLIC blurbs ("Revenue Cloud", "Experience Cloud").
 _TITLE_PHRASE_RE = re.compile(r"\b(?:[A-Z][a-z]+(?:\s+[A-Z][a-z]+)+)\b")
 _FEATURE_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
@@ -88,7 +93,8 @@ _DOCS_FEATURE_BULLET_RE = re.compile(
     r"\]\([^)]*\)\*\*\s*$",
     re.MULTILINE,
 )
-THIN_ABS_COUNT = 250
+# Sanity floor only: a real, smaller future catalog must still be accepted.
+THIN_ABS_COUNT = 50
 THIN_RATIO = 0.9
 
 
@@ -575,13 +581,13 @@ def feed_from_text(text: str) -> str:
     return text
 
 
-def fetch_url(url: str) -> tuple[str, str]:
+def fetch_url(url: str, timeout: int = 60) -> tuple[str, str]:
     """GET url; raise RuntimeError on network/HTTP failure (no bare traceback)."""
     req = urllib.request.Request(
         url, headers={"User-Agent": "dx-scratch-def-configure-scraper/1.0"}
     )
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
             effective = resp.geturl() or url
     except Exception as e:  # noqa: BLE001 — surface as RuntimeError for callers
@@ -602,6 +608,116 @@ def fetch_live_feed() -> tuple[str, str]:
         )
     print(f"Fetched markdown catalog {url}", file=sys.stderr)
     return docs_markdown_to_feed(raw), url
+
+
+def parse_editions(md: str) -> list[str]:
+    """Edition names from the `edition` row of the def-file option table."""
+    for line in (md or "").splitlines():
+        if re.match(r"^\|\s*edition\s*\|", line):
+            return sorted(set(re.findall(r"`([^`|]+)`", line)))
+    return []
+
+
+def fetch_editions() -> list[str]:
+    """Valid editions from the PUBLIC def-file page. Raises RuntimeError on failure."""
+    raw, _url = fetch_url(DEF_FILE_MD_URL, timeout=15)
+    editions = parse_editions(raw)
+    if not editions:
+        raise RuntimeError("edition row not found in the def-file docs page")
+    return editions
+
+
+_OWNER_VERB_RE = re.compile(
+    r"^(?:this\s+)?(?:enables|provides|assigns|adds|allows|grants)\b"
+)
+
+
+_LEAD_VERB_RE = re.compile(
+    r"^(?:this\s+)?(?:enables|provides|assigns|adds|allows|grants)\s+"
+)
+
+
+def _first_sentence(description: str) -> str:
+    parts = re.split(r"(?<=[.!?])\s", (description or "").strip(), maxsplit=1)
+    return " ".join(parts[0].lower().split())
+
+
+_PRODUCT_END = (
+    r"(?=$|[.;:]|,(?= an? | which (?:allows|enables|lets|provides|gives) )| ?\(|"
+    r" (?:(?:standard )?(?:permission set )?licen[sc]es?|features?|org perms?|apis?)\b)"
+)
+
+
+def _provides_product(name: str, entry: dict[str, Any], phrase: str) -> bool:
+    """True when the catalog text itself says this feature IS the product."""
+    if camel_words(name) == phrase:
+        return True
+    first = _first_sentence(str(entry.get("description") or ""))
+    # The phrase is what is being provided, not a qualifier ("... for Experience
+    # Cloud Sites") or a later aside ("Enables X, a Salesforce Flow tool").
+    # The phrase must END the product: only a sentence end, punctuation or a
+    # product noun may follow ("enables Apex debug logs ..." is a qualifier).
+    # Between the verb and the phrase only an optional article is allowed —
+    # never a family qualifier like "b2b" ("Enables the B2B Loyalty Management
+    # license" owns "b2b loyalty management", not bare "loyalty management").
+    p = re.escape(phrase) + _PRODUCT_END
+    if re.search(rf"\b(?:licen[sc]es? for|use of) {p}", first):
+        return True
+    return bool(
+        _OWNER_VERB_RE.search(first)
+        and re.search(
+            rf"^(?:this )?(?:enables|provides|assigns|adds|allows|grants)"
+            rf"(?: (?:the|an|a))? {p}",
+            first,
+        )
+    )
+
+
+def derive_product_aliases(features_doc: dict) -> dict[str, list[str]]:
+    """Product phrase -> the features whose own text says they provide it.
+
+    Only phrases that tie several features are listed, and only when exactly one
+    feature's own text claims the product; otherwise there is no alias and the
+    user is asked to pick instead of the helper guessing or adding them all.
+    Rebuilt from the live catalog every time, so it never lags a release.
+    """
+    feats = {
+        n: e for n, e in (features_doc.get("features") or {}).items() if isinstance(e, dict)
+    }
+    # A sentence-initial verb is capitalised, so "Enables Health Cloud" reads as a
+    # Title-Case phrase; also index it without the verb.
+    def with_stripped(phrases: list[str]) -> list[str]:
+        extra = [_LEAD_VERB_RE.sub("", q) for q in phrases if _LEAD_VERB_RE.match(q)]
+        return phrases + [q for q in extra if len(q) >= 4]
+
+    phrases_by_name = {
+        n: with_stripped(_phrases_for_entry(n, e)) for n, e in feats.items()
+    }
+    candidates: set[str] = set()
+    for n, e in feats.items():
+        candidates.add(camel_words(n))
+        candidates.update(with_stripped(title_phrases(str(e.get("description") or ""))))
+    lower_names = {n.lower() for n in feats}
+    # A phrase exactly one feature already lists as its own synonym is that
+    # feature's; an alias must not override it.
+    syn_owners: dict[str, set[str]] = {}
+    for n, e in feats.items():
+        for syn in e.get("synonyms") or []:
+            syn_owners.setdefault(" ".join(str(syn).lower().split()), set()).add(n)
+    out: dict[str, list[str]] = {}
+    for phrase in sorted(candidates):
+        phrase = " ".join(phrase.split())
+        if len(phrase) < 4 or phrase in lower_names or len(syn_owners.get(phrase, ())) == 1:
+            continue
+        tied = [n for n, ps in phrases_by_name.items() if any(q == phrase or q in phrase for q in ps)]
+        if len(tied) < 2:
+            continue
+        named = [n for n in tied if camel_words(n) == phrase]
+        owners = sorted(named or [n for n in tied if _provides_product(n, feats[n], phrase)])
+        # Several "owners" means the docs do not single one out: ask, don't add all.
+        if len(owners) == 1:
+            out[phrase] = owners
+    return out
 
 
 def live_parse_too_thin(live_count: int, existing_count: int | None) -> bool:

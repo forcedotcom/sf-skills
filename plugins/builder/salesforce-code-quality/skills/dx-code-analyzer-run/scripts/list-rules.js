@@ -12,7 +12,7 @@
 //
 // Output: JSON with {status, totalRules, rules: [{name, engine, severity, severityNum, tags}], engines, summary}
 
-const { execSync } = require("child_process");
+const { execFileSync } = require("child_process");
 
 function printUsage() {
   console.error(`Usage: node list-rules.js <selector> [options]
@@ -98,14 +98,29 @@ if (validationError) {
 // Run `sf code-analyzer rules`
 let rawOutput;
 try {
-  const cmd = `sf code-analyzer rules --rule-selector "${selector}" 2>&1`;
-  rawOutput = execSync(cmd, {
+  // Arguments are passed as an argv array (no shell string), so the selector
+  // can never be interpreted as shell syntax.
+  const sfArgs = ["code-analyzer", "rules", "--rule-selector", selector];
+  const execOpts = {
     encoding: "utf8",
     timeout: 60000,
     maxBuffer: 2 * 1024 * 1024,
-  });
+    stdio: ["ignore", "pipe", "pipe"],
+  };
+  if (process.platform === "win32") {
+    // `sf` is a .cmd shim on Windows, which Node can only launch via a shell.
+    // Only allow that when the selector is strictly limited to safe token
+    // characters, so no user input can ever reach the shell as syntax.
+    if (!/^[A-Za-z0-9_,:()\-]+$/.test(selector)) {
+      throw new Error("Selector contains characters not permitted on Windows");
+    }
+    rawOutput = execFileSync("sf.cmd", sfArgs, { ...execOpts, shell: true });
+  } else {
+    rawOutput = execFileSync("sf", sfArgs, execOpts);
+  }
 } catch (err) {
-  rawOutput = err.stdout || err.stderr || (err.output && err.output.join("")) || "";
+  // Preserve the original `2>&1` behavior: surface both streams on failure.
+  rawOutput = String(err.stdout || "") + String(err.stderr || "");
   if (!rawOutput) {
     console.log(JSON.stringify({
       status: "error",

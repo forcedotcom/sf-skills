@@ -140,6 +140,23 @@ ScratchOrgInfo` means Dev Hub is **ON**; an `INVALID_TYPE` error means it is
    discovery, `--list-scratch` to enumerate scratch orgs, `--packaging` /
    `--snapshots` / `--shape` to turn on sub-preferences, `--json` for automation.
 
+## Match the answer to the request
+
+Run only the mode the request needs, and report only what was asked. A status
+call also prints edition and allocation, so when the user asks only about
+preferences, scratch org lists, or a login command, leave the unrelated parts
+of the output out of the answer.
+
+- Login command only: do not run the helper against another org; give the
+  `sf org login web` command and say to re-run the skill afterwards.
+- Preferences only: use `--show-settings`. If the read fails on an org where
+  Dev Hub is enabled, say the values are unknown and why; do not report them
+  as off.
+- Allocation only: use `--allocation`.
+- `--list-orgs` timing out means the Salesforce CLI is slow or blocked, not that
+  no orgs exist. Continue with the default org the message names, and say the
+  full org list could not be retrieved.
+
 ## Before you finish
 
 Verify these before returning your answer:
@@ -185,7 +202,10 @@ keep this workflow lean.
 
 Use `--json` in any mode for machine-readable output (no prose). Status returns
 `devHubEnabled`, `status`, `edition`, `isSandbox`, and an `allocation` object
-(with `usedPct` per limit and a `warnings` array); `--show-settings` returns
+(with `usedPct` per limit and a `warnings` array). If the scratch-org limits
+query fails, status exits 1 and sets `allocation` to null with
+`error` `"allocation query failed"` instead of succeeding with empty limits.
+`--show-settings` returns
 `org` and a `settings` map of preference key → boolean; `--list-orgs` returns
 a normalized array of `{alias, username, connectedStatus, isDefault}`;
 enablement returns `success`, `applied`, and `devHubVerifiedState`.

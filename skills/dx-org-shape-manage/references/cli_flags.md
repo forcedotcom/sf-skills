@@ -133,3 +133,5 @@ sf org delete shape --target-org SourceOrg --no-prompt --json
 - **ShapeRepresentation access** — the running user must have CRUD access to the `ShapeRepresentation` object, or create fails with `NoCrudAccessCreateShape`.
 - **Find the shape's org ID** — run `sf org list shape` to view created shapes, their status (`Active`, `InProgress`), and the source org IDs.
 - **One active shape per source org** — creating a new shape marks any previous shape for that org inactive; `sf org delete shape` removes all shapes for the org.
+
+> In an agent run, use `--no-prompt` only after the user has confirmed the delete for the org you name in `--target-org` (see SKILL.md Workflow step 3).

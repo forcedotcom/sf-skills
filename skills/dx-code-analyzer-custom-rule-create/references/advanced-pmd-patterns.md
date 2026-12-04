@@ -216,6 +216,8 @@ engines:
       - "category/myteam/rules.xml"      # Ruleset inside the JAR (classpath resource)
 ```
 
+A JAR on `java_classpath_entries` runs arbitrary code inside the analyzer, so only load JARs you built or have reviewed. Verify integrity before use (see "Verifying JAR integrity" below).
+
 The JAR's ruleset XML references the Java class:
 ```xml
 <rule name="AvoidFutureAnnotation" language="apex"
@@ -228,6 +230,19 @@ The JAR's ruleset XML references the Java class:
 **Requirements:**
 - Java 11+ for compilation
 - PMD 7.x API (use `net.sourceforge.pmd.lang.rule.xpath.XPathRule` for XPath, or extend `AbstractApexRule` for visitor-pattern Java rules)
+
+### Verifying JAR integrity
+
+Record the SHA-256 checksum of each reviewed JAR (in the repo or from the publisher) and compare it before loading:
+
+```bash
+# Linux
+echo "<expected-sha256>  custom-rules/my-rules.jar" | sha256sum -c -
+# macOS
+echo "<expected-sha256>  custom-rules/my-rules.jar" | shasum -a 256 -c -
+```
+
+Do not add a JAR to `java_classpath_entries` if the check fails. In CI, run the same check before `sf code-analyzer run`.
 
 ## Sharing Rules Across Projects
 
@@ -242,14 +257,14 @@ engines:
       - "../shared-rules/team-standards.xml"    # Relative to config_root
 ```
 
-`config_root` is the directory containing `code-analyzer.yml`. All relative paths resolve from there.
+`config_root` is the directory containing `code-analyzer.yml`. All relative paths resolve from there. A path leaving the project (`../`) pulls in someone else's ruleset, which can run arbitrary XPath: have the user review it and confirm before adding it. The creation scripts themselves only write inside the project.
 
 ### Approach 2: JAR-based distribution
 
 Package rules into a JAR and distribute via artifact repository:
 
 1. Build a JAR containing your ruleset XML at a classpath resource path (e.g., `category/myteam/standards.xml`)
-2. Place the JAR in each project's `custom-rules/` directory (or download in CI)
+2. Publish the JAR's SHA-256 checksum alongside it. Place the JAR in each project's `custom-rules/` directory (or download in CI) and verify the checksum before use (see "Verifying JAR integrity" above)
 3. Reference in config:
 
 ```yaml
@@ -263,10 +278,14 @@ engines:
 
 ### Approach 3: Git submodule or symlink
 
-For simpler setups, share the ruleset XML via git submodule:
+For simpler setups, share the ruleset XML via git submodule. Pin the submodule to a reviewed commit (not a moving branch), and review changes before updating the pin:
 ```bash
 git submodule add https://github.com/myteam/pmd-rules.git custom-rules/shared
+git -C custom-rules/shared checkout <reviewed-commit-sha>
+git add custom-rules/shared .gitmodules
 ```
+
+Clone with `git submodule update --init` so the recorded commit is used; do not run `git submodule update --remote` without reviewing the new commits.
 
 ```yaml
 engines:

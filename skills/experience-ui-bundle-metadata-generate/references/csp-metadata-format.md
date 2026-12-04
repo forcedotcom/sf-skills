@@ -37,7 +37,7 @@ The file name must match the `<fullName>` value inside the XML, with `.cspTruste
     <description>{DESCRIPTION}</description>
     <endpointUrl>{HTTPS_ORIGIN}</endpointUrl>
     <isActive>true</isActive>
-    <context>All</context>
+    <context>{Communities|LEX|VisualForce|All}</context>
     <isApplicableToConnectSrc>{true|false}</isApplicableToConnectSrc>
     <isApplicableToFontSrc>{true|false}</isApplicableToFontSrc>
     <isApplicableToFrameSrc>{true|false}</isApplicableToFrameSrc>
@@ -57,8 +57,8 @@ The file name must match the `<fullName>` value inside the XML, with `.cspTruste
 | `description` | Yes | Human-readable purpose. Start with "Allow access to..." |
 | `endpointUrl` | Yes | The external origin (scheme + host). Must start with `https://`. No trailing slash. No path. |
 | `isActive` | Yes | Always `true` for new entries. Set `false` to disable without deleting. |
-| `context` | Yes | `All` (applies to all contexts). Other values: `LEX` (Lightning Experience only), `Communities` (Experience Cloud only), `VisualForce`. Use `All` unless there is a specific reason to restrict. |
-| `isApplicableToConnectSrc` | Yes | `true` if the domain is called via `fetch()`, `XMLHttpRequest`, or WebSocket. |
+| `context` | Yes | Where the trusted site applies. Match the bundle's hosting target: `Communities` (Experience Cloud only) for a bundle with an `Experience` target, `LEX` (Lightning Experience only) for a `CustomApplication` target. `VisualForce` covers Visualforce pages only. Use `All` only when the same domain is confirmed to be needed in every context. If the hosting target is not known yet, ask. |
+| `isApplicableToConnectSrc` | Yes | `true` only if the app calls the domain with `fetch()`, `XMLHttpRequest`, WebSocket or `EventSource`. `false` for domains that only serve images, fonts, stylesheets or media. |
 | `isApplicableToFontSrc` | Yes | `true` if the domain serves font files (`.woff`, `.woff2`, `.ttf`, `.otf`). |
 | `isApplicableToFrameSrc` | Yes | `true` if the domain is loaded in an `<iframe>` or `<object>`. |
 | `isApplicableToImgSrc` | Yes | `true` if the domain serves images (`<img>`, CSS `background-image`, `<svg>`). |
@@ -84,28 +84,30 @@ The file name must match the `<fullName>` value inside the XML, with `.cspTruste
 
 ## Common external domains and their directives
 
-Use this table as a quick reference when adding new domains:
+Use this table as a quick reference when adding new domains. The connect-src column assumes the app only loads files from the domain, except for the APIs. If the app also calls a domain with `fetch()` or `XMLHttpRequest`, set connect-src to `true` for it.
 
 | Domain | connect-src | font-src | frame-src | img-src | media-src | style-src |
 |--------|:-----------:|:--------:|:---------:|:-------:|:---------:|:---------:|
-| `https://images.unsplash.com` | true | false | false | true | false | false |
-| `https://images.pexels.com` | true | false | false | true | false | false |
-| `https://videos.pexels.com` | true | false | false | false | true | false |
-| `https://fonts.googleapis.com` | true | false | false | false | false | true |
-| `https://fonts.gstatic.com` | true | true | false | false | false | false |
-| `https://avatars.githubusercontent.com` | true | false | false | true | false | false |
+| `https://images.unsplash.com` | false | false | false | true | false | false |
+| `https://images.pexels.com` | false | false | false | true | false | false |
+| `https://videos.pexels.com` | false | false | false | false | true | false |
+| `https://fonts.googleapis.com` | false | false | false | false | false | true |
+| `https://fonts.gstatic.com` | false | true | false | false | false | false |
+| `https://avatars.githubusercontent.com` | false | false | false | true | false | false |
 | `https://api.open-meteo.com` | true | false | false | false | false | false |
 | `https://nominatim.openstreetmap.org` | true | false | false | false | false | false |
-| `https://tile.openstreetmap.org` | true | false | false | true | false | false |
+| `https://tile.openstreetmap.org` | false | false | false | true | false | false |
 | `https://api.mapbox.com` | true | false | false | true | false | false |
-| `https://cdn.jsdelivr.net` | true | false | false | false | false | true |
+| `https://cdn.jsdelivr.net` | false | false | false | false | false | true |
 | `https://www.youtube.com` | false | false | true | true | false | false |
 | `https://player.vimeo.com` | false | false | true | false | false | false |
-| `https://res.cloudinary.com` | true | false | false | true | false | false |
+| `https://res.cloudinary.com` | false | false | false | true | false | false |
 
 ---
 
 ## Complete examples
+
+These examples are for a bundle hosted on an Experience Site (`Experience` target), so they use `<context>Communities</context>`. For a bundle hosted as a `CustomApplication`, use `LEX`.
 
 ### Image CDN (Unsplash)
 
@@ -116,8 +118,8 @@ Use this table as a quick reference when adding new domains:
     <description>Allow access to Unsplash image content for static app media</description>
     <endpointUrl>https://images.unsplash.com</endpointUrl>
     <isActive>true</isActive>
-    <context>All</context>
-    <isApplicableToConnectSrc>true</isApplicableToConnectSrc>
+    <context>Communities</context>
+    <isApplicableToConnectSrc>false</isApplicableToConnectSrc>
     <isApplicableToFontSrc>false</isApplicableToFontSrc>
     <isApplicableToFrameSrc>false</isApplicableToFrameSrc>
     <isApplicableToImgSrc>true</isApplicableToImgSrc>
@@ -135,7 +137,7 @@ Use this table as a quick reference when adding new domains:
     <description>Allow access to Open-Meteo weather forecast API</description>
     <endpointUrl>https://api.open-meteo.com</endpointUrl>
     <isActive>true</isActive>
-    <context>All</context>
+    <context>Communities</context>
     <isApplicableToConnectSrc>true</isApplicableToConnectSrc>
     <isApplicableToFontSrc>false</isApplicableToFontSrc>
     <isApplicableToFrameSrc>false</isApplicableToFrameSrc>
@@ -157,8 +159,8 @@ Google Fonts needs two CSP entries because CSS is served from `fonts.googleapis.
     <description>Allow access to Google Fonts stylesheets for custom typography</description>
     <endpointUrl>https://fonts.googleapis.com</endpointUrl>
     <isActive>true</isActive>
-    <context>All</context>
-    <isApplicableToConnectSrc>true</isApplicableToConnectSrc>
+    <context>Communities</context>
+    <isApplicableToConnectSrc>false</isApplicableToConnectSrc>
     <isApplicableToFontSrc>false</isApplicableToFontSrc>
     <isApplicableToFrameSrc>false</isApplicableToFrameSrc>
     <isApplicableToImgSrc>false</isApplicableToImgSrc>
@@ -175,8 +177,8 @@ Google Fonts needs two CSP entries because CSS is served from `fonts.googleapis.
     <description>Allow access to Google Fonts static files for font loading</description>
     <endpointUrl>https://fonts.gstatic.com</endpointUrl>
     <isActive>true</isActive>
-    <context>All</context>
-    <isApplicableToConnectSrc>true</isApplicableToConnectSrc>
+    <context>Communities</context>
+    <isApplicableToConnectSrc>false</isApplicableToConnectSrc>
     <isApplicableToFontSrc>true</isApplicableToFontSrc>
     <isApplicableToFrameSrc>false</isApplicableToFrameSrc>
     <isApplicableToImgSrc>false</isApplicableToImgSrc>
@@ -194,8 +196,8 @@ Google Fonts needs two CSP entries because CSS is served from `fonts.googleapis.
     <description>Allow access to OpenStreetMap tile images for map rendering</description>
     <endpointUrl>https://tile.openstreetmap.org</endpointUrl>
     <isActive>true</isActive>
-    <context>All</context>
-    <isApplicableToConnectSrc>true</isApplicableToConnectSrc>
+    <context>Communities</context>
+    <isApplicableToConnectSrc>false</isApplicableToConnectSrc>
     <isApplicableToFontSrc>false</isApplicableToFontSrc>
     <isApplicableToFrameSrc>false</isApplicableToFrameSrc>
     <isApplicableToImgSrc>true</isApplicableToImgSrc>
@@ -213,7 +215,7 @@ Google Fonts needs two CSP entries because CSS is served from `fonts.googleapis.
     <description>Allow access to OpenStreetMap Nominatim geocoding API</description>
     <endpointUrl>https://nominatim.openstreetmap.org</endpointUrl>
     <isActive>true</isActive>
-    <context>All</context>
+    <context>Communities</context>
     <isApplicableToConnectSrc>true</isApplicableToConnectSrc>
     <isApplicableToFontSrc>false</isApplicableToFontSrc>
     <isApplicableToFrameSrc>false</isApplicableToFrameSrc>
@@ -265,7 +267,7 @@ the following Content Security Policy directive: "img-src 'self' ..."
 2. Identify the **directive** from the error message (e.g. `img-src` → `isApplicableToImgSrc`).
 3. Check if a CSP Trusted Site already exists for that origin.
 4. If not, create one using this skill.
-5. Deploy the metadata and refresh the page.
+5. Tell the user the file is ready. Deploy it only when the user asks, through `experience-ui-bundle-deploy` or `platform-metadata-deploy`, then refresh the page.
 
 ---
 
@@ -276,6 +278,7 @@ the following Content Security Policy directive: "img-src 'self' ..."
 | Including a path in `endpointUrl` | Use only the origin: `https://api.example.com` |
 | Adding trailing slash | Remove it: `https://api.example.com` not `https://api.example.com/` |
 | Using HTTP instead of HTTPS | Salesforce requires HTTPS. If the service only supports HTTP, it cannot be added. |
-| Forgetting `isApplicableToConnectSrc` | Most resources also need connect-src for redirects/preflight. Set to `true` by default. |
+| Turning on `isApplicableToConnectSrc` by default | Set it to `true` only for domains the app calls with `fetch()`, `XMLHttpRequest`, WebSocket or `EventSource`. |
+| Using `context` `All` by default | Pick the context that matches the hosting target (`Communities` or `LEX`). |
 | One entry for multiple subdomains | Each subdomain needs its own file (e.g. `api.example.com` and `cdn.example.com` are separate) |
 | File name doesn't match `fullName` | They must be identical (excluding the `.cspTrustedSite-meta.xml` extension) |

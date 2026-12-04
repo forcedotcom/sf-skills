@@ -171,7 +171,7 @@ Each `<criteriaItems>` element specifies one condition:
 
 | Element | Required | Notes |
 |---------|----------|-------|
-| `field` | Yes | API name of the field (no object prefix) |
+| `field` | Yes | API name of the field (no object prefix). Not every field is accepted: formula, roll-up summary, Currency, Long/Rich Text Area, multi-select picklist, and encrypted fields, and some system fields, fail at deploy |
 | `operation` | Yes | One of: `equals`, `notEqual`, `lessThan`, `greaterThan`, `lessOrEqual`, `greaterOrEqual`, `contains`, `notContain`, `startsWith` |
 | `value` | Conditional | Required unless operation is a null check |
 

@@ -6,9 +6,10 @@ and Case records** (the self-service ITSM entities) in the Slack Salesforce app 
 **List views**). It goes beyond the literal Go-page "Manage User Access" click but is what makes the ITSM
 experience actually usable in Slack — say so when you assign it.
 
-> **Always assign — no scope choice.** Assign this to every confirmed user alongside the other two core
-> permsets; do **not** offer a "notifications-only" option. Under-assigning silently leaves the employee
-> able to receive notifications but unable to open the records those notifications point to.
+> **Recommend always — assign on explicit authorization.** Recommend this for every confirmed user
+> alongside the other two core permsets, and assign it once the user explicitly authorizes it. If they
+> authorize notifications only, honor that and warn that the employee will receive notifications but be
+> unable to open the records those notifications point to.
 
 > **Scope note — this is a self-service employee grant, not a fulfiller grant.** The employee gets
 > **Incident + Service Request + Case** (read/create/edit) so they can log and track their own issues and
@@ -30,10 +31,9 @@ the Incident / Service Request / Case lists in Slack. The list *definitions* sti
 Two things, both assigned to the specific UEL user (never "all active users"):
 
 1. **API Enabled** — required for the Slack/employee app to call Connect APIs on the user's behalf.
-   Any permission set that enables the **API Enabled** system permission works. **Reuse** an existing
-   API-Enabled permset if the org already has one (confirm the user has it before adding); otherwise
-   **create** a Slack-named one (e.g. Name `Slack_ApiAccess`, label "Slack API Access", with
-   `PermissionsApiEnabled = true`).
+   Resolve the skill-owned `Slack_ApiAccess` permset exactly as `manage-user-access.md` describes
+   (reuse it only if it grants nothing but API Enabled; otherwise stop and show the user what it
+   grants). Never reuse another API-Enabled permset.
 2. **`ItsmPortalUelUserPermset`** ("ITSM Portal Uel User") — the standard ITSM self-service permset that
    grants **read/create/edit on Incident, Service Request, and Case** (plus read on supporting objects
    like Account, Contact, Asset, and Service Catalog items). This is the correct baseline for a
@@ -42,7 +42,7 @@ Two things, both assigned to the specific UEL user (never "all active users"):
 ## How to assign (headless-360, one record per user/permset)
 
 Resolve the `ItsmPortalUelUserPermset` Id fresh (stable per org, but don't hardcode); resolve or create
-the API-Enabled permset per the reuse-or-create flow above and use its Id too:
+`Slack_ApiAccess` per `manage-user-access.md` and use its Id too:
 
 ```text
 mcp__headless-360__dispatch_readonly(

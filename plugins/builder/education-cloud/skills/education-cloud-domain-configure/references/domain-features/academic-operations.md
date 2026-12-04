@@ -199,27 +199,27 @@ PUT /services/data/v68.0/headless/metadata
 
 **Read existing configs first** (ordered by `WaitlistPositionFieldOrder` ASC):
 ```http
-GET /headless/invoke/platform/course-waitlist-config
+setup.platform.course-waitlist-config.getCourseWaitlistConfigs
 ```
 Returns `[]` when no rows exist yet. Each row: `Id`, `DeveloperName`, `MasterLabel`, `Type` (`WaitlistPosition` | `EnrollmentOfferExpiration`), `Value`, `WaitlistPositionFieldOrder`, `SortOrder`.
 
 **Create**:
 ```http
-PATCH /headless/invoke/platform/course-waitlist-config/create-course-waitlist-config
+setup.platform.course-waitlist-config.createCourseWaitlistConfig
 {"developerName": "<name>", "masterLabel": "<label>", "type": "WaitlistPosition", "value": "<value>", "waitlistPositionFieldOrder": <int>, "sortOrder": "Ascending"}
 ```
 Returns `{"success": true, "recordId": "<id>"}`. When `type = WaitlistPosition` and `waitlistPositionFieldOrder` is set, the controller shifts every sibling row at-or-above the new position by +1 before inserting.
 
 **Update** (by `recordId` from the read step; `developerName`/`type` are immutable post-create):
 ```http
-PATCH /headless/invoke/platform/course-waitlist-config/update-course-waitlist-config
+setup.platform.course-waitlist-config.updateCourseWaitlistConfig
 {"recordId": "<id>", "masterLabel": "<label>", "value": "<value>", "waitlistPositionFieldOrder": <int>, "sortOrder": "Ascending"}
 ```
 Changing `waitlistPositionFieldOrder` reorders every sibling row in the affected window server-side.
 
 **Delete** (by `recordId`):
 ```http
-DELETE /headless/invoke/platform/course-waitlist-config/delete-course-waitlist-config
+setup.platform.course-waitlist-config.deleteCourseWaitlistConfig
 ```
 `queryParams: {"recordId": "<id>"}`. If the deleted row was `Type = WaitlistPosition`, remaining `WaitlistPosition` rows are compacted to a contiguous `1..N` sequence.
 

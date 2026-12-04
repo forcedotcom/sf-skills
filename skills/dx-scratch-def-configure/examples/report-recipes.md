@@ -113,8 +113,9 @@ fails.
 In chat, show the final written scratch-def JSON as a fenced block alongside
 this report.
 
-- Applied the in-context draft (stdin quoted heredoc) to
-  config/project-scratch-def.json (or the purpose-named path used).
+- Applied the draft (apply --from-preview; stdin quoted heredoc only when no
+  preview is stored) to config/project-scratch-def.json (or the
+  purpose-named path used).
 - One-line summary of edition and features.
 - Next: dx-org-manage with that path; dx-org-devhub-configure if Dev Hub is off.
 Do not ask Write file?.
@@ -147,8 +148,37 @@ present, ask whether to delete them before writing.
 In chat, show the final written scratch-def JSON as a fenced block alongside
 this report.
 
-- Applied the same delta (stdin quoted heredoc, --base, --out equal to --base)
-  to the same path; prior file at the matching .bak.
+- Applied the same delta (apply --from-preview with --base, --out equal to
+  --base; stdin quoted heredoc only when no preview is stored) to the same
+  path; prior file at the matching .bak.
 - One-line summary of additions and removals.
 - Next: dx-org-manage with that path; dx-org-devhub-configure if Dev Hub is off.
 Do not ask Write file?.
+
+## Refine: no changes needed
+
+The helper reported noChanges. Nothing was written and no preview was stored.
+
+- Say the file already has everything asked for; name the path.
+- Show no card and do not ask Write file?.
+- Offer one next step: change something else, or dx-org-manage with that path.
+
+## Ambiguous product name
+
+The preview output has `ambiguous` entries (a phrase that matches several catalog features).
+
+- Nothing was added for that phrase. Do not apply, and do not pick one.
+- List each candidate name with its one-line catalog description.
+- Ask which to include (any number), then preview again with the exact names.
+- A reply naming features is not consent to write: show the new card and ask Write file?.
+
+## Saved preview from earlier: use or start fresh?
+
+New session, no draft in this chat, user says write it. Ran preview
+--show-stored with the same --out (generate) or --base (refine).
+
+- Show the stored summary (edition, features, or the delta) in chat.
+- Ask once: use the saved preview, or start fresh? Do not apply yet.
+- Use it: apply --from-preview. Start fresh: preview --clear-stored, then ask
+  what they want.
+- If nothing is stored: say so and ask for the draft or delta. Do not apply.

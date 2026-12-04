@@ -24,6 +24,19 @@ sf org login web --instance-url <LOGIN_URL> --alias <ALIAS>
 
 - **`--interactive=false`**: do NOT prompt. Halt with an explicit error: `No authenticated org found for the provided --org-alias; run sf org login web and retry.`
 
+Check the installed sf CLI version. Step 4 uses it to decide whether to mark the committed agent as converted from a bot (`--source-type Bot` needs sf CLI 2.159.7 or later):
+
+```bash
+sf version --json
+```
+
+Read `cliVersion` (for example `@salesforce/cli/2.159.7`) and compare its version number with 2.159.7:
+
+- **2.159.7 or later**: set `source_type_supported=true`.
+- **Older than 2.159.7**: set `source_type_supported=false`. Do not update the CLI and do not prompt. Show this warning to the user right away and add it to the run report: `Warning: sf CLI <version> is older than 2.159.7, so the agent is not marked as converted from a bot. Use sf CLI 2.159.7 or later to mark it.`
+
+This check is the same for `--interactive=true` and `--interactive=false`.
+
 ## 2) Validate bot and version
 
 `BotVersion.VersionNumber` is a numeric field, but `<bot-version>` is supplied in the `v1`/`v2`/`v3` format. Derive `<version-number>` by stripping the leading `v` from `<bot-version>` (e.g. `v1` -> `1`, `v12` -> `12`) and use that numeric value in the SOQL filter. Keep the original `<bot-version>` (`vN`) form for the metadata retrieval in section 3.

@@ -7,14 +7,14 @@ Full reference for the `code-analyzer.yml` configuration file.
 ```yaml
 # code-analyzer.yml
 
-# Root directory for resolving relative paths in the config
-config_root: .
+# Root directory for resolving relative paths in the config (must be an absolute path if set)
+config_root: /absolute/path/to/project
 
 # Directory where Code Analyzer writes log files
-log_folder: /tmp
+log_folder: /tmp                # default: system temp dir
 
 # Log verbosity: 1=Error, 2=Warn, 3=Info, 4=Debug, 5=Fine
-log_level: 3
+log_level: 3                    # default: 4
 
 # File patterns to exclude from analysis
 ignores:
@@ -115,10 +115,12 @@ engines:
     disable_engine: false
     auto_discover_eslint_config: true       # Use project's eslint config files
     eslint_config_file: "./eslint.config.mjs"  # Explicit config file path
+    eslint_ignore_file: null                # Optional ignore file
     disable_javascript_base_config: false   # Disable built-in JS rules
     disable_typescript_base_config: false   # Disable built-in TS rules
     disable_lwc_base_config: false          # Disable built-in LWC rules
-    disable_flow_base_config: false         # Disable built-in Flow rules
+    disable_slds_base_config: false         # Disable built-in SLDS rules
+    disable_react_base_config: false        # Disable built-in React rules
 ```
 
 **Note:** `auto_discover_eslint_config` requires a `--workspace` flag on the run command.
@@ -149,7 +151,7 @@ engines:
     java_thread_timeout: 900000             # Per-thread timeout in ms
 ```
 
-**Warning:** SFGE is resource-intensive. For projects with 500+ Apex classes, use 4g+ heap. Analysis can take 10-30 minutes.
+**Warning:** SFGE is resource-intensive. Heap: <200 classes→2g, 200-500→4g, 500-1000→6g, 1000+→8g. Analysis can take 10-30 minutes.
 
 ### ApexGuru Engine
 

@@ -10,9 +10,9 @@ metadata:
     - "dx-org-trial-expiration-check"
   cliTools:
     - tool: ["jq"]
-      semver: ">=1.6"
+      semver: "~1.7.1"
     - tool: ["sf"]
-      semver: ">=2.0.0"
+      semver: "~2.157.8"
 ---
 
 ## What this skill does
@@ -120,7 +120,6 @@ The script prints the `SignupRequest` record (the `sf` envelope's `result`) as J
 - `Username` — the admin login username on the record. Report the value **read back from the record**, not the raw input — it is lowercased on save, so the stored value is the accurate one to hand the user.
 - `Status` — lifecycle `New` → `InProgress` → `Success` | `Error` (match case-insensitively).
 - `LoginUrl` — present only if `IsSyncLogin` was set on create (perm-gated).
-- `AuthCode` — present only if `ConnectedAppConsumerKey` + `ConnectedAppCallbackUrl` were set.
 - `ErrorCode` — populated **only when `Status = Error`**. This is the *async provisioning* error (distinct from the synchronous create-time validation in Step 1), prefixed:
   - `C-` org creation error · `S-` signup data error · `T-` template error (e.g. `T-0002` = template not found) · `SH-` org-shape error · `VR-` version-selection error · `X-0001`/`X-0002` fatal/should-never-happen.
 
@@ -137,7 +136,7 @@ Report **after** the Step 2 lookup returns — not before. When the user asks to
 - **CreatedOrgInstance** — the instance hosting it, if present.
 - **Username** — the admin login username **as stored on the record** (lowercased on save). Always report this — it is what the user logs in with once the org is ready.
 - **Status** — the `Status` value **exactly as it appears on the record**. Echo whatever string the response carries; do not map, translate, infer, or pick from a fixed list. A still-pending status is normal at this point — provisioning finishes in the background.
-- **LoginUrl** / **AuthCode** — only if present.
+- **LoginUrl** — only if present. The read script deliberately drops the record's OAuth authorization code; never retrieve it by another route or surface it to the user or in any artifact.
 
 Also tell the user that **login details for the new org arrive by email** — once provisioning completes, a welcome/login email is sent to the `SignupEmail` address, so they should watch that inbox to finish logging in. (This is why `SignupEmail` must be a real, accessible address.)
 
@@ -163,6 +162,7 @@ This is the run's defined output — do not ask permission before writing it.
 |------|-------------|
 | `references/signup_request_fields.md` | Full field reference — required/optional fields, types, defaults, perm-gated fields, editions |
 | `references/error_codes.md` | Interpreting `ErrorCode` prefixes and common validation failures |
+| `references/dependencies.md` | Owner, purpose, audience and reviewed version of each CLI tool and entity the skill depends on |
 
 ## Example Files
 

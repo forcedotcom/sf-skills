@@ -160,18 +160,18 @@ Response echoes the post-write state directly — `{"isPreferenceEnabled": true}
 - Requires Data Cloud (CDP) provisioned + user has Data Cloud app access. Pre-flight check tells you which.
 
 ```http
-GET /headless/invoke/platform/data-space-feature-mappings
+setup.platform.data-space-feature-mappings.isDataSpaceEnabled
 ```
 Returns `true`/`false` (Data Cloud provisioned + accessible). `false` → stop, fall back to manual Setup UI.
 
 ```http
-GET /headless/invoke/platform/data-space-feature-mappings/get-data-spaces
-GET /headless/invoke/platform/data-space-feature-mappings/get-data-space-features
+setup.platform.data-space-feature-mappings.getDataSpaces
+setup.platform.data-space-feature-mappings.getDataSpaceFeatures
 ```
 First returns candidate Data Spaces (`devName`); second returns the two EDU-scoped feature choices (`{label, value}`).
 
 ```http
-PATCH /headless/invoke/platform/data-space-feature-mappings/create-data-space-feature-mapping
+setup.platform.data-space-feature-mappings.createDataSpaceFeatureMapping
 ```
 ```json
 { "feature": "STUDENT_SUCCESS", "dataSpace": "<devName>" }
@@ -180,13 +180,13 @@ HTTP is always 200 — check `body.status`: `'200'` success (includes `mappingId
 
 **Verification** (cold read):
 ```http
-GET /headless/invoke/platform/data-space-feature-mappings/get-data-space-features-mapping
+setup.platform.data-space-feature-mappings.getDataSpaceFeaturesMapping
 ```
 Confirm the new row; its `id` is the `mappingId` for delete.
 
 **To undo** (this one supports it):
 ```http
-DELETE /headless/invoke/platform/data-space-feature-mappings/delete-data-space-feature-mapping
+setup.platform.data-space-feature-mappings.deleteDataSpaceFeatureMapping
 ```
 `queryParams: {"mappingId": "<id>"}`. Not idempotent — re-deleting an already-gone `mappingId` returns `status:'500'` with a "doesn't exist" message; treat that as already-deleted, not a real error.
 

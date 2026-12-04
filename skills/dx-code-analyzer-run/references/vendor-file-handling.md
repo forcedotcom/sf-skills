@@ -31,7 +31,7 @@ If you know your project source locations upfront:
 
 ```bash
 sf code-analyzer run --rule-selector <selector> \
-  --target "force-app/main/default/aura,force-app/main/default/lwc" \
+  --target "force-app/main/default/aura" --target "force-app/main/default/lwc" \
   --output-file "./results-project-only.json" \
   --include-fixes
 ```
@@ -227,13 +227,13 @@ Currently uses intelligent defaults and doesn't require configuration.
 
 ```bash
 # Run with detailed report
-node scripts/filter-violations.js \
+node "<skill_dir>/scripts/filter-violations.js" \
   ./code-analyzer-results-20260519-133252.json \
   ./filtered-output.json \
   --report
 
 # Check the output
-node scripts/parse-results.js ./filtered-output.json
+node "<skill_dir>/scripts/parse-results.js" ./filtered-output.json
 ```
 
 Compare before/after violation counts to verify filtering accuracy.

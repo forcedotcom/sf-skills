@@ -2,6 +2,8 @@
 
 Ready-to-use templates for integrating Code Analyzer into CI/CD pipelines.
 
+**Versions:** templates install `@salesforce/cli@latest` and the plugin at `@latest` (see the version policy in `engine-prerequisites.md`). CI jobs hold credentials, so install only these first-party packages. For reproducible builds, replace `@latest` with an exact version and update it on a schedule (Dependabot/Renovate).
+
 ## GitHub Actions (using `forcedotcom/run-code-analyzer@v2`)
 
 The official GitHub Action for Code Analyzer. It orchestrates the run, uploads artifacts, and optionally creates PR reviews with violation counts.
@@ -67,7 +69,7 @@ jobs:
         run: npm install -g @salesforce/cli@latest
 
       - name: Install Code Analyzer Plugin
-        run: sf plugins install code-analyzer@latest
+        run: sf plugins install @salesforce/plugin-code-analyzer@latest
 
       - name: Run Salesforce Code Analyzer
         id: run-code-analyzer
@@ -127,7 +129,7 @@ jobs:
         run: npm install -g @salesforce/cli@latest
 
       - name: Install Code Analyzer Plugin
-        run: sf plugins install code-analyzer@latest
+        run: sf plugins install @salesforce/plugin-code-analyzer@latest
 
       - name: Run Salesforce Code Analyzer
         id: run-code-analyzer
@@ -195,7 +197,7 @@ jobs:
         run: npm install -g @salesforce/cli@latest
 
       - name: Install Code Analyzer Plugin
-        run: sf plugins install code-analyzer@latest
+        run: sf plugins install @salesforce/plugin-code-analyzer@latest
 
       - name: Run Security Scan
         id: run-code-analyzer
@@ -266,7 +268,7 @@ jobs:
         run: npm install -g @salesforce/cli@latest
 
       - name: Install Code Analyzer Plugin
-        run: sf plugins install code-analyzer@latest
+        run: sf plugins install @salesforce/plugin-code-analyzer@latest
 
       - name: Run Salesforce Code Analyzer
         id: run-code-analyzer
@@ -376,19 +378,22 @@ pipeline {
         stage('Setup') {
             steps {
                 sh 'npm install -g @salesforce/cli@latest'
-                sh 'sf plugins install code-analyzer@latest'
+                sh 'sf plugins install @salesforce/plugin-code-analyzer@latest'
             }
         }
 
         stage('Code Analysis') {
             steps {
-                sh '''
+                // Use bash with pipefail so the analyzer's exit status is not lost through `tee`
+                sh '''#!/bin/bash
+                    set -o pipefail
                     sf code-analyzer run \
                         --workspace . \
                         --rule-selector Recommended \
                         --output-file results.json \
                         --output-file results.html \
                         --config-file code-analyzer.yml 2>&1 | tee sfca_output.txt
+                    test ${PIPESTATUS[0]} -eq 0
                 '''
                 script {
                     def output = readFile('results.json')
@@ -432,7 +437,7 @@ code-analysis:
     - apt-get update && apt-get install -y openjdk-11-jdk python3
     - export JAVA_HOME=/usr/lib/jvm/java-11-openjdk-amd64
     - npm install -g @salesforce/cli@latest
-    - sf plugins install code-analyzer@latest
+    - sf plugins install @salesforce/plugin-code-analyzer@latest
   script:
     - |
       sf code-analyzer run \
@@ -475,7 +480,7 @@ pipelines:
             - apt-get update && apt-get install -y openjdk-11-jdk
             - export JAVA_HOME=/usr/lib/jvm/java-11-openjdk-amd64
             - npm install -g @salesforce/cli@latest
-            - sf plugins install code-analyzer@latest
+            - sf plugins install @salesforce/plugin-code-analyzer@latest
             - |
               sf code-analyzer run \
                 --workspace . \
@@ -564,7 +569,7 @@ When a user's request doesn't match an existing template exactly, compose from t
 - uses: actions/setup-java@v4    # Java >= 11 (for PMD/CPD/SFGE)
 - uses: actions/setup-python@v5  # Python >= 3.10 (ONLY if project has .flow-meta.xml files)
 - run: npm install -g @salesforce/cli@latest
-- run: sf plugins install code-analyzer@latest
+- run: sf plugins install @salesforce/plugin-code-analyzer@latest
 ```
 
 ### Composing `run-arguments`

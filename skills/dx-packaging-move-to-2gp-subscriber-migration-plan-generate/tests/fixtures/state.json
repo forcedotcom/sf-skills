@@ -1,0 +1,45 @@
+{
+  "fetchedAt": "2026-10-23T10:00:00.000Z",
+  "packagingOrg": "pkg",
+  "devhub": "devhub",
+  "package": { "id": "033000000000001", "name": "Acme Billing", "namespace": "acmebill" },
+  "version2gp": { "id": "04t000000000230", "name": "Spring" },
+  "securityReviewed": true,
+  "convertedVersion": { "major": 2, "minor": 3, "patch": 0 },
+  "convertedVersionSource": "conversion",
+  "packageVersions": [
+    { "id": "04t000000000210AAA", "name": "Winter", "major": 2, "minor": 1, "patch": 0, "releaseState": "Released" },
+    { "id": "04t000000000230AAA", "name": "Spring", "major": 2, "minor": 3, "patch": 0, "releaseState": "Released" },
+    { "id": "04t000000000240AAA", "name": "Summer", "major": 2, "minor": 4, "patch": 0, "releaseState": "Released" }
+  ],
+  "subscribers": [
+    { "orgKey": "00D00000000SB01", "orgName": "Sandbox 1", "orgType": "Sandbox", "orgStatus": "Active", "instance": "NA1", "installedStatus": "i", "versionId": "04t000000000230AAA" },
+    { "orgKey": "00D00000000SB02", "orgName": "Sandbox 2", "orgType": "Sandbox", "orgStatus": "Active", "instance": "NA1", "installedStatus": "i", "versionId": "04t000000000230AAA" },
+    { "orgKey": "00D00000000SB03", "orgName": "Sandbox 3", "orgType": "Sandbox", "orgStatus": "Active", "instance": "NA2", "installedStatus": "i", "versionId": "04t000000000230AAA" },
+    { "orgKey": "00D00000000SB04", "orgName": "Sandbox 4", "orgType": "Sandbox", "orgStatus": "Active", "instance": "NA2", "installedStatus": "i", "versionId": "04t000000000230AAA" },
+    { "orgKey": "00D00000000SB05", "orgName": "Sandbox 5", "orgType": "Sandbox", "orgStatus": "Active", "instance": "NA3", "installedStatus": "i", "versionId": "04t000000000230AAA" },
+    { "orgKey": "00D00000000SB06", "orgName": "Sandbox 6 | pipe", "orgType": "Sandbox", "orgStatus": "Active", "instance": "NA3", "installedStatus": "i", "versionId": "04t000000000230AAA" },
+    { "orgKey": "00D00000000SB07", "orgName": "Sandbox old", "orgType": "Sandbox", "orgStatus": "Active", "instance": "NA3", "installedStatus": "i", "versionId": "04t000000000210AAA" },
+    { "orgKey": "00D00000000PR01", "orgName": "Prod 1", "orgType": "Production", "orgStatus": "Active", "instance": "NA1", "installedStatus": "i", "versionId": "04t000000000230AAA" },
+    { "orgKey": "00D00000000PR02", "orgName": "Trial 1", "orgType": "Production", "orgStatus": "Trial", "instance": "NA1", "installedStatus": "i", "versionId": "04t000000000230AAA" },
+    { "orgKey": "00D00000000PR03", "orgName": "Demo 1", "orgType": "Production", "orgStatus": "Demo", "instance": "NA2", "installedStatus": "i", "versionId": "04t000000000230AAA" },
+    { "orgKey": "00D00000000PR04", "orgName": "Prod failed push", "orgType": "Production", "orgStatus": "Active", "instance": "NA2", "installedStatus": "i", "versionId": "04t000000000230AAA" },
+    { "orgKey": "00D00000000PR05", "orgName": "Prod old", "orgType": "Production", "orgStatus": "Active", "instance": "NA2", "installedStatus": "i", "versionId": "04t000000000210AAA" },
+    { "orgKey": "00D00000000PR06", "orgName": "Prod newer", "orgType": "Production", "orgStatus": "Active", "instance": "NA2", "installedStatus": "i", "versionId": "04t000000000240AAA" },
+    { "orgKey": "00D00000000PR07", "orgName": "Prod uninstalled", "orgType": "Production", "orgStatus": "Active", "instance": "NA2", "installedStatus": "u", "versionId": "04t000000000230AAA" },
+    { "orgKey": "00D00000000PR08", "orgName": "Prod inactive", "orgType": "Production", "orgStatus": "Inactive", "instance": "NA2", "installedStatus": "i", "versionId": "04t000000000230AAA" },
+    { "orgKey": "00D00000000PR09", "orgName": "Prod unknown", "orgType": "Production", "orgStatus": "Active", "instance": "NA2", "installedStatus": "i", "versionId": "04t000000000999AAA" },
+    { "orgKey": "00D00000000PR10", "orgName": "Prod scheduled", "orgType": "Production", "orgStatus": "Active", "instance": "NA2", "installedStatus": "i", "versionId": "04t000000000230AAA" },
+    { "orgKey": "00D00000000PR11", "orgName": "Prod migrated", "orgType": "Production", "orgStatus": "Active", "instance": "NA2", "installedStatus": "i", "versionId": "04t000000000230AAA" }
+  ],
+  "migratedSubscribers": [
+    { "orgKey": "00D00000000PR11AAA", "orgName": "Prod migrated", "orgType": "Production", "orgStatus": "Active", "instance": "NA2", "installedStatus": "i", "versionId": "04t000000000230" },
+    { "orgKey": "00D00000000SB99AAA", "orgName": "Sandbox migrated elsewhere", "orgType": "Sandbox", "orgStatus": "Active", "instance": "NA1", "installedStatus": "i", "versionId": "04t000000000230" }
+  ],
+  "pushJobs": [
+    { "orgKey": "00D00000000PR04AAA", "status": "Failed", "lastModified": "2026-10-20T10:00:00.000Z", "pushRequestId": "0DV000000000001" },
+    { "orgKey": "00D00000000PR10AAA", "status": "Failed", "lastModified": "2026-10-20T10:00:00.000Z", "pushRequestId": "0DV000000000001" },
+    { "orgKey": "00D00000000PR10AAA", "status": "Pending", "lastModified": "2026-10-22T10:00:00.000Z", "pushRequestId": "0DV000000000002" }
+  ],
+  "warnings": []
+}

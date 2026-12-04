@@ -44,7 +44,7 @@ sequenceDiagram
     A->>A: 3. Detect Token Expiration
 
     A->>SF: 4. POST /services/oauth2/token
-    Note over A,SF: grant_type=refresh_token<br/>client_id=CONSUMER_KEY<br/>client_secret=CONSUMER_SECRET<br/>refresh_token=REFRESH_TOKEN
+    Note over A,SF: grant_type=refresh_token<br/>client_id=CONSUMER_KEY<br/>client_secret=(from secret store)<br/>refresh_token=(from secure storage)
 
     SF->>SF: 5. Validate Refresh Token
     Note over SF: • Token not revoked<br/>• Client matches original<br/>• Scopes still valid
@@ -109,11 +109,11 @@ sequenceDiagram
 ## Token Request
 
 ```bash
-curl -X POST https://login.salesforce.com/services/oauth2/token \
-  -d "grant_type=refresh_token" \
-  -d "client_id=YOUR_CONSUMER_KEY" \
-  -d "client_secret=YOUR_CONSUMER_SECRET" \
-  -d "refresh_token=YOUR_REFRESH_TOKEN"
+# Secrets come from environment variables (loaded from your secret manager); the body is
+# piped on stdin so they never appear in the process list or shell history.
+printf 'grant_type=refresh_token&client_id=%s&client_secret=%s&refresh_token=%s' \
+  "$SF_CLIENT_ID" "$SF_CLIENT_SECRET" "$SF_REFRESH_TOKEN" |
+curl -X POST https://login.salesforce.com/services/oauth2/token --data @-
 ```
 
 ## Response Example
@@ -133,7 +133,18 @@ curl -X POST https://login.salesforce.com/services/oauth2/token \
 
 ```python
 import requests
-from functools import wraps
+from urllib.parse import urlparse
+
+
+def validated_instance_url(url):
+    """instance_url comes from a server response: only trust Salesforce HTTPS hosts."""
+    p = urlparse(url)
+    host = p.hostname or ''
+    if (p.scheme != 'https' or p.username or p.password or p.port not in (None, 443)
+            or not host.endswith(('.salesforce.com', '.force.com'))):
+        raise ValueError('Untrusted instance_url')
+    return f'https://{host}'
+
 
 class SalesforceClient:
     def __init__(self, client_id, client_secret, tokens):
@@ -141,7 +152,7 @@ class SalesforceClient:
         self.client_secret = client_secret
         self.access_token = tokens['access_token']
         self.refresh_token = tokens['refresh_token']
-        self.instance_url = tokens['instance_url']
+        self.instance_url = validated_instance_url(tokens['instance_url'])
 
     def refresh_access_token(self):
         """Refresh the access token using the refresh token."""
@@ -152,7 +163,8 @@ class SalesforceClient:
                 'client_id': self.client_id,
                 'client_secret': self.client_secret,
                 'refresh_token': self.refresh_token
-            }
+            },
+            timeout=30
         )
 
         if response.status_code == 200:
@@ -172,6 +184,9 @@ class SalesforceClient:
             'Content-Type': 'application/json'
         }
 
+        # No redirects: a redirect must not carry the bearer token to another host
+        kwargs.setdefault('allow_redirects', False)
+        kwargs.setdefault('timeout', 30)
         response = requests.request(method, url, headers=headers, **kwargs)
 
         # If token expired, refresh and retry
@@ -182,14 +197,15 @@ class SalesforceClient:
 
         return response
 
-# Usage
+# Usage (secrets and tokens come from your secret manager / encrypted token store)
+import os
 client = SalesforceClient(
-    client_id='YOUR_CONSUMER_KEY',
-    client_secret='YOUR_CONSUMER_SECRET',
+    client_id=os.environ['SF_CLIENT_ID'],
+    client_secret=os.environ['SF_CLIENT_SECRET'],
     tokens={
-        'access_token': 'initial_access_token',
-        'refresh_token': 'initial_refresh_token',
-        'instance_url': 'https://mycompany.my.salesforce.com'
+        'access_token': os.environ['SF_ACCESS_TOKEN'],
+        'refresh_token': os.environ['SF_REFRESH_TOKEN'],
+        'instance_url': os.environ['SF_INSTANCE_URL']
     }
 )
 
@@ -269,13 +285,13 @@ if should_refresh_token(access_token):
 When user logs out, revoke the refresh token:
 
 ```bash
-curl -X POST https://login.salesforce.com/services/oauth2/revoke \
-  -d "token=YOUR_REFRESH_TOKEN"
+printf 'token=%s' "$SF_REFRESH_TOKEN" |
+curl -X POST https://login.salesforce.com/services/oauth2/revoke --data @-
 ```
 
 ## Customization Points
 
 Replace these placeholders:
 - `CONSUMER_KEY` → Your Connected App's Consumer Key
-- `CONSUMER_SECRET` → Your Connected App's Consumer Secret
+- Client secret → Never place it in a diagram or template (diagrams are shared and committed); store it in a secret manager and read it at runtime
 - `REFRESH_TOKEN` → The refresh token from initial authorization

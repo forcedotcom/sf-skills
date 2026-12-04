@@ -38,8 +38,7 @@ export function createMcpConfig(config) {
   const serverKey = text(config.mcp.serverName, "mcp.serverName");
   need(/^[A-Za-z0-9_-]+$/.test(serverKey), "mcp.serverName must contain letters, numbers, underscores, or hyphens");
   const clientId = text(config.mcp.clientId, "mcp.clientId");
-  need(!/[\s<>]/.test(clientId), "Use the actual ECA consumer key as clientId, not a placeholder or ECA record ID");
-  need(clientId !== config.mcp.ecaId, "clientId must be the ECA consumer key, not its record ID");
+  need(!/[\s<>]/.test(clientId), "Use the actual Agentic Identity agent ID as clientId, not a placeholder");
   const url = mcpUrl(config.mcp);
   // Custom client conventions must be explicitly selected, not inferred from submission.
   const authStyle = config.authStyle ?? "claude-code";

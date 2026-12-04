@@ -105,18 +105,18 @@ Always call `describe` at runtime to confirm the exact schema — the examples h
 
 ### Read endpoint
 
-`GET /services/data/v67.0/connect/setup/discovery/features`
+`GET /services/data/v67.0/connect/setup/discovery/feature/service-cloud-itsm-incident/status`
 
-This is the Setup Discovery **collection endpoint** — it returns the full feature catalog (~763 entries, ~1.1 MB on a well-loaded org) and does not honor an `?apiName=` filter server-side. Filter the returned array client-side to the element where `apiName == "service-cloud-itsm-incident"` and read its `status` field (`ENABLED` / `NOT_ENABLED` / …).
+This is the Setup Discovery **single-feature route**. Read its `status` field (`ENABLED` / `NOT_ENABLED` / …). Never use the all-features list `/connect/setup/discovery/features`: it can report features as ENABLED.
 
 ```json
 {
-  "url": "/services/data/v67.0/connect/setup/discovery/features",
+  "url": "/services/data/v67.0/connect/setup/discovery/feature/service-cloud-itsm-incident/status",
   "method": "GET"
 }
 ```
 
-Trimmed element after client-side filtering:
+Trimmed response:
 
 ```json
 {
@@ -188,12 +188,12 @@ Step 1: Read current state via `dispatch_readonly`.
 
 ```json
 {
-  "url": "/services/data/v67.0/connect/setup/discovery/features",
+  "url": "/services/data/v67.0/connect/setup/discovery/feature/service-cloud-itsm-incident/status",
   "method": "GET"
 }
 ```
 
-Response (after client-side filtering on `apiName == "service-cloud-itsm-incident"`):
+Response:
 
 ```json
 {

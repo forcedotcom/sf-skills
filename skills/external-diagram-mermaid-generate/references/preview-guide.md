@@ -7,14 +7,14 @@ After generating the diagram, offer the user a localhost preview for real-time i
 
 1. Save Mermaid code to temporary file:
    ```text
-   Write: /tmp/mermaid-preview.mmd
+   Write: <tmpdir>/mermaid-preview-<uid>/preview.mmd
    [Mermaid code content]
    ```
 
 2. Start preview server (runs in background):
    ```bash
    # From installed skill folder:
-   python ../scripts/mermaid_preview.py start --file /tmp/mermaid-preview.mmd
+   python ../scripts/mermaid_preview.py start --file <tmpdir>/mermaid-preview-<uid>/preview.mmd
    ```
 
 3. Provide URL to user:
@@ -26,7 +26,7 @@ After generating the diagram, offer the user a localhost preview for real-time i
 
 - User views diagram in browser
 - User requests changes ("make boxes pink", "add another node")
-- You update `/tmp/mermaid-preview.mmd` using the Write tool
+- You update `<tmpdir>/mermaid-preview-<uid>/preview.mmd` using the Write tool
 - Browser auto-reloads with new diagram (via SSE)
 - Repeat until user is satisfied
 

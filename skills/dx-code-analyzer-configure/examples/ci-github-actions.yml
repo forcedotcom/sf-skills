@@ -56,7 +56,7 @@ jobs:
           java-version: '11'
 
       - name: Install Salesforce CLI
-        run: npm install -g @salesforce/cli
+        run: npm install -g @salesforce/cli@latest
 
       - name: Install Code Analyzer
         run: sf plugins install @salesforce/plugin-code-analyzer

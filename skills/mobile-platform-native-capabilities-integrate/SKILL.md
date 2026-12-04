@@ -1,6 +1,6 @@
 ---
 name: mobile-platform-native-capabilities-integrate
-description: "Build a Salesforce LWC that uses native mobile device capabilities — barcode scanner, biometrics, location, NFC, calendar, contacts, document scanner, geofencing, AR space capture, app review, and payments. Use this skill when the user asks for an LWC that scans a barcode, captures a photo of a document, reads location or geofences, prompts for biometrics, reads/writes the device calendar or contacts, taps NFC, takes a payment, prompts for an app review, or scans an AR space. Also triggers on \"lightning/mobileCapabilities\", \"mobile capability\", \"Nimbus\", \"device capability\". Do not use for mobile offline / Komaci priming reviews (use `mobile-platform-offline-validate`) or for picking generic Lightning base components (use `design-systems-slds-apply`)."
+description: "Build a Salesforce LWC or a React web app / mobile companion app that uses native mobile device capabilities. LWC (Nimbus) path: barcode scanner, biometrics, location, NFC, calendar, contacts, document scanner, geofencing, AR space capture, app review, payments. React / Capacitor path: a React web app in the native mobile shell using Capacitor plugins through window.Capacitor (camera, barcode scanner, device info, status bar, geolocation, app, network, browser, share, action sheet, toast, dialog). Use when asked for an LWC with any of those capabilities, or a React web app that takes a photo, scans a barcode, reads location or device info, shares, or shows a native dialog, toast or action sheet. Triggers: \"lightning/mobileCapabilities\", \"Nimbus\", \"device capability\", \"window.Capacitor\", \"Capacitor plugin\", \"mobile companion app\". Do not use for mobile offline / Komaci priming reviews (use `mobile-platform-offline-validate`) or generic Lightning base components (use `design-systems-slds-apply`)."
 metadata:
   version: "1.0"
   domains: ["Mobile"]
@@ -14,7 +14,7 @@ metadata:
 The `lightning/mobileCapabilities` module exposes a set of factory functions
 that return service objects for native device features (barcode scanning,
 biometrics, location, etc.). Each service extends a common
-[BaseCapability](references/base-capability.md) with an `isAvailable()`
+[BaseCapability](references/nimbus/base-capability.md) with an `isAvailable()`
 method, so an LWC can degrade gracefully on surfaces where the capability is
 not present (desktop, mobile web).
 
@@ -31,6 +31,8 @@ deprecation-aware API choice.
   "Nimbus" by name.
 - User wants to know which mobile native APIs are available, or which one
   fits their feature.
+- User asks for a React web app that uses a native capability, or mentions
+  `window.Capacitor` or a Capacitor plugin (see the "Capacitor path (React web apps)" section below).
 
 Do NOT use this skill for:
 
@@ -46,25 +48,35 @@ Do NOT use this skill for:
   unavailable on desktop and mobile web; gate every call behind
   `isAvailable()`.
 - Familiarity with the `lightning/mobileCapabilities` module declaration
-  (see [mobile-capabilities](references/mobile-capabilities.md)).
+  (see [mobile-capabilities](references/nimbus/mobile-capabilities.md)).
 
 ## Capability Index
 
 | Capability | Reference | One-line use |
 | --- | --- | --- |
-| App Review | [App Review](references/app-review.md) | Prompt the user for a native in-app review. |
-| AR Space Capture | [AR Space Capture](references/ar-space-capture.md) | Capture a 3D scan of a physical space using AR. |
-| Barcode Scanner | [Barcode Scanner](references/barcode-scanner.md) | Read QR / UPC / EAN / Code-128 / etc. from the camera. |
-| Biometrics | [Biometrics](references/biometrics.md) | Authenticate via Face ID / fingerprint. |
-| Calendar | [Calendar](references/calendar.md) | Read or create events on the device calendar. |
-| Contacts | [Contacts](references/contacts.md) | Read or create entries in the device address book. |
-| Document Scanner | [Document Scanner](references/document-scanner.md) | Scan paper documents using the camera with edge detection. |
-| Geofencing | [Geofencing](references/geofencing.md) | Trigger logic when the device crosses a geographic boundary. |
-| Location | [Location](references/location.md) | Read GPS coordinates and watch for updates. |
-| NFC | [NFC](references/nfc.md) | Read or write NFC tags. |
-| Payments | [Payments](references/payments.md) | Take an Apple Pay / Google Pay payment. |
+| App Review | [App Review](references/nimbus/app-review.md) | Prompt the user for a native in-app review. |
+| AR Space Capture | [AR Space Capture](references/nimbus/ar-space-capture.md) | Capture a 3D scan of a physical space using AR. |
+| Barcode Scanner | [Barcode Scanner](references/nimbus/barcode-scanner.md) | Read QR / UPC / EAN / Code-128 / etc. from the camera. |
+| Biometrics | [Biometrics](references/nimbus/biometrics.md) | Authenticate via Face ID / fingerprint. |
+| Calendar | [Calendar](references/nimbus/calendar.md) | Read or create events on the device calendar. |
+| Contacts | [Contacts](references/nimbus/contacts.md) | Read or create entries in the device address book. |
+| Document Scanner | [Document Scanner](references/nimbus/document-scanner.md) | Scan paper documents using the camera with edge detection. |
+| Geofencing | [Geofencing](references/nimbus/geofencing.md) | Trigger logic when the device crosses a geographic boundary. |
+| Location | [Location](references/nimbus/location.md) | Read GPS coordinates and watch for updates. |
+| NFC | [NFC](references/nimbus/nfc.md) | Read or write NFC tags. |
+| Payments | [Payments](references/nimbus/payments.md) | Take an Apple Pay / Google Pay payment. |
 
 ## Workflow
+
+### Step 0 - Choose the path
+
+- LWC, Lightning component, or `lightning/mobileCapabilities` -> **Nimbus
+  path**: follow Steps 1-5 below, unchanged.
+- React web app or `window.Capacitor` -> **Capacitor path**: skip Steps 1-5
+  and follow the "Capacitor path (React web apps)" section below.
+- Mixed or ambiguous -> decide from the project: `lwc/` metadata means
+  Nimbus; a React `package.json` means Capacitor. Never apply one path's
+  guidance to the other.
 
 ### Step 1 — Identify the capability
 
@@ -78,9 +90,9 @@ function per capability.
 Read these two shared references **once** per session — they apply to every
 capability and are not duplicated in the per-capability files:
 
-- [BaseCapability](references/base-capability.md) — the common interface
+- [BaseCapability](references/nimbus/base-capability.md) — the common interface
   with `isAvailable()` that every service extends.
-- [mobile-capabilities](references/mobile-capabilities.md) — the
+- [mobile-capabilities](references/nimbus/mobile-capabilities.md) — the
   `lightning/mobileCapabilities` module declaration showing every
   re-exported service.
 
@@ -138,7 +150,7 @@ call.
 ### Example — "Scan a barcode and write it into a field"
 
 1. Map to: Barcode Scanner.
-2. Read [Barcode Scanner](references/barcode-scanner.md).
+2. Read [Barcode Scanner](references/nimbus/barcode-scanner.md).
 3. Use `scan(options)` (not the deprecated `beginCapture` / `resumeCapture`
    / `endCapture` triple).
 4. In options, set the `barcodeTypes` to the symbologies needed (default is
@@ -149,7 +161,7 @@ call.
 ### Example — "Take an Apple Pay payment for an order total"
 
 1. Map to: Payments.
-2. Read [Payments](references/payments.md).
+2. Read [Payments](references/nimbus/payments.md).
 3. Gate on `isAvailable()`.
 4. Build the payment request object per the reference.
 5. On resolve, surface the transaction id to the calling flow. On reject,
@@ -183,3 +195,53 @@ call.
 - **Multiple capabilities in one component** — get separate instances per
   capability (they are independent service objects); do not try to share
   state between them.
+
+
+## Capacitor path (React web apps)
+
+Use this path only for a React web app running inside a native mobile shell
+that provides `window.Capacitor`. Do not use Nimbus APIs here.
+
+1. Read [Capacitor overview](references/capacitor/overview.md) first, once
+   per session. It has the supported-plugin table and the
+   [detection and fallback](references/capacitor/overview.md#detection-and-fallback)
+   helper.
+2. Then read the group file for the plugin:
+   - [device-media](references/capacitor/device-media.md): `camera`,
+     `barcodeScanner`.
+   - [device-system](references/capacitor/device-system.md): `deviceInfo`,
+     `statusBar`, `geolocation`, `app`, `network`, `browser`.
+   - [native-ui](references/capacitor/native-ui.md): `share`,
+     `actionSheet`, `toast`, `dialog`.
+3. Do not infer the API from memory; read the section for the plugin.
+
+### Page contract
+
+- No `@capacitor/*` npm dependencies in the page.
+- Reach plugins only via `window.Capacitor.Plugins.<Name>`.
+- Guard every use with `window.Capacitor?.isNativePlatform?.()` and
+  `window.Capacitor?.isPluginAvailable?.('<Name>')`.
+- A missing plugin and an older shell look the same: both must take the
+  fallback path.
+- Desktop browsers have no `window.Capacitor`; the page must still work.
+
+The plugin set can grow, and a calling skill may restrict which plugins to
+use. Honor any such restriction and use only plugins listed in the
+overview table.
+
+The keys `biometrics`, `documentScanner`, `nfc`, `calendar`, `contacts`, and
+`payments` are Nimbus-only. See
+[secure-pim-payments](references/capacitor/secure-pim-payments.md); do not
+offer them on the Capacitor path.
+
+### Capacitor Verification Checklist
+
+- [ ] The overview and the plugin's group file were read before coding.
+- [ ] No `@capacitor/*` imports or npm dependencies were added.
+- [ ] Plugins are reached only via `window.Capacitor.Plugins.<Name>`.
+- [ ] Every call is guarded by `isNativePlatform` and `isPluginAvailable`.
+- [ ] A working fallback exists for missing plugin, older shell, and desktop
+      browser.
+- [ ] Rejections and permission denials are handled per the plugin section.
+- [ ] No Nimbus-only key is used on this path.
+- [ ] No `lightning/mobileCapabilities` guidance leaked into the React code.

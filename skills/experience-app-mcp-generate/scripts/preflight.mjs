@@ -119,9 +119,8 @@ if (!Array.isArray(listed)) {
     "Resolve the metadata describe failure, then rerun preflight; this is not an entitlement result.");
 }
 const types = new Set(listed.map((entry) => entry?.xmlName));
-const missing = ["McpServerDefinition", "ExternalClientApplication"].filter((type) => !types.has(type));
-if (missing.length) {
-  problem("missing_metadata_types", "Required metadata types were not returned: " + missing.join(", ") + ".",
+if (!types.has("McpServerDefinition")) {
+  problem("missing_metadata_types", "Required metadata type was not returned: McpServerDefinition.",
     "Review sourceApiVersion and target-org metadata support, correct the configuration, then rerun preflight.");
 }
 finish({ decision: "continue" });

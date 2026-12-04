@@ -37,11 +37,28 @@ Integer pageSize = context.tableSelection.numberOfRows != null
 req.setEndpoint('callout:YourNamedCredential/path?limit=' + pageSize);
 req.setMethod('GET');
 req.setTimeout(10000);
-HttpResponse res = http.send(req);
 
-if (res.getStatusCode() == 200) {
+HttpResponse res;
+try {
+    res = http.send(req);
+} catch (CalloutException e) {
+    // Timeouts, blocked endpoints and network errors: surface them, never return empty rows.
+    throw new DataSource.DataSourceException('External API callout failed: ' + e.getMessage());
+}
+
+if (res.getStatusCode() == 401) {
+    throw new DataSource.OAuthTokenExpiredException();
+}
+if (res.getStatusCode() == 429) {
+    throw new DataSource.DataSourceException('External API rate limit reached (HTTP 429). Try again later.');
+}
+if (res.getStatusCode() != 200) {
+    throw new DataSource.DataSourceException('External API request failed (HTTP ' + res.getStatusCode() + ').');
+}
+
+List<Map<String, Object>> rows = new List<Map<String, Object>>();
+try {
     List<Object> items = (List<Object>) JSON.deserializeUntyped(res.getBody());
-    List<Map<String, Object>> rows = new List<Map<String, Object>>();
     for (Object item : items) {
         Map<String, Object> record = (Map<String, Object>) item;
         Map<String, Object> row = new Map<String, Object>();
@@ -49,9 +66,13 @@ if (res.getStatusCode() == 200) {
         row.put('Name', (String) record.get('name'));
         rows.add(row);
     }
-    return DataSource.TableResult.get(context, rows);
+} catch (JSONException e) {
+    throw new DataSource.DataSourceException('External API returned a response that is not valid JSON.');
+} catch (TypeException e) {
+    throw new DataSource.DataSourceException('External API response has an unexpected shape.');
 }
-return DataSource.TableResult.get(context, new List<Map<String, Object>>());
+// An empty list here means the API answered 200 with zero records — the only correct empty result.
+return DataSource.TableResult.get(context, rows);
 ```
 
 ## Scenario 2 — Authenticated API (API key or OAuth)
@@ -80,16 +101,53 @@ DataSource.Capability.ROW_UPDATE,
 DataSource.Capability.ROW_DELETE
 ```
 
+**ExternalId path helper** — every write method that puts an `ExternalId` into a request path (`upsertRows()` and `deleteRows()`) must go through this helper. It validates the value and URL-encodes it, so a crafted value can't change the path (e.g. `../admin` or `?x=y`). Set the allow-list to the external system's actual ID format; the default below accepts letters, digits and `. _ : @ + -`, which covers numeric ids, UUIDs, emails and URN-style keys.
+```apex
+private static final String EXTERNAL_ID_FORMAT = '[A-Za-z0-9._:@+-]{1,255}';
+
+// Returns the encoded path segment, or null when the id doesn't match the expected format.
+private static String itemPath(String externalId) {
+    if (externalId == null || !Pattern.matches(EXTERNAL_ID_FORMAT, externalId)) {
+        return null;
+    }
+    return '/items/' + EncodingUtil.urlEncode(externalId, 'UTF-8');
+}
+```
+
 `upsertRows()` pattern — note plural, returns a List:
 ```apex
 global override List<DataSource.UpsertResult> upsertRows(DataSource.UpsertContext context) {
     List<DataSource.UpsertResult> results = new List<DataSource.UpsertResult>();
     for (Map<String, Object> record : context.rows) {
         String externalId = (String) record.get('ExternalId');
+        String path = '/items';
+        if (externalId != null) {
+            path = itemPath(externalId);
+            if (path == null) {
+                results.add(DataSource.UpsertResult.failure(externalId, 'Invalid ExternalId format.'));
+                continue;
+            }
+        }
         String method = (externalId != null) ? 'PATCH' : 'POST';
-        String path = (externalId != null) ? '/items/' + externalId : '/items';
         // build request, call API
         results.add(DataSource.UpsertResult.success(externalId));
+    }
+    return results;
+}
+```
+
+`deleteRows()` pattern — same helper, so deletes get the same validation and encoding:
+```apex
+global override List<DataSource.DeleteResult> deleteRows(DataSource.DeleteContext context) {
+    List<DataSource.DeleteResult> results = new List<DataSource.DeleteResult>();
+    for (String externalId : context.externalIds) {
+        String path = itemPath(externalId);
+        if (path == null) {
+            results.add(DataSource.DeleteResult.failure(externalId, 'Invalid ExternalId format.'));
+            continue;
+        }
+        // build DELETE request to path, call API, check the status code
+        results.add(DataSource.DeleteResult.success(externalId));
     }
     return results;
 }
@@ -116,15 +174,21 @@ There is no automatic `queryMore`. For large datasets, implement batched iterati
 
 Use this to test the adapter without creating a tab, changing Deployment Status, or configuring a list view. Works on any org type.
 
-**Apex controller:**
+**Apex controller** — declare `with sharing` and run the query in user mode, so the page only shows records and fields the viewing user is allowed to see:
 ```apex
-public class [Object]XController {
+public with sharing class [Object]XController {
     public List<[Object]__x> records { get; set; }
     public [Object]XController() {
-        records = Database.query('SELECT ExternalId, Name__c FROM [Object]__x LIMIT 50');
+        records = Database.query('SELECT ExternalId, Name__c FROM [Object]__x LIMIT 50', AccessLevel.USER_MODE);
     }
 }
 ```
+
+After deploying, restrict access to both the page and its controller class, for the same profiles (or permission set) of the people who should test the adapter:
+- Setup → Visualforce Pages → [PageName] → Security
+- Setup → Apex Classes → [Object]XController → Security
+
+Because the query runs in user mode, those users also need Read access to the `[Object]__x` External Object and its fields.
 
 **Visualforce page:**
 ```xml
@@ -177,7 +241,15 @@ req.setEndpoint('callout:LoopbackOrg/services/data/v66.0/query?q=' +
 req.setMethod('GET');
 req.setTimeout(10000);
 // No Authorization header set — Named Credential injects it automatically
-HttpResponse res = new Http().send(req);
+HttpResponse res = new Http().send(req);   // wrap in try/catch (CalloutException) as in Scenario 1
+
+// Check the status before parsing: a 401/5xx from the org returns an error list, not a 'records' payload.
+if (res.getStatusCode() == 401) {
+    throw new DataSource.OAuthTokenExpiredException();
+}
+if (res.getStatusCode() != 200) {
+    throw new DataSource.DataSourceException('Org REST API request failed (HTTP ' + res.getStatusCode() + ').');
+}
 
 // REST /query response has a 'records' array, not the top-level array pattern
 Map<String, Object> payload = (Map<String, Object>) JSON.deserializeUntyped(res.getBody());

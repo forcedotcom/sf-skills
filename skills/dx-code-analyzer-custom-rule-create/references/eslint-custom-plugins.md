@@ -40,9 +40,13 @@ engines:
 
 ### Step 1: Install the plugin
 
+Pin to a version you have reviewed (replace `<reviewed-version>`). Do not install `@latest` or an unpinned range; review the package source, maintainers, and install scripts first.
+
 ```bash
-npm install --save-dev eslint-plugin-my-custom
+npm install --save-dev --save-exact eslint-plugin-my-custom@<reviewed-version>
 ```
+
+Commit the lockfile (`package-lock.json`) so installs are reproducible, and use `npm ci` in CI. Optionally verify integrity with `npm audit signatures`.
 
 ### Step 2: Create or update `eslint.config.js` (flat config)
 
@@ -228,12 +232,10 @@ module.exports = [
 ];
 ```
 
-⚠️ **These rules will NOT appear in `sf code-analyzer rules` output until you:**
-1. Create the `eslint.config.js` file with the rule enabled
-2. Set `engines.eslint.eslint_config_file: "eslint.config.js"` in `code-analyzer.yml`
+ℹ️ These core rules are already listed by `sf code-analyzer rules` (select them as `eslint:<rule>`, they are not in `Recommended`). To set their options:
+1. Create the `eslint.config.js` file with the rule and options
+2. Set `engines.eslint.eslint_config_file: "eslint.config.js"` in `code-analyzer.yml` (Code Analyzer warns that this file executes JS during analysis)
 3. Run `sf code-analyzer rules --rule-selector eslint:no-restricted-globals` to verify
-
-They are core ESLint rules, not Code Analyzer built-ins — they require your config to activate.
 
 ## When to Use ESLint vs Regex vs PMD
 

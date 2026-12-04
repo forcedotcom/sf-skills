@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<PolicyRuleDefinition xmlns="http://soap.sforce.com/2006/04/metadata">
+    <action>TupleRead</action>
+    <category>GOVERNANCE_POLICY_RULE_DEFINITION</category>
+    <effect>Permit</effect>
+    <label>Rule 1</label>
+    <policyRuleDefinitionSetName>ObjectOnlyTaggedAccess</policyRuleDefinitionSetName>
+    <principalAuthenticationLevel>INTERNAL</principalAuthenticationLevel>
+    <principalScopeType>ANY</principalScopeType>
+    <resourceScopeType>ANY</resourceScopeType>
+    <ruleConsumer>DATACLOUD</ruleConsumer>
+    <transformPrecedence>0</transformPrecedence>
+    <whenPolicyRuleDefinitionClauseConjunction>
+        <conditions>
+            <clause>WHEN</clause>
+            <operator>IS</operator>
+            <policyRuleValueSet>
+                <valueText>OBJECT</valueText>
+            </policyRuleValueSet>
+            <resourcePath>ENTITYTYPE</resourcePath>
+        </conditions>
+        <conditions>
+            <clause>WHEN</clause>
+            <operator>CONTAINS_ANY</operator>
+            <policyRuleValueSet>
+                <valueReference>DataGovernanceTags.FinancialData.AccountInfo.AccountInfo</valueReference>
+                <valueReferenceType>STANDARD_TAG</valueReferenceType>
+            </policyRuleValueSet>
+            <resourcePath>TAG</resourcePath>
+        </conditions>
+        <conjunctionExpression>(AND 1 (AND 2))</conjunctionExpression>
+    </whenPolicyRuleDefinitionClauseConjunction>
+</PolicyRuleDefinition>

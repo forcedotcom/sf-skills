@@ -44,4 +44,4 @@ Example: principal has a permission.
 
 This means: left operand `principal.assignedPermissions`, operator `CONTAINS_ANY`, right operand custom permission `cust_perm1`.
 
-For FLS and masking, condition 1 must be `resourcePath=ENTITYTYPE`, `operator=IS`, and `valueText=FIELD`. OLS instead begins with two entity-type conditions for `OBJECT` and `FIELD`, grouped with `OR`.
+For FLS and masking, condition 1 must be `resourcePath=ENTITYTYPE`, `operator=IS`, and `valueText=FIELD`. OLS normally begins with `OBJECT` and `FIELD` entity-type conditions, grouped with `OR`; the objects-only OLS variant uses a lone `OBJECT` condition. See `policy-shapes.md` for the distinct Governance action pairings by resource scope; the `ANY`-scope object allow and `FIELD`-scope field allow use different actions.

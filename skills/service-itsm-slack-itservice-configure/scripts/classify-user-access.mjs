@@ -21,7 +21,9 @@
 //     "other-error". Prints {status, retryable, message}.
 //
 // Both read their input from a file path (pass the captured response JSON).
-// Exits 2 on missing/bad args, 3 on unreadable/unparseable input.
+// Exits 2 on missing/bad args, 3 on unreadable/unparseable input, 4 when
+// flag-users is given an HTTP error envelope or a body that isn't a User query
+// result (so an error is never mistaken for "zero users").
 
 import { readFileSync } from 'node:fs';
 
@@ -29,15 +31,23 @@ const [cmd, inPath] = process.argv.slice(2);
 
 // headless-360 `dispatch`/`dispatch_readonly` may hand back either the raw
 // Salesforce payload or an envelope like { status_code, body } / { statusCode,
-// body } / { data }. Unwrap to the underlying Salesforce payload so both the
-// user-query and the assignment-response classifiers see the shape they expect
+// body } / { statusCode, data } / { data }. Unwrap to the underlying Salesforce
+// payload so both the user-query and the assignment-response classifiers see
+// the shape they expect
 // regardless of how the response was captured. (Idempotent: a raw payload with
-// no envelope key is returned unchanged.)
+// no envelope key is returned unchanged.) The envelope's HTTP status is kept
+// (null when absent) so callers can reject error responses.
 function unwrapEnvelope(data) {
   if (data && typeof data === 'object' && !Array.isArray(data)) {
     const hasEnvelopeMarker =
       'status_code' in data || 'statusCode' in data || 'httpStatusCode' in data;
-    if (hasEnvelopeMarker && data.body !== undefined) return data.body;
+    if (hasEnvelopeMarker) {
+      const status = Number(data.status_code ?? data.statusCode ?? data.httpStatusCode);
+      return {
+        status: Number.isFinite(status) ? status : null,
+        body: data.body !== undefined ? data.body : data.data,
+      };
+    }
     // A lone { data: ... } wrapper (no status marker) is also an envelope.
     if (
       data.body === undefined &&
@@ -46,10 +56,14 @@ function unwrapEnvelope(data) {
       !('id' in data) &&
       !('Id' in data)
     ) {
-      return data.data;
+      return { status: null, body: data.data };
     }
   }
-  return data;
+  return { status: null, body: data };
+}
+
+function isErrorStatus(status) {
+  return status !== null && (status < 200 || status >= 300);
 }
 
 function die(code, msg) {
@@ -103,8 +117,23 @@ function classifyUserKind(name, username) {
   return isSystem ? 'system' : 'employee';
 }
 
-function flagUsers(data) {
-  const records = Array.isArray(data?.records) ? data.records : Array.isArray(data) ? data : [];
+// A Salesforce error body: [{errorCode, message}, ...] or a single such object.
+function looksLikeErrorBody(data) {
+  const items = Array.isArray(data) ? data : [data];
+  return items.length > 0 && items.every((e) => e && typeof e === 'object' && ('errorCode' in e || 'message' in e) && !('Id' in e));
+}
+
+function flagUsers(data, status) {
+  if (isErrorStatus(status)) {
+    die(4, `error: HTTP error envelope (status ${status}) — the User query failed; do not treat it as zero users`);
+  }
+  if (data === undefined || data === null || looksLikeErrorBody(data)) {
+    die(4, 'error: invalid response — expected a User query result ({records:[...]}), got an error or empty body');
+  }
+  if (!Array.isArray(data?.records) && !Array.isArray(data)) {
+    die(4, 'error: invalid response — expected a User query result ({records:[...]})');
+  }
+  const records = Array.isArray(data.records) ? data.records : data;
   const users = records.map((r) => {
     const kind = classifyUserKind(r?.Name, r?.Username);
     return {
@@ -122,10 +151,11 @@ function flagUsers(data) {
 
 // Salesforce error responses come back as an array of {errorCode, message} or
 // a single object; normalize and classify.
-function classifyAssignment(data) {
+function classifyAssignment(data, status) {
   // Success shapes: {id, success:true} (sObject POST) or {Id: "0Pa..."}.
+  // An HTTP error status is never a success, whatever the body holds.
   const id = data?.id ?? data?.Id ?? null;
-  if (id && data?.success !== false) {
+  if (id && data?.success !== false && !isErrorStatus(status)) {
     return { status: 'success', retryable: false, message: 'Permission set assigned.' };
   }
 
@@ -152,16 +182,17 @@ function classifyAssignment(data) {
   return {
     status: 'other-error',
     retryable: false,
-    message: message || errorCode || 'Assignment failed for an unknown reason.',
+    message:
+      message || errorCode || (isErrorStatus(status) ? `HTTP ${status}` : 'Assignment failed for an unknown reason.'),
   };
 }
 
-const data = unwrapEnvelope(loadJson(inPath));
+const { status, body: data } = unwrapEnvelope(loadJson(inPath));
 
 if (cmd === 'flag-users') {
-  process.stdout.write(JSON.stringify(flagUsers(data), null, 2) + '\n');
+  process.stdout.write(JSON.stringify(flagUsers(data, status), null, 2) + '\n');
 } else if (cmd === 'classify-assignment') {
-  process.stdout.write(JSON.stringify(classifyAssignment(data), null, 2) + '\n');
+  process.stdout.write(JSON.stringify(classifyAssignment(data, status), null, 2) + '\n');
 } else {
   die(2, 'usage: node classify-user-access.mjs <flag-users|classify-assignment> <response.json>');
 }

@@ -14,7 +14,7 @@ metadata:
   mcpTools:
     headless-360:
       tools: ["describe", "discover", "dispatch", "dispatch_readonly"]
-      semver: ">=1.0.0"
+      semver: "~1.0.0"
   accessCheck: "OrgPreferences.ITSMTeamsEnabled"
 allowed-tools: |
   Read AskUserQuestion
@@ -48,6 +48,14 @@ for the optional swarming-token clear). No org password is needed.
 > **Read-only by default.** Every check is a `dispatch_readonly` query — running the full
 > checklist changes nothing. The only state-changing action is the optional swarming OAuth-token
 > clear at the very end, and only with explicit user confirmation.
+>
+> This skill **does not publish, deploy, create, or re-run** any configuration (Embedded Service
+> deployments, metadata, permission sets, settings). When a check needs a state change to fix,
+> report the remediation and hand off to the owning configure skill — never perform it here.
+>
+> **Never read or display secrets.** Do not query `AuthProvider.ConsumerSecret`, client secrets,
+> tokens, or private keys, and do not use them to call external services. Checks that would need a
+> secret are `MANUAL_CHECK_REQUIRED`.
 
 ---
 
@@ -64,7 +72,7 @@ Some problems need extra inputs — ask for them up front:
 | IT Desk login | End-user's Salesforce username (the person who can't log in) |
 | IT Service login | **CCP or UEL user?**, then that end-user's Salesforce username |
 | Agentforce not replying | Employee Experience Site URL |
-| Swarming | End-user's username; Azure AD **Tenant ID** (optional — enables the Azure app check) |
+| Swarming | End-user's username; Azure AD **Tenant ID** (optional — included in the manual Azure app verification steps) |
 | SSO | Azure AD **Tenant ID** (optional); optionally which app + end-user username |
 
 Do **not** run the agent-specific checks until you have the mandatory inputs for that checklist

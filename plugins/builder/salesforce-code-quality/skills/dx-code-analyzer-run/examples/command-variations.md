@@ -88,7 +88,7 @@ sf code-analyzer run \
 ```bash
 sf code-analyzer run \
   --rule-selector Recommended \
-  --target "force-app/main/default/classes,force-app/main/default/triggers" \
+  --target "force-app/main/default/classes" --target "force-app/main/default/triggers" \
   --output-file ./code-analyzer-results-20260519-101030.json \
   --include-fixes \
   2>&1 | tee ./code-analyzer-results-20260519-101030.log
@@ -102,7 +102,7 @@ sf code-analyzer run \
 ```bash
 sf code-analyzer run \
   --rule-selector Recommended \
-  --target "**/*.cls,**/*.trigger" \
+  --target "**/*.cls" --target "**/*.trigger" \
   --output-file ./code-analyzer-results-20260519-101030.json \
   --include-fixes \
   2>&1 | tee ./code-analyzer-results-20260519-101030.log
@@ -126,7 +126,7 @@ git diff --name-only main...HEAD
 ```bash
 sf code-analyzer run \
   --rule-selector Recommended \
-  --target "force-app/main/default/classes/AccountService.cls,force-app/main/default/lwc/accountCard/accountCard.js" \
+  --target "force-app/main/default/classes/AccountService.cls" --target "force-app/main/default/lwc/accountCard/accountCard.js" \
   --output-file ./code-analyzer-results-20260519-101030.json \
   --include-fixes \
   2>&1 | tee ./code-analyzer-results-20260519-101030.log

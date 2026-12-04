@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Read-only progress observations after preflight and target selection.
-// Usage: node check_setup_progress.mjs <org> <server> <eca> [--site <bundle>]
+// Usage: node check_setup_progress.mjs <org> <server> [--site <bundle>]
 // Exit 0: audit returned, not setup completion; 2: some reads failed; 1: invalid input.
 import fs from "node:fs";
 import path from "node:path";
@@ -79,50 +79,6 @@ function sitePresence(siteBundle) {
   }
 }
 
-function ecaProgress(roots, apiVersion, org, ecaName) {
-  const components = [
-    ["ExternalClientApplication", "externalClientApps", ".eca-meta.xml", ""],
-    ["ExtlClntAppGlobalOauthSettings", "extlClntAppGlobalOauthSets", ".ecaGlblOauth-meta.xml", ""],
-    ["ExtlClntAppOauthSettings", "extlClntAppOauthSettings", ".ecaOauth-meta.xml", ""],
-    ["ExtlClntAppOauthConfigurablePolicies", "extlClntAppOauthPolicies", ".ecaOauthPlcy-meta.xml", ""],
-    ["ExtlClntAppConfigurablePolicies", "extlClntAppPolicies", ".ecaPlcy-meta.xml", "_defaultPolicy"],
-  ];
-  const localAction = "Phase 2: review and reuse compatible files, verifying differently named child ownership before creating components. Complete confirmed partial sets from templates; render only when no destinations exist.";
-  try {
-    const groups = components.map(([, folder, suffix, nameSuffix]) => localFiles(roots, folder, `${ecaName}${nameSuffix}${suffix}`));
-    localPresence("eca.local", groups.flat(), components.length, localAction, groups.some((files) => files.length > 1));
-  } catch {
-    unknown("eca.local", localAction);
-  }
-  for (const [type, , , nameSuffix] of components) {
-    const name = `${ecaName}${nameSuffix}`;
-    const nextAction = type === "ExternalClientApplication"
-      ? "Phase 5: reuse the verified parent or deploy the approved parent file before its children."
-      : "Phases 2/5: verify child ownership and settings before reuse or deployment; preserve the verified parent and deploy only approved tracked child files. Reused apps can have differently named children.";
-    try {
-      const response = sfJson(["org", "list", "metadata", "--metadata-type", type,
-        "--target-org", org, "--api-version", apiVersion, "--json"]);
-      if (response.status !== 0 || !Array.isArray(response.result) ||
-          !response.result.every((record) => typeof record?.fullName === "string")) {
-        throw new Error("Invalid metadata listing");
-      }
-      const matches = response.result.filter((record) => record.fullName === name);
-      if (matches.length > 1) throw new Error("Ambiguous metadata");
-      if (!matches.length && (response.result.length >= 1000 ||
-          (type !== "ExternalClientApplication" && response.result.length > 0))) {
-        readFailed = true;
-        check(`eca.deployed.${type}`, "unknown",
-          { fullName: name, listed: false, scope: "Other component names or listing limits prevent inferring absence; association requires verification." }, nextAction);
-        continue;
-      }
-      check(`eca.deployed.${type}`, matches.length ? "complete" : "incomplete",
-        { fullName: name, present: matches.length === 1, scope: "Bundled component name presence only; ownership and settings are unverified." }, nextAction);
-    } catch {
-      unknown(`eca.deployed.${type}`, nextAction);
-    }
-  }
-}
-
 function serverProgress(roots, apiVersion, org, serverName) {
   const localAction = "Phases 3–4: reconcile and reuse existing local metadata, preserving bindings and resources; retrieve an existing deployed server with prior overwrite consent, and render only when no local or deployed definition exists.";
   try {
@@ -168,10 +124,10 @@ function serverProgress(roots, apiVersion, org, serverName) {
 
 function main() {
   const args = process.argv.slice(2);
-  if (args.length !== 3 && !(args.length === 5 && args[3] === "--site")) throw new Error("Invalid arguments.");
-  const [org, serverName, ecaName, , siteBundle] = args;
+  if (args.length !== 2 && !(args.length === 4 && args[2] === "--site")) throw new Error("Invalid arguments.");
+  const [org, serverName, , siteBundle] = args;
   if (!org.trim() || org.startsWith("-") || !isValidDeveloperName(serverName) || serverName.length > 60 || serverName.length < 2 ||
-      !isValidDeveloperName(ecaName) || (siteBundle !== undefined && !siteBundle.trim())) {
+      (siteBundle !== undefined && !siteBundle.trim())) {
     throw new Error("Invalid target org or metadata name.");
   }
   const project = JSON.parse(fs.readFileSync("sfdx-project.json", "utf8"));
@@ -181,16 +137,14 @@ function main() {
   });
   if (!roots?.length || typeof project.sourceApiVersion !== "string") throw new Error("Run preflight from the SFDX project root first.");
   sitePresence(siteBundle);
-  ecaProgress(roots, project.sourceApiVersion, org, ecaName);
   serverProgress(roots, project.sourceApiVersion, org, serverName);
   console.log(JSON.stringify({
-    scope: { org, serverName, ecaName, siteBundle: siteBundle ?? null },
+    scope: { org, serverName, siteBundle: siteBundle ?? null },
     auditStatus: readFailed ? "partial" : "completed", setupStatus: "unverified",
     statusMeaning: "Complete applies only to the stated observation, not the whole phase or setup. Exit 0 means the audit ran; preflight remains a prerequisite.",
     checks,
     pendingVerification: [
-      { area: "intent", phase: 1, nextAction: "Recover the confirmed site, ECA/client callbacks, intended tools/prompts/widgets and prior approvals from conversation; ask only for unrecoverable decisions. Metadata does not prove user intent or authorization." },
-      { area: "eca.settings", phase: 2, nextAction: "Run render_eca.mjs <metadata-dir> <eca-name> --check locally; rerun with confirmed Phase 2 inputs plus --check for unverifiedFields. Verify deployed settings and policy review separately; component presence does not prove compatibility." },
+      { area: "intent", phase: 1, nextAction: "Recover the confirmed site, intended tools/prompts/widgets and prior approvals from conversation; ask only for unrecoverable decisions. Metadata does not prove user intent or authorization." },
       { area: "bindings", phase: 4, nextAction: "Use references/mcp-objects.md and references/tool-bindings.md to verify all approved bindings and backing actions/templates in the authoritative server; never infer completeness from tool count or local files." },
       { area: "widgets", phase: 6, nextAction: "Use references/widget-resources.md to verify applicable response/widget/envelope dependencies and deployed links; rerun missing or stale gates. Report no eligible Apex tools explicitly when applicable." },
       { area: "clientAccess", phase: 7, nextAction: "Remind the admin to check end-user API, Apex/Flow, object, field, record and tool-specific permissions; do not audit or configure them. Verify OAuth protected-resource scopes, client discovery and widget rendering separately; keep client testing pending until confirmed." },
@@ -207,6 +161,6 @@ function main() {
 try {
   main();
 } catch {
-  console.error("ERROR: invalid arguments or unreadable project configuration. Run preflight first. Usage: check_setup_progress.mjs <org> <server> <eca> [--site <bundle>]");
+  console.error("ERROR: invalid arguments or unreadable project configuration. Run preflight first. Usage: check_setup_progress.mjs <org> <server> [--site <bundle>]");
   process.exitCode = 1;
 }

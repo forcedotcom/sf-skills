@@ -18,53 +18,54 @@ Target org to type (deploy mode sends `orgType`; hub mode sends `namedCredential
 | Target org | `orgType` (deploy) | `namedCredentialType` (hub) |
 |---|---|---|
 | Production or Developer Edition (logs in at login.salesforce.com) | `PRODUCTION` | `ORG_TO_ORG` |
-| Sandbox or scratch org (logs in at test.salesforce.com; both are the same type) | `SANDBOX` | `ORG_TO_SANDBOX_ORG` |
+| Sandbox (logs in at test.salesforce.com) | `SANDBOX` | `ORG_TO_SANDBOX_ORG` |
 | OrgFarm org | `ORGFARM` | `ORG_TO_ORGFARM_ORG` |
 
 The type picks the login page. The API takes no login URL, and the PATCH later discovers the org's real My Domain from the login. If the user gives an org URL instead of a type, map it by host, checking rows top to bottom (first match wins, so an OrgFarm sandbox is a sandbox):
 
 | Host pattern | Type |
 |---|---|
-| Contains `.sandbox.` (e.g. `*.sandbox.my.salesforce.com`), or `test.salesforce.com`, or contains `.scratch.` | Sandbox (scratch orgs included) |
+| Contains `.sandbox.` (e.g. `*.sandbox.my.salesforce.com`), or `test.salesforce.com` | Sandbox |
 | Starts with `orgfarm-` | OrgFarm |
 | Other `*.my.salesforce.com`, `login.salesforce.com` | Production |
 
-Read the type from any common spelling, ignoring case, spaces, and hyphens: sandbox, sbx, sand box, test org, scratch, scratch org, scratchorg → `SANDBOX`; production, prod, prd, live, developer edition, dev edition → `PRODUCTION`; orgfarm, org farm, org-farm → `ORGFARM`. A word that fits none of these is not a type: ask.
+Read the type from any common spelling, ignoring case, spaces, and hyphens: sandbox, sbx, sand box, test org → `SANDBOX`; production, prod, prd, live, developer edition, dev edition → `PRODUCTION`; orgfarm, org farm, org-farm → `ORGFARM`. A word that fits none of these is not a type: ask.
 
-If the type is still ambiguous (for example only an environment name like "MySandbox", or a vague "connect my org"), **ask the user**; never default. Never infer the type from the environment name: a wrong type sends them to the wrong login host.
+If the type is still ambiguous (for example only an environment name like "MySandbox", or a vague "connect my org"), **ask the user** with a `selectOption` radio of exactly two options, **Production** (`PRODUCTION`) and **Sandbox** (`SANDBOX`); never default, and never offer OrgFarm as an option (an OrgFarm org is detected only from its host, or from the user typing it). Never infer the type from the environment name: a wrong type sends them to the wrong login host.
 
 ---
 
 ## Step 0 — Resolve inputs and check for an existing credential
 
 1. Resolve `<dev-org-alias>`: the alias the user named, else the default org from `sf org display --json`. Read `result.apiVersion` as `<ver>`; it must be at least `67.0`; the alias registration below needs `68.0`, and on `67.0` the connect works but no alias is registered, so do not add the flag.
-2. Determine the mode. Hub mode only when reached from `hub-org.md`; every other connect is deploy mode. In deploy mode also determine the target org type and a short environment name. The name is also the workspace alias. Spaces are allowed (`Dev 12 Org`), but never `default-org`, and never a name an existing alias already uses for another org: check `bash scripts/resolve-environment.sh "<dev-org-alias>"` for `aliasConflict: true` and `sf alias list` for the name. If it is taken, ask for a different one.
+2. Determine the mode. Hub mode only when reached from `hub-org.md`; every other connect is deploy mode. In deploy mode also determine a short environment name (the alias question, then the type radio; see the Connect row in `SKILL.md`) and the target org type. The name is also the workspace alias. Spaces are allowed (`Dev 12 Org`), but never `default-org`, and never a name an existing alias already uses for another org: check `bash scripts/resolve-environment.sh "<dev-org-alias>"` for `aliasConflict: true` and `sf alias list` for the name. If the name is taken only as a CLI alias for another org, or by a connected environment, ask for a different one. **Name already used by an unfinished connection.** If an environment with the chosen name already exists and its `readiness` is `needs-signin` (nobody has signed in to it, so nothing is set up), delete that row with `DELETE /connect/devops/environment/<id>` (`connect-api.md`) without asking, say "Removed the unfinished `<name>` connection.", and create the new connection with the same name (Steps 1 to 4). Never delete a row that is `ready`, `needs-sync`, `needs-refresh`, `needs-my-signin` (another user signed in) or `retired`; for those the name is taken, so ask for a different one. If the name is also a CLI alias for another org, leave that alias alone: still create the connection, and when the alias cannot be registered use the `alias-conflict` line in *Sync workspace access*. Never attach the other org to the new name. Do not mention "half-finished" or the alias to the user beyond those lines.
 3. Check whether a usable credential already exists (`connect-api.md`, *Check credential status*).
    - **Hub mode:** check `ALMDevOpsCenterHub`.
-   - **Deploy mode:** run the environment lookup (`list-orgs.md`) using the org's **URL, org id, or local alias only**, never the environment name the user wants to give it. If `sourceMatched` is `true`, say it cannot be connected as its own deploy target and ask for another org. If a row matches, check its `NamedCredential`. A row that matches only by name belongs to another org: that name is taken, so ask for a different one. If the user gave no URL, org id, or alias, there is nothing to match: create.
+   - **Deploy mode:** run the environment lookup (`list-orgs.md`) using the org's **URL, org id, or local alias only**, never the environment name the user wants to give it. If `sourceMatched` is `true`, say it cannot be connected as its own deploy target and ask for another org. If a row matches, check its `NamedCredential`. A row that matches only by name belongs to another org: if it is an unfinished connection (`needs-signin`), delete it and continue as in the rule in item 2; otherwise that name is taken, so ask for a different one. If the user gave no URL, org id, or alias, there is nothing to match: create.
 
 | Finding | Action |
 |---|---|
 | Exists, principal `Configured`, callout URL is the real org (not a login host) | Stop. Already connected; return to the calling flow with the NC name. **Hub, asked for directly by the user:** reply only "The Lifecycle Center org is already configured." with no reconnect offer, org details, or login link. |
-| Exists but `NotConfigured`, or callout URL is still a login host | Repair. **Hub:** re-run Steps 1–4 with the same name (POST is idempotent). **Deploy:** reuse the existing row's `Id`; do **not** POST a second environment. Confirm first: "I'll reconnect `<name>`: this refreshes its credential. Proceed?" Then get a fresh login URL with `GET /connect/devops/environment/<id>` (its `redirectUrl`) and go to Step 2. |
+| Exists but `NotConfigured`, or callout URL is still a login host | Repair. **Hub:** re-run Steps 1–4 with the same name (POST is idempotent). **Deploy:** reuse the existing row's `Id`; do **not** POST a second environment. The user naming the org (or agreeing to repair it) is the confirmation. Get a fresh login URL with `GET /connect/devops/environment/<id>` (its `redirectUrl`) and go to Step 2. |
 | Matched row is `expired` | Not repairable. Create a new environment (Steps 1–4) with a new name. |
 | `ambiguous` | Show the matches and ask which one. |
 | Does not exist | Create. Run Steps 1–4. |
 
 ## Step 1 — Create the credential and get the login URL (POST)
 
-**This creates metadata in the dev org. Confirm with the user first:**
+**This creates metadata in the dev org.** The user's own alias reply and type choice is the confirmation for a new connect: do not ask a second "Connect?" question, go straight to the POST and then the sign-in link. A repair the user asked for by naming the org is confirmed by that request as well. Say in one plain line what is being created: "Connecting `<name>` (`<type>`) to DX Inspector in `<dev-org-alias>`."
 
-> "I'll connect `<name>` (`<type>`) to DX Inspector in `<dev-org-alias>`: this creates the environment record and its credential. Proceed?"
-
-**Hub mode** has no environment record. Say instead: "I'll connect the Lifecycle Center org to `<dev-org-alias>`: this creates its credential. Proceed?" For a repair, add that a failed finish step clears their saved DX Inspector selections.
+**Hub mode** has no environment record. Say instead: "Connect the Lifecycle Center org to `<dev-org-alias>`? This creates its credential." For a repair, add that a failed finish step clears their saved DX Inspector selections.
 
 **Deploy mode** — Environment API (creates NC, EC, and the `DevopsEnvironment` row):
 
 ```bash
+# Build the body with jq so a name containing quotes or backslashes cannot break the JSON.
+BODY=$(mktemp)
+jq -n --arg n "<name>" --arg t "<PRODUCTION|SANDBOX|ORGFARM>" '{envName:$n, orgType:$t, isDevEnv:false}' > "$BODY"
 sf api request rest "/services/data/v<ver>/connect/devops/environment" \
   --method POST \
-  --body '{"envName":"<name>","orgType":"<PRODUCTION|SANDBOX|ORGFARM>","isDevEnv":false}' \
+  --body @"$BODY" \
   --target-org "<dev-org-alias>"
 ```
 
@@ -85,24 +86,26 @@ The server **swallows setup errors** and can still return an empty `redirectUrl`
 
 ## Step 2 — User completes the OAuth login via a link
 
-This step **requires a human** (authorization code with PKCE, stored per user). The CLI cannot open the user's browser from a chat, so **do not claim a browser was opened** and do not run `sf org open`. Show the sign-in as a button-style link, using exactly this layout (deploy mode shown; `<name>` is the environment name):
+This step **requires a human** (authorization code with PKCE, stored per user). The CLI cannot open the user's browser from a chat, so **do not claim a browser was opened** and do not run `sf org open`. Write the sign-in message as **plain chat text** (links render as clickable links there), and end it with the reply-done line (no `selectOption` after it). Keep the markdown minimal (no backticks and no arrows or symbols in the link text), so it always renders. Do **not** wrap the link in bold: bold markers around a link stop it from rendering as a link. The link is plain, `[Sign In <alias>](https://...)`. The only bold in the message is the alias in the lead line. `<alias>` is the environment name:
 
-> **Connect `<name>`**
+> To connect **<alias>** (<Sandbox | Production org>), follow these steps:
 >
-> **[Sign in to `<name>` →]({{redirectUrl}})**
->
-> 1. Sign in with the user DX Inspector should act as, and approve access.
-> 2. Come back here and reply **done**.
->
-> Link not working? Copy it: `<redirectUrl>`
+> 1. [Sign In <alias>](https://...)
+> 2. Sign in with the user you want this connection to act as, and approve access.
+> 3. Come back here and reply done.
 
-Hub mode uses the heading **Connect the Lifecycle Center org** and the link text **Connect to Lifecycle Center org**.
+The link text is exactly **Sign In** and the alias, for example `[Sign In devSand](https://...)`. The `https://...` in the layout stands for the `redirectUrl` returned by the API: put that URL in the parentheses as it is. Do not print the address a second time and do not add a "link does not open" line: the layout is exactly the lead line and steps 1 to 3.
+
+**The sign-in message is the last thing you write in that turn: do not call `selectOption` after it.** The user just replies, so no radio is needed, and a link inside a question label shows as raw text. Only a plain chat message renders the link. End the message with: "Reply **done** when you have signed in, or **resync** for a new link." Then stop and wait. On **done**, go to Step 3. On **resync**, get a fresh link the same way (see the rules below) and show the message again.
+
+Hub mode opens with "To connect the **Lifecycle Center org**, follow these steps:" and the link text is exactly `Sign In LifecycleCenter`.
 
 Rules for the link:
-- Use the full `redirectUrl` after the `&amp;` fix, unmodified, as the Markdown link, and again in the "Link not working?" line. Show the sign-in once; do not repeat it in other words.
+- Use the full `redirectUrl` after the `&amp;` fix, unmodified, as the Markdown link, once. Show the sign-in once; do not repeat it in other words.
 - Only the newest link works. Each new Step 1 run (hub) or `GET /connect/devops/environment/<id>` (deploy) replaces the previous one, so never run one while the user is still signing in, and never show an older link again. If the user reports it expired or failed, get a fresh one the same way.
 - The user should open it in a browser that is signed in to the dev org as the same user the CLI uses (the final confirmation happens on the dev org). Otherwise the browser lands on that org's login page: tell them to sign in there, then use the link again.
-- Right after showing the layout, wait for the user to reply **done**. Do not run other steps in between.
+- A **done** counts only for the newest sign-in message. If the user says done with no sign-in shown in this chat, do not assume a login happened: run Step 3, which checks the credential, and act on what it finds.
+- Right after showing the layout, wait for the user to reply done. Do not run other steps in between.
 
 **Hub mode:** the user must log in as someone holding the **DevOps Center User** permission set in the hub org.
 
@@ -151,7 +154,7 @@ Success returns `{"namedCredentialName": "...", "calloutUrl": "https://<org>.my.
 ## Step 5 — Verify and hand off
 
 1. Re-run the status check. Expect principal `Configured` and a callout URL equal to the PATCH `calloutUrl`.
-   **Deploy mode:** also check the alias with `bash scripts/resolve-environment.sh "<dev-org-alias>" "<name>"` and read `match.readiness` (never `sf org display`, which prints the token). Registration runs in the background after the PATCH returns, so if it is `needs-sync` wait about 5 seconds and check once more. If it is still `needs-sync`, tell the user the org is connected but the workspace alias is not available yet, and offer to repeat the PATCH once. `ready` or `unverified`: say nothing about the alias.
+   **Deploy mode:** also check the alias with `bash scripts/resolve-environment.sh "<dev-org-alias>" "<name>"` and read `match.readiness` (never `sf org display`, which prints the token). Registration runs in the background after the PATCH returns, so if it is `needs-sync` wait about 5 seconds and check once more. If it is still `needs-sync`, tell the user the org is connected but the workspace alias is not available yet, and repeat the PATCH once yourself. `ready` or `unverified`: say nothing about the alias.
 2. **Hub mode only:** optionally record the hub type the way DX Inspector does. A `CORE` or `MANAGED_PACKAGE` response proves the NC works end to end.
 
    ```bash
@@ -162,29 +165,29 @@ Success returns `{"namedCredentialName": "...", "calloutUrl": "https://<org>.my.
 
    Deploy mode:
 
-   > **✅ `<name>` is connected**
+   > **`<name>` is connected**
    >
    > | Org | Type | Status |
    > |---|---|---|
-   > | `<host of orgUrl>` | Sandbox, Production, or OrgFarm | Ready to deploy to |
+   > | `<host of orgUrl>` | Sandbox or Production (OrgFarm orgs show as Sandbox) | Ready to deploy to |
 
    Hub mode (use the `calloutUrl` host; leave out the Hub type column when the type call was skipped or unknown):
 
-   > **✅ The Lifecycle Center org is connected**
+   > **The Lifecycle Center org is connected**
    >
    > | Org | Hub type | Status |
    > |---|---|---|
    > | `<host of calloutUrl>` | Core or Managed package | Connected |
 
-   Say "Sandbox" for a scratch org too. If the status check in item 1 did not return `Configured`, do not show this layout: say the sign-in is not complete and offer a fresh link.
+   If the status check in item 1 did not return `Configured`, do not show this layout: say the sign-in is not complete and offer a fresh link.
 4. **Deploy mode:** re-run the environment lookup (`list-orgs.md`) and confirm the row with the `id` from Step 1 is listed, `selectable`, with its `NamedCredential`. Carry that `id` and `namedCredential` forward. If it is missing, do not deploy and do not invent an id; report that the credential is connected but the row was not found.
-5. **If this connect started from a deploy request** (`deploy.md`, Step 2): tell the user in one sentence that `<name>` is connected and that you are continuing the deploy of the components they gave. Then go to `deploy.md`, Step 3 and Step 4. The deploy confirmation is theirs to give; do not submit anything before it. If the connect did not start from a deploy, end here and do not offer anything beyond the result.
+5. **If this connect started from a deploy request** (`deploy.md`, Step 2): tell the user in one sentence that `<name>` is connected and that you are continuing the deploy of the components they gave. Then go to `deploy.md`: G4 (the preview) for a guided deploy, otherwise Step 3 and Step 4. Re-run `scripts/deploy-targets.sh` first and require the org to be in `configured`. The deploy confirmation is theirs to give; do not submit anything before it. If the connect did not start from a deploy, end here and do not offer anything beyond the result.
 
 ---
 
 ## Sync workspace access (alias only)
 
-Registers or refreshes the environment's workspace CLI alias without a sign-in. Use it when the user clicks a **Sync**, **Refresh**, or **Re-sync** button (`list-orgs.md`), asks for CLI access to a connected org, or an `sf ... --target-org "<alias>"` command fails with `Session expired or invalid`. It is the same PATCH as Step 4 and never creates an environment.
+Registers or refreshes the environment's workspace CLI alias without a sign-in. Use it when the user chooses an org that needs it (`list-orgs.md`, run silently), explicitly asks to sync, asks for CLI access to a connected org, or an `sf ... --target-org "<alias>"` command fails with `Session expired or invalid`. It is the same PATCH as Step 4 and never creates an environment.
 
 **Why it is needed.** Core registers the alias only when the connect PATCH runs with `registerWorkspaceAlias=true` against a **running** workspace. So an org connected in **DX Inspector** (the Lifecycle Center UI) has a row and a credential but no alias here; an org connected in Builder Central chat has both. Alias tokens also expire after about an hour.
 
@@ -193,7 +196,7 @@ Registers or refreshes the environment's workspace CLI alias without a sign-in. 
    - `state` is `expired`: retired, not repairable. `unauthenticated`: repair path (fresh sign-in link), not a sync.
    - `readiness` is `needs-my-signin` (`userAuth: notConfigured`): another user connected this environment and this user has not signed in. Do not sync. Use the repair path (fresh link from `GET /connect/devops/environment/<id>` `redirectUrl`, login **as this user**, PATCH once with `registerWorkspaceAlias=true`), then rebuild the list.
    - `readiness` is `alias-conflict`: stop; the name belongs to another org (`troubleshooting.md`).
-   - Otherwise take `match.id`. A button click or the user's explicit ask is the confirmation, so do not ask again.
+   - Otherwise take `match.id`. Choosing the org in the list, or the user's explicit ask, is the confirmation, so do not ask again.
 2. **PATCH once.**
 
    ```bash
@@ -207,21 +210,21 @@ Registers or refreshes the environment's workspace CLI alias without a sign-in. 
    | Result | Do |
    |---|---|
    | Success | Go to step 4. |
-   | `TARGET_ORG_AUTHENTICATION_TIMEOUT` (408/504) | Transient: the org did not answer in time. Wait about 10 seconds and PATCH **once more**. If it times out again, stop: "`<name>` didn't respond in time. Try again in a few minutes." Do **not** show a sign-in link and do not call the credential stale. |
+   | `TARGET_ORG_AUTHENTICATION_TIMEOUT` (408/504) | Transient: the org did not answer in time. Wait about 10 seconds and PATCH **once more**. If it times out again, stop: "`<name>` did not respond in time. Try again in a few minutes." Do **not** show a sign-in link and do not call the credential stale. |
    | `TARGET_ORG_AUTHENTICATION_STATUS_CHECK_FAILED` (401/403) | The DX Inspector credential is stale or revoked. Repair path: fresh sign-in link, login, then PATCH once. |
    | `TARGET_ORG_UNKNOWN_ERROR` | Report the plain-language cause (for example "Environment record not found" means the id is wrong; "does not have a named credential" means the connect never finished and needs repair). Stop. |
 4. **Verify.** The alias is registered in the background after the PATCH returns, and a failure there is swallowed, so the response proves nothing about it. Wait about 5 seconds, run the resolver again, and read `readiness` for that row.
 
    | `readiness` | Say |
    |---|---|
-   | `ready` or `unverified` | Nothing about the alias beyond "`<name>` is ready in this workspace." |
-   | `needs-sync` | Repeat step 2 **once**. If still `needs-sync`: "`<name>` is connected and deploys work, but its CLI alias isn't available in this workspace. Registration needs a running workspace and the feature enabled for this org." Stop; never loop. |
+   | `ready` or `unverified` | Nothing about the alias beyond "`<name>` is ready in this workspace." (When the sync was started from a list choice, say nothing at all.) |
+   | `needs-sync` | Repeat step 2 **once**. If still `needs-sync`: "`<name>` is connected and deploys work, but its CLI alias is not available in this workspace. Registration needs a running workspace and the feature enabled for this org." Stop; never loop. |
    | `alias-conflict` | Stop; explain the name clash. |
 
    Registration targets the user's **already running** workspace only; it never starts one. If the CLI runs in a different workspace from the running one, the alias lands in the running one: tell the user which if they report it missing.
 5. **Retry the command** that triggered a failed-command sync, once, **without asking**. The same applies when a task needs CLI access to an org whose `readiness` is `needs-sync` or `needs-refresh`: run steps 1 to 4 first, then the task. Listing alone still does not sync. If it fails the same way, report it and stop. Never retry with another org's alias or `default-org`.
-6. **Batch** (`Sync all N`): run steps 1 to 4 for each row, one at a time, then report one line each (synced, timed out, sign-in needed, name clash, not available). Stop a row's retries independently; one failure does not stop the others.
-7. **Show the list again** (`list-orgs.md`, section 4) so the user sees the result.
+6. **Several orgs** (only when the user explicitly asks to sync more than one): run steps 1 to 4 for each, one at a time, then one line each (synced, timed out, sign-in needed, name clash, not available).
+7. **Show the result.** For an explicit sync ask, show the list again (`list-orgs.md`, section 4). When the sync was started silently from a list choice, skip the step 4 message and this step, and show that org's details instead (`list-orgs.md`).
 
 ## Rules
 

@@ -100,7 +100,13 @@ if [ "$CHECK_SESSIONS" = 1 ] && [ "$aliases_json" != null ]; then
 fi
 
 # Hub credential read starts now and runs alongside the checks below (consumed at the hub step).
-hub_ver="${DLC_API_VERSION:-68.0}"
+# API version: the dev org's own (DLC_API_VERSION overrides); 68.0 only if the org cannot be read.
+org_ver="${DLC_API_VERSION:-}"
+if [ -z "$org_ver" ]; then
+  org_ver=$(sf org display --json -o "$SRC" 2>/dev/null </dev/null | jq -r '.result.apiVersion // empty') || org_ver=""
+fi
+DLC_API_VERSION="${org_ver:-68.0}"
+hub_ver="$DLC_API_VERSION"
 if [ -z "$USER_AUTH_FILE" ]; then
   ( sfj $tmo sf api request rest "/services/data/v${hub_ver}/named-credentials/named-credential-setup/ALMDevOpsCenterHub" --target-org "$SRC" </dev/null > "$tmpd/hub.nc"
     sfj $tmo sf api request rest "/services/data/v${hub_ver}/named-credentials/external-credentials/ALMDevOpsCenterHub" --target-org "$SRC" </dev/null > "$tmpd/hub.ec" ) &
@@ -115,7 +121,7 @@ user_auth_json='{}'
 if [ -n "$USER_AUTH_FILE" ]; then
   user_auth_json=$(cat "$USER_AUTH_FILE")
 else
-  api_ver="${DLC_API_VERSION:-68.0}"
+  api_ver="$DLC_API_VERSION"
   # One independent call per credential: run them side by side.
   i=0
   for nc in $(printf '%s' "$rows_json" | jq -r '.result.records[]? | select((.IsExpired // false) == false and (.OrgUrl // "") != "" and (.OrgIdentifier // "") != "")

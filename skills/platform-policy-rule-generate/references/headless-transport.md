@@ -1,6 +1,6 @@
 # Headless Transport — `/headless/metadata` MD-CRUD
 
-The transport for H360 policy-rule **create / read / update** is the headless-360 MCP server's `/headless/metadata` MD-CRUD endpoint, called through `dispatch` (for CREATE/UPDATE) and `dispatch_readonly` (for the GET read-back). **DELETE is a different surface**: Core has no real metadata delete (a `/headless/metadata` DELETE 405s or no-ops), so a policy is deleted over the Data 360 MCP Data Governance Access Policy tool `d360_data_governance_access_policy_delete` (see the DELETE section below). There is no `sf`/MDAPI fallback — when the headless path is unavailable or a type/op is not onboarded, surface the gap to the operator.
+The transport for H360 policy-rule **create / read / update** is the headless-360 MCP server's `/headless/metadata` MD-CRUD endpoint, called through `dispatch` (for CREATE/UPDATE) and `dispatch_readonly` (for the GET read-back). **DELETE is a different surface**: metadata delete is not available on `/headless/metadata` (a DELETE there returns `403 INSUFFICIENT_ACCESS "DELETE functionality is not yet available for Beta customers"` — confirmed live), so a policy is deleted through the Data 360 MCP tool `d360_data_governance_access_policy_delete` (see the DELETE section below). There is no `sf`/MDAPI fallback — when the headless path is unavailable or a type/op is not onboarded, surface the gap to the operator.
 
 Always `discover` and `describe` the operation before calling it; the shapes below are the confirmed request/response contract, not a substitute for checking `describe` against the connected server version.
 
@@ -46,23 +46,35 @@ Identical body shape to CREATE, with `"method": "PUT"`.
 }
 ```
 
-The response body contains `xmlRep` with the persisted XML. Use this as the verification step after every CREATE/UPDATE, and to confirm the UI-renderable-contract check (see `SKILL.md` step 12): the parent set's `xmlRep` must carry the authored `<builderCompatible>true</builderCompatible>` (or `false` if the user opted out) plus a server-set `<builderValidated>` (observed `true` when `builderCompatible=true` was authored; do not assert a specific value).
+The response body contains `xmlRep` with the persisted XML. Use this as the verification step after every CREATE/UPDATE. The initial empty-set POST can read back `builderCompatible=false` until the rule exists; evaluate compatibility only after the final completed-set PUT/read-back. In normal builder-compatible author mode, a non-renderable completed policy must make that final PUT return a validation error. Accept a successful completed policy only when its read-back retains `<builderCompatible>true</builderCompatible>`; a successful final PUT followed by `false` or omission is a backend contract violation, so report the persisted state as a failed create and do not automatically retry or delete it. In confirmed API-only mode, accept the explicit `false` read-back with the required `# API-only:` marker. `builderValidated` is server-managed and is not proof that Policy Builder can open/save this shape or that runtime enforcement works. Never author `builderValidated`.
 
 ### DELETE — Data 360 MCP `d360_data_governance_access_policy_delete` (NOT `/headless/metadata`)
 
-Delete is **not** a `/headless/metadata` verb. Core has no real metadata delete — a `/headless/metadata` DELETE `405`s, and the metadata team's interim delete is a no-op `200` that removes nothing. Route deletes over the Data 360 MCP **Data Governance Access Policy** surface instead:
+Delete is **not** a `/headless/metadata` verb. Metadata delete is not available there — a `/headless/metadata` DELETE returns `403 INSUFFICIENT_ACCESS "DELETE functionality is not yet available for Beta customers"` (confirmed live), and does not remove anything. Delete through the Data 360 MCP tool `d360_data_governance_access_policy_delete`, passing `name` = the set's developer name. Resolve the tool through `search`/`payload_examples` before calling `execute`, as with the other Data 360 tools.
 
-```text
-Data 360 MCP: execute(tool=d360_data_governance_access_policy_delete, params={ "name": "<setDeveloperName>" })
-```
+A `PolicyRuleDefinitionSet` created via this skill surfaces as an **Access Policy** keyed by its developer name, and this is a **whole-policy delete** — one call removes the policy **and every embedded rule** (its `PolicyRuleDefinition` members). Consequences:
 
-A `PolicyRuleDefinitionSet` created via this skill surfaces as an **Access Policy** keyed by its developer name. `access_policy_delete` is a **whole-policy delete** — one call removes the policy **and every embedded rule** (its `PolicyRuleDefinition` members). Consequences:
+- There is **no leaf-before-parent ordering** and **no discrete single-rule delete**.
+- Enumerate and confirm with the MD-CRUD policy read, not a Connect call: `dispatch_readonly` GET `/headless/metadata` with `queryParams: {"type":"PolicyRuleDefinitionSet","fullName":"<name>"}`. A `404` (`INVALID_CROSS_REFERENCE_KEY "Metadata not found: PolicyRuleDefinitionSet/<name>"`) is the success signal (confirmed live). The delete itself is the only write that leaves MD-CRUD; its verification read does not.
 
-- There is **no leaf-before-parent ordering** and **no discrete single-rule delete**. To drop a single rule while keeping the policy, re-author the surviving rule set via `d360_data_governance_access_policy_rule_replace`.
-- Sets with the default `builderCompatible: true` appear in a plain `d360_data_governance_access_policy_list`; opted-out (`false`) sets need `includeIncompatible: true` to enumerate them. `access_policy_get` and `access_policy_delete` address sets by `name` regardless.
-- Confirm the delete with `d360_data_governance_access_policy_get` by `name`: a not-found result (or the policy being absent from an `includeIncompatible` list) is the success signal.
+Only when no Data 360 MCP session is connected, fall back to the Access Policy Connect REST resource on the same headless-360 session, `DELETE /services/data/ssot/data-governance/access-policies/<setDeveloperName>` (versionless, so the dispatcher injects the API version). Do not use a Connect `GET` or `d360_data_governance_access_policy_get` to confirm removal — verify with the MD-CRUD policy read above. There is no `sf` CLI fallback. This delete reaches the off-core Data Cloud service and can fail on DC connectivity — surface that as a provisioning gap to the operator.
 
-There is no `sf` CLI fallback. On the off-core Data Cloud path this delete can fail on DC connectivity — surface that as a provisioning gap to the operator.
+### Changing a rule's action — delete and recreate
+
+An update cannot replace a rule's `<action>`. A single-rule update that sends a new action **appends** it to the persisted list (for example `[Read]` becomes `[Read, TupleRead]`). On a builder-compatible set, the next set PUT then fails with `DATACLOUD_UNRENDERABLE_ACTION_SET` ("must declare exactly one action … but found 2"). There is no single-rule update path that replaces the action; to change it, delete the whole policy and recreate it:
+
+1. Read back and keep the current set and rule XML (`dispatch_readonly` GET `/headless/metadata`; retain the complete set/rule inventory).
+2. `d360_data_governance_access_policy_delete` with the set's developer name (whole policy — see the DELETE section above; this removes the policy and every embedded rule), then confirm removal with the MD-CRUD policy read (`404` = gone).
+3. POST the set, then POST the rule with the new action.
+4. PUT the set once more, so the server recomputes `builderValidated` now that the rule exists, and GET both back.
+
+Confirmed live (FLS `Forbid`/`Read` → OLS `Permit`/`TupleRead`): a naive MD-CRUD `PUT` of the rule appended the action (`[Read]` → `[Read, TupleRead]`) and the next set PUT failed `DATACLOUD_UNRENDERABLE_ACTION_SET` ("found 2 [Read, TupleRead]"); the delete-and-recreate above persisted the single new action (`[TupleRead]`) cleanly.
+
+Whole-policy delete/recreate creates an enforcement gap between steps 2 and 4: the policy and all its rules are absent until recreated. Before using it, present the complete policy/rule inventory, obtain explicit approval for the delete/recreate and the enforcement gap, and confirm a supported maintenance/quiescence window and recovery path. Do not proceed for an actively enforced policy without those safeguards. Recreate every rule and verify the complete read-back. If any recreate step fails, re-POST the retained original set and rule XML to restore the prior state, then report the actual state without claiming enforcement was restored.
+
+For a non-action rule edit, use `/headless/metadata` PUT as usual, preserve the existing action, and read back the rule immediately to confirm the action list is unchanged. Always read back the rule after any update and compare its `<action>` list with what was authored.
+
+For an existing set metadata update, GET and retain the complete set/member inventory first. PUT the full intended representation, check the write result, then GET the set and compare its full state. MD-CRUD PUT merges by fullName and does not remove omitted child members. For a new policy, POST the set, POST its rule, then PUT the completed set again to run validation with the rule present; verify both persisted components afterward.
 
 ## `xmlRep` Newlines — Flatten Defensively
 
@@ -81,7 +93,8 @@ The `'body' must be a JSON object` error can also appear spuriously on an otherw
 | `400 FIELD_INTEGRITY_EXCEPTION "Not available for deploy for this organization"` | Type/op is on the MD-CRUD allowlist, but the org lacks the feature/perm provisioning to deploy this metadata type | Org setup gap, not a skill or transport problem — surface it to the operator; do not fall back to CLI on this error alone (CLI will hit the same org gate). |
 | `400 UNSUPPORTED_OPERATION` | The type/op is genuinely not on the MD-CRUD allowlist | Onboarding gap — surface it to the operator; there is no CLI fallback for this workflow. |
 | `404` (on GET) | Type/op is allowlisted; the named member does not exist | Expected result for a not-yet-created component — not an error. |
-| `405` / no-op `200` (on a `/headless/metadata` DELETE) | Core has no real metadata delete — the verb 405s, and the interim delete is a no-op 200 that removes nothing | Do not delete via `/headless/metadata`. Route the delete over the Data 360 MCP `d360_data_governance_access_policy_delete` tool instead (see the DELETE section above). |
-| DC-connectivity error (on the Data 360 Access Policy delete) | The off-core Data Cloud delete path failed on DC connectivity | Provisioning gap — surface it to the operator; there is no `sf` CLI fallback. |
+| `403 INSUFFICIENT_ACCESS "DELETE functionality is not yet available for Beta customers"` (on a `/headless/metadata` DELETE) | Metadata delete is not available on the MD-CRUD endpoint for this org tier; nothing is removed (confirmed live) | Do not delete via `/headless/metadata`. Use `d360_data_governance_access_policy_delete` (see the DELETE section above). |
+| `DATACLOUD_UNRENDERABLE_ACTION_SET` (on a set PUT) | The rule carries more than one action, or an action/effect/resource-scope pairing the builder does not produce | See `references/deploy-errors.md`. A second action usually comes from an update that appended instead of replacing — no single-rule update replaces the action, so delete and recreate the whole policy (see "Changing a rule's action — delete and recreate"). |
+| DC-connectivity error (on the Access Policy delete) | The off-core Data Cloud delete path failed on DC connectivity | Provisioning gap — surface it to the operator; there is no `sf` CLI fallback. |
 
 See `references/deploy-errors.md` for the full server-side error taxonomy (all errors surface on the `dispatch` path).

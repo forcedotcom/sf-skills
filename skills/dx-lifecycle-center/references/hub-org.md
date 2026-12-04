@@ -5,7 +5,7 @@ The **Lifecycle Center org** is the Lifecycle Center hub that DX Inspector conne
 Three rules always hold:
 
 1. It is **never a deploy target**.
-2. It appears in a list **only when it is connected** (`hub.userAuth` is `configured`), as one clearly labelled row, **Lifecycle Center (Production Org)**, with no action button and never counted in Sync all. When it is not connected, the list does not mention it.
+2. It appears in a list **only when it is connected** (`hub.userAuth` is `configured`), as one clearly labelled row, **Lifecycle Center (Production Org)**, with no option. When it is not connected, the list does not mention it.
 3. Its credential is **never used to deploy**.
 
 ## Hub names

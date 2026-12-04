@@ -3,15 +3,21 @@
 Reference for `service-itsm-teams-configure` Step 5. Once the org has an external credential named
 `MSTeamsSetupClientCredentialsEC` and the user has supplied their Azure **Client ID** and **Tenant
 ID** (non-secret identifiers, given in chat) and written the **Client Secret** to a **gitignored
-secret file** via the Step 4a copy-paste command (**never ask for the secret in chat**; do NOT use an
-`export`-to-env-var route — an interactive `!`-prefix export runs in a different shell than the
-agent's tool calls, so the value never reaches the agent), these are the Salesforce-side writes that
+secret file** via the Step 4a separate-terminal command (**never ask for the secret in chat or
+have it pasted into the Claude Code prompt**; do NOT use an `export`-to-env-var route — the value
+never reaches the agent's tool calls), these are the Salesforce-side writes that
 populate the outbound Graph credential, the inbound-SSO Auth Provider, and the portal-user access
 that make the Teams IT Service / IT Desk apps actually work. Read the secret from that file at write
 time (`cat <secret-file>` into an in-memory variable); never print, echo, or log its value, and never
 send a literal `$TEAMS_ENTRA_CLIENT_SECRET` token to an API — always resolve it to its actual value
 first (see the Secret-substitution note in Step 2). Do all of these yourself — the user's manual
 responsibility ends at the Azure admin center.
+
+**The secret file.** The Step 4a command prints `written` only when the file was written with a
+non-empty value (`read -s` keeps it off screen and out of shell history). It must be on the machine
+the agent runs on — on a remote workspace or cloud session, the user runs the command there (e.g. over
+ssh). Before Step 5, `test -s <secret-file>` must pass (stop otherwise); after both writes below,
+`rm -f <secret-file>`.
 
 ## Populating `MSTeamsSetupClientCredentialsEC` given a user-supplied client ID/secret
 
@@ -105,7 +111,7 @@ deploy it (this sets every field, including the secret, with no UI):
 ```
 
 ```bash
-sf project deploy start --source-dir force-app --target-org <org-alias>
+sf project deploy start --source-dir force-app/main/default/authproviders/microsoft_auth_provider.authprovider-meta.xml --target-org <org-alias>
 ```
 
 **Secret handling:** substitute `<TENANT_ID>` / `<CLIENT_ID>` (non-secret) directly, but inject the
@@ -117,16 +123,18 @@ scratch file, never in emitted text):
 # template has __SECRET_PLACEHOLDER__ where <consumerSecret> should be; <TENANT_ID>/<CLIENT_ID> already filled in
 SECRET="$(cat <secret-file>)" perl -pe 's/__SECRET_PLACEHOLDER__/$ENV{SECRET}/' template.xml \
   > force-app/main/default/authproviders/microsoft_auth_provider.authprovider-meta.xml
-sf project deploy start --source-dir force-app --target-org <org-alias>
+sf project deploy start --source-dir force-app/main/default/authproviders/microsoft_auth_provider.authprovider-meta.xml --target-org <org-alias>
 rm -f force-app/main/default/authproviders/microsoft_auth_provider.authprovider-meta.xml   # shred secret-bearing file
 ```
-**Never commit the populated file** and never echo the secret. The secret comes from the gitignored
-secret file — not from chat, and not from an env var (the interactive `!`-prefix export does not
-reach the agent's shell).
+**Never commit the populated file** and never echo the secret. Once both the Named Credential and
+the Auth Provider are populated, delete the secret file too: `rm -f <secret-file>`. The secret comes from the gitignored
+secret file the user wrote from a separate terminal — not from chat, and not from an env var.
 
 Notes:
 - Use the **tenant-specific** `/…/<TENANT_ID>/oauth2/v2.0/…` endpoints, not `/common/` or
   `/organizations/` — single-tenant Azure apps reject the generic endpoints.
+- Deploy **only the one component** being written (the file path above), never the whole `force-app`
+  tree — anything else sitting in the project would otherwise be deployed too.
 - `--metadata-dir` (MDAPI format) proved flaky here ("named in package.xml but not found in zipped
   directory"); the **source-format `--source-dir` deploy is the reliable route** — include a minimal
   `sfdx-project.json` with `sourceApiVersion`.
@@ -216,7 +224,7 @@ and assign it** to the portal user. Do this yourself (Salesforce-side write):
 ```
 
 ```bash
-sf project deploy start --source-dir force-app --target-org <org-alias>
+sf project deploy start --source-dir force-app/main/default/permissionsets/Teams_Employee_ApiAccess.permissionset-meta.xml --target-org <org-alias>
 ```
 
 Then assign it: `POST /services/data/v67.0/sobjects/PermissionSetAssignment` with `AssigneeId` (the

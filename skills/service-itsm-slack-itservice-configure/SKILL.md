@@ -15,7 +15,7 @@ metadata:
   mcpTools:
     headless-360:
       tools: ["dispatch", "dispatch_readonly"]
-      semver: ">=1.0.0"
+      semver: "~1.0.0"
   cliTools:
     - tool: ["node"]
       semver: ">=18.0.0"
@@ -48,8 +48,8 @@ operation dispatches through **headless-360**.
 
 ## Scope
 
-- **Automated (API)**: turn on **`EmployeeServiceSlackEnabled`**; assign all three core permsets —
-  **`EmployeeSlackNotifications`** + **`ItsmPortalUelUserPermset`** + an API-Enabled permset — to each
+- **Automated (API)**: turn on **`EmployeeServiceSlackEnabled`**; assign the authorized subset of the three core permsets (warn if fewer than three) —
+  **`EmployeeSlackNotifications`** + **`ItsmPortalUelUserPermset`** + `Slack_ApiAccess` — to each
   confirmed employee user; list the employee portal; set the **Preferred Digital Experience Site**
   (`SLACK_PREFERRED_SITE`). Also **read** connection status.
 - **Guided + delegated**: **Connect Agentforce to Slack** (Step 6) — ensure the **IT Service Employee
@@ -192,17 +192,16 @@ returns nothing) — hand off to **`experience-portal-create`** (covers org-leve
 ### Step 4 — Manage User Access (assign the employee permission sets)
 
 The Go page's **"Manage User Access"** step assigns permission sets to each confirmed employee
-user (**never all active users** — ask which user(s), then assign). **Always assign all three core
-permsets** to each confirmed user — don't ask the user to choose a "notifications-only" vs "full"
-scope; the three together are what makes Slack for Employee Service actually usable (notifications +
-record visibility + API access), and under-assigning silently breaks record access:
+user (**never all active users** — ask which user(s), then assign). **Recommend all three core
+permsets** (notifications + record visibility + API access); assign only with the user's **explicit
+authorization** via `AskUserQuestion`, honoring a narrower scope with a warning:
 
 - **`EmployeeSlackNotifications`** — Slack notifications on ticket updates (the core of the step).
 - **`ItsmPortalUelUserPermset`** ("ITSM Portal Uel User") — read/create/edit on **Incident, Service
   Request, Case** (self-service) — lets the employee see/work their own records.
-- **API Enabled** — lets the Slack app call Connect APIs. **Reuse** any existing API-Enabled permset the
-  org already has; else **create** a Slack-named one (`PermissionSet`, `PermissionsApiEnabled = true`, e.g.
-  Name `Slack_ApiAccess` / label "Slack API Access"). See `references/manage-user-access.md`.
+- **API Enabled** — lets the Slack app call Connect APIs. **Reuse only** the skill-owned `Slack_ApiAccess` permset
+  (exact name, every other permission `false`); else **create** it (`PermissionsApiEnabled = true`). See
+  `references/manage-user-access.md`.
 
 **Agent access** is separate and conditional — assign it **only if** the user opts into the Agentforce
 agent in Slack (Step 6): the **per-agent** `Agent_Access` permset (the agent's `BotDefinition`
@@ -227,8 +226,9 @@ the email-match + license gotchas, and the `ItsmPortalUelUserPermset` / API-Enab
 
 Writes the org value `SLACK_PREFERRED_SITE` (shared, cross-feature — see Gotchas).
 
-1. Use the site list from Step 3. Ask which site to connect Slack with; **if they don't choose, pick one
-   yourself** (the only site, else the employee portal / most recent `Live` site) and tell them.
+1. Use the site list from Step 3. Ask which site via `AskUserQuestion` (recommend the only site, else
+   the employee portal / most recent `Live` site); the value is shared, so **require explicit
+   confirmation** — never pick one yourself.
 2. Read `GET /services/data/v67.0/setup/org/values/SLACK_PREFERRED_SITE` first (`stringValue` = current
    Network `Id` or `"None"`); skip the write if already the chosen site's Id.
 3. Write via `dispatch` `PATCH` to the same path with body `{ "orgValue": "<site Network Id>" }` — the
@@ -307,7 +307,7 @@ actions, prerequisites, and the no-API evidence. Display these to the user.
 | `slackbridge/connections` is CONNECTED-only — `team: null` ≠ no connection | `GET /connect/slackbridge/connections` populates `team` **only after activation**; a pending connection reads `{team: null}` yet exists and shows in **Setup → Manage Slack Connection** (Aura-only, no REST mirror). Never report a null as "request didn't land"; say "no activated connection visible via API yet" and cross-check Setup. No approve/activate endpoint. Details: `references/manage-slack-connection.md`. |
 | Version prefix required | headless-360 `dispatch`/`dispatch_readonly` don't resolve API versions — pass the full `/services/data/vXX.0/...` prefix. |
 | Step 4 permset — `EmployeeSlackNotifications`, not `SlackServiceUser`; may be license-gated | Assign the employee-side **`EmployeeSlackNotifications`** (+ `ItsmPortalUelUserPermset` for self-service record visibility — Incident/Service Request/Case, not Problem/Change); `SlackServiceUser` is a fulfiller-side one that does **not** satisfy this step. Some licenses can't hold the PSL (`400 FIELD_INTEGRITY_EXCEPTION`) — hard "wrong license" stop, not retryable. Details: `references/manage-user-access.md`. |
-| Step 4 API-Enabled permset — reuse or create | The user needs a permset with **API Enabled** for the Slack app to call Connect APIs. Reuse any existing API-Enabled permset the org has; if none, create a minimal Slack-named `PermissionSet` (`PermissionsApiEnabled = true`, e.g. `Slack_ApiAccess`). Details: `references/manage-user-access.md`. |
+| Step 4 API-Enabled permset — reuse or create | The user needs a permset with **API Enabled** for the Slack app to call Connect APIs. Reuse only the skill-owned `Slack_ApiAccess` (exact name, no other permissions); else create it (`PermissionsApiEnabled = true`). Details: `references/manage-user-access.md`. |
 | Writes succeed but Slack shows no records → site inactive/unpublished or user not a member | `SLACK_PREFERRED_SITE` and permset writes return `200/201` even when the site is `UnderConstruction`, its pages are unpublished, or the user has **no `NetworkMember`** row — so "success" is misleading. **Step 5b** verifies three distinct states (activation `Network.Status = 'Live'`; a `NetworkMember` per Step-4 user; publication — `Live` does **not** prove pages published) before any success. Remediation is **programmatic** — hand to `experience-portal-create` (owns activate/add-member/publish), UI as fallback, not UI-only. Details: `references/site-membership-verification.md`. |
 
 ---
@@ -325,10 +325,9 @@ Before emitting any user-facing summary, confirm each of the following:
       codes, endpoints, developer names, or record Ids — names are human-readable.
 - [ ] Each write ran one at a time; idempotent reads (`EmployeeServiceSlackEnabled`, `SLACK_PREFERRED_SITE`)
       checked first and the write skipped when already in the desired state.
-- [ ] Step 4: rows + assignments classified by `scripts/classify-user-access.mjs` (not eyeballed); **all
-      three core permsets always assigned** to each confirmed user — `EmployeeSlackNotifications` (not
-      `SlackServiceUser`), `ItsmPortalUelUserPermset`, and an API-Enabled permset (reused else created) — no
-      "notifications-only" scope offered; `Agent_Access` (never `Access_Agents`) only if the user wants the
+- [ ] Step 4: rows + assignments classified by `scripts/classify-user-access.mjs` (not eyeballed); the **authorized
+      subset of the three core permsets** (warned if fewer) — `EmployeeSlackNotifications` (not
+      `SlackServiceUser`), `ItsmPortalUelUserPermset`, `Slack_ApiAccess` (exact-name reuse, else created); `Agent_Access` (never `Access_Agents`) only if the user wants the
       agent; assigned to confirmed user(s) only; `wrong-license` surfaced, not retried.
 - [ ] Step 5b ran **before any success summary**: activation (`Network.Status = 'Live'`), publication (pages
       published — not implied by Live), and a `NetworkMember` per Step-4 user all confirmed (else blocking, hand

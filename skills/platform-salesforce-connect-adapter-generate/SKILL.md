@@ -180,6 +180,8 @@ For the list view to show records, all four of these must be true:
 
 ### Troubleshooting: 0 records with no error
 
+An adapter that follows the error handling rules surfaces callout failures as errors. If you see 0 records with no error, first check whether the adapter catches and discards callout exceptions, then work through these causes:
+
 | Symptom | Cause | Fix |
 |---------|-------|-----|
 | SOQL returns 0 | Remote Site Setting missing | Setup → Remote Site Settings → New |
@@ -234,19 +236,20 @@ Check the box next to each External Object → Sync
 App Launcher → search [External Object name] → confirm records appear
 ```
 
-Always end with: "Deployment complete. One step left: open the External Data Source in Salesforce Setup and click Validate and Sync."
+Give the deploy command; do not run it unless the user asks you to deploy. Say "Deployment complete. One step left: open the External Data Source in Salesforce Setup and click Validate and Sync." only after the user confirms `sf project deploy start` reported success. If the user runs the deploy and it fails, report the deploy errors and do not say deployment is complete.
 
 ---
 
 ## Error handling rules
 
-Never let an exception propagate uncaught out of `query()` — Salesforce shows a generic error to the user with no context.
+Do NOT silently return empty rows when a callout fails — the user would read a failure as "no data". Catch low-level exceptions (callout, JSON parsing) inside `query()` and rethrow them as a `DataSource.DataSourceException` with a clear message, so the user sees what went wrong instead of a generic error.
 
 | Situation | Handle it by |
 |---|---|
 | HTTP 401 | `throw new DataSource.OAuthTokenExpiredException()` |
-| HTTP 429 / rate limit | Return empty rows; log via `System.debug()` |
-| HTTP 500 or network error | Return empty rows; do not rethrow |
+| HTTP 429 / rate limit | `throw new DataSource.DataSourceException('External API rate limit reached (HTTP 429). Try again later.')` |
+| HTTP 500 or network error | `throw new DataSource.DataSourceException('External API request failed (HTTP ' + res.getStatusCode() + ').')`; for a `CalloutException`, catch it and rethrow as a `DataSource.DataSourceException` |
+| HTTP 200 with zero records | Return empty rows — this is the only case where an empty result is correct |
 | Null field in response | `record.get('field') != null ? (String) record.get('field') : ''` |
 | Nested JSON that won't flatten | Return raw JSON string as a TEXT_TYPE field rather than failing the whole query |
 
@@ -275,7 +278,7 @@ If the user says "I don't see the Custom Apex option in the dropdown", the answe
 
 ### 2. Add Remote Site Setting before testing
 
-The external API's base URL must be whitelisted or callouts fail silently — `query()` returns empty rows with no exception, no error message. Deploy as metadata or add at Setup → Remote Site Settings → New.
+The external API's base URL must be allowed, or the callout throws a `CalloutException` ("Unauthorized endpoint"). With the error handling rules above, `query()` rethrows it as a `DataSource.DataSourceException`, so the user sees the error; an adapter that swallows callout exceptions shows it as 0 records instead. Deploy as metadata or add at Setup → Remote Site Settings → New.
 
 ### 3. After Validate and Sync — set Deployment Status to Deployed
 
@@ -312,7 +315,7 @@ Setup → Tabs → Custom Object Tabs → New → select [YourObject]__x → Sav
 | Return a single `DataSource.TableResult` from `search()` | `search()` returns `List<DataSource.TableResult>` — compile error | Loop over `context.tableSelections` and return one result per table |
 | Skip COUNT handling in `query()` | List views fire COUNT queries; without detection they return wrong results | Check `columnsSelected[0].aggregation == DataSource.QueryAggregation.COUNT` |
 | Leave External Object in "In Development" | Records return 0 with no error — invisible to the user | After Validate and Sync: Object Manager → [Object]__x → Edit → Deployed |
-| Skip the Remote Site Setting | Callout fires silently, returns empty rows, no exception | Deploy `remoteSiteSettings/[API].remoteSite-meta.xml` or add manually in Setup |
+| Skip the Remote Site Setting | Callout throws `CalloutException` ("Unauthorized endpoint"); shows as 0 records if the adapter swallows it | Deploy `remoteSiteSettings/[API].remoteSite-meta.xml` or add manually in Setup |
 
 ---
 

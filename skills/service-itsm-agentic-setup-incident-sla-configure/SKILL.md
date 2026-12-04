@@ -22,8 +22,8 @@ allowed-tools: |
 # Configuring Incident SLA (End-to-End)
 
 **First action, before any question to the user:** read the IT Service Enablement gate (Phase 1a) with
-`dispatch_readonly` on `GET /services/data/v68.0/connect/setup/discovery/features`, filtered to the exact
-apiName `service-cloud-itsm-setup`. Ask nothing else until it is `ENABLED`.
+`dispatch_readonly` on `GET /services/data/v68.0/connect/setup/discovery/feature/service-cloud-itsm-setup/status`
+(the single-feature route; never the all-features list, which can report features as ENABLED). Ask nothing else until it is `ENABLED`.
 
 Configures a complete **Incident SLA pipeline** for Service Cloud ITSM — the chain deriving an
 EntityMilestone (with a computed TargetDate) on every Incident with an Entitlement, all via the
@@ -111,12 +111,13 @@ before executing.** Phase index and their non-negotiable gates:
 - **Before you start — Reuse session state** only from a successful `dispatch_readonly` this session on this
   org, unwritten since; a user statement is never cache-eligible.
 - **Phase 1a — IT Service Management gate** (`service-cloud-itsm-setup`). Exact `ENABLED` continues.
-  Exact `NOT_ENABLED` with no blocked reasons → ask “IT Service Enablement is off — enable it now?” via `AskUserQuestion` (Yes/No, never plain text; No halts) → delegate to
-  the `IncidentMgmt` SOR with that confirmation → use its verify step before continuing. Missing,
+  Exact `NOT_ENABLED` with no blocked reasons → delegate to the `IncidentMgmt` SOR and have it run its `confirm-itsm-enable` step. That step asks the user one
+  Yes/No question that starts "In the org" and names the features that are off (a No halts). Do not ask it yourself or add anything to its question and do not say the
+  user already confirmed. Continue only when a re-read shows exact `ENABLED`. Missing,
   error, blocked, or any other status halts and points to Setup.
 - **Phase 1b — Incident Management gate** (`service-cloud-itsm-incident`). Exact `ENABLED` continues; `NOT_AVAILABLE` → HALT; exact
-  `NOT_ENABLED` with no blocked reasons → its own Yes/No “Incident Management is off — enable it now?” via `AskUserQuestion`, delegate to the
-  `IncidentMgmt` SOR (MCP steps, never `Skill`), verify exact `ENABLED`; No halts.
+  `NOT_ENABLED` with no blocked reasons → delegate to the `IncidentMgmt` SOR (MCP steps, never `Skill`), whose `confirm-itsm-enable` step asks the Yes/No
+  question (a No halts). Do not ask it yourself or add anything to its question and do not say the user already confirmed. Verify exact `ENABLED`.
 - **Phase 1c — SLA Management gate.** SLA Management **and** the permanent SLA Versioning switch — two
   writes; delegate to `itsm-shakti/SLASettings`. Read both flags first. If either is off, ask with
   `AskUserQuestion` before ANY write, as two separate questions: **Q1** “SLA Management for IT Service
@@ -148,6 +149,7 @@ before executing.** Phase index and their non-negotiable gates:
 
 | Constraint | Rationale |
 |-----------|-----------|
+| Never name the org in any output, question or summary — say "the org" | A customer org name differs from any test org |
 | Gate **IT Service Management enablement** (Phase 1a), then **Incident Management** (Phase 1b, its own Yes/No) before Phase 1c — exact apiNames only, never a look-alike; rules as in the phase list above | Higher-level org gate sits above every ITSM feature |
 | Gate **SLA Management** first (Phase 1c) — **two separate writes** (SLA Management, then the one-way **SLA Versioning**); **two separate `AskUserQuestion`s before any write (Q1 SLA Management Yes/No, then Q2 permanence) — never merged, never inferred from an earlier gate's Yes**; decline/blocked/verify-fail → **HALT**; re-read + report real state | Versioning is irreversible; writes don't confirm state |
 | Offer **predefined (OOB)** first (Phase 2, Incident only); detect before seed; if chosen, seed → verify → **STOP** (no custom upsell) | OOB seed isn't idempotent — re-seed duplicates |

@@ -1,0 +1,44 @@
+<!-- Part of the life-sciences-ordermanagement-configure skill. Start at ../SKILL.md. -->
+
+## Per-screen acceptance checklist
+
+The rep performs each item on the iPad. The agent then confirms the server-side record state with the listed query. Items marked **Gate** are known platform defects: they are tested once, and the result is reported in the P5 format.
+
+### Store Check (14 screens)
+
+| # | Screen | Accept when | Configured by | Agent confirms |
+| :-- | :-- | :-- | :-- | :-- |
+| SC1 | Visits → All (`All_Visit`) | List shows Name, Account, Record Type, Status, Planned Start Time; **New** present | 9.10 (Visits nav, tab visibility), 10.1 (`DbSchema_Visit`, `DbSchema_RecordType`), 12.1 | `GET /services/data/v<API_VER>/ui-api/list-ui/Visit` to find the All list view (`All_Visit`)'s API name, then `GET …/ui-api/list-info/Visit/<that name>`: `displayColumns` include the eight columns (Name, Account, Record Type, Status, Planned Start Time, Planned End Time, Visit Priority, Visitor) |
+| SC2 | New Visit → record-type picker | In-Person, Remote, Store Check offered; Store Check selectable | 3.5 (routing pref), 9.5–9.8 (Store Check RT, routing records, profile RTs) | `GET …/headless/metadata?type=Profile&fullName=<FIELD_REP_PROFILE>` (profile `fullName` rule: Write safety): `recordTypeVisibilities` show `Visit.In_Person`, `Visit.Remote`, `Visit.Store_Check` visible. Do not use an admin describe: `recordTypeInfos[].available` reflects only the calling user |
+| SC3 | New Store Check Visit form | Account, Place (required), Record Type (read-only Store Check), Planned End Time, Parent Organization, Planned Start Time (required), Channel | 9.5 (Store Check layout + FlexiPage) | `GET /services/data/v<API_VER>/sobjects/Visit/describe/layouts/<ID:storeCheckRecordType>` lists the seven fields, with Place and Planned Start Time required |
+| SC4 | Form filled | Place lookup offers "<store> - Billing Address" | 5.6 (billing-address Place), 10.1 (`DbSchema_ContactPointAddress`) | `ContactPointAddress` for the store |
+| SC5 | Visit record | Header (Account, Place, Planned Start, Status = Planned, Channel); path Planned → In Progress → Completed; **Begin Visit**; tabs Details / Store Check / Quoted Order | 9.5 (FlexiPage tabs), 9.5 / 9.9 (Quoted Order tab, checked in 13.2), 9.11 (stage graph) | `Visit.Status = Planned` |
+| SC6 | Begin Visit | "Continue without location?" dialog → **Start Visit**; Begin Store Check disabled before start | 9.11 (stage operations/actions) | — |
+| SC7 | Visit started | Toast "Check-in complete…"; Status In Progress; **End Visit**; Begin Store Check enabled | 9.11 | `Visit.Status` = the In Progress API value recorded at 12.6, `ActualVisitStartTime` set |
+| SC8 | Store Check — Availability Audit | Title = account name, subtitle = full address; tabs Availability Audit / Primary Display / Secondary Display with counts; grouped by category; Priority ★; Target shown; the card heading may show a raw component name (K5); each tab grid shows Verified and Product, then the indicators in the 9.18 order, then Photo (no product-attribute columns, 10.1), with rows under Miscellaneous | 9.12–9.13, 9.19–9.22 (assortment, tasks, targets, templates, shares, availability), 7.2/7.5 (categories), 5.6 (address) | `AssessmentTask` rows for the Visit |
+| SC9 | Availability Audit (scrolled) | Columns Verified, Product, No Stock, Stock Count, Out-of-Stock Reason, Days of Cover, Distribution Status, Backroom Stock On-Hand, Shelf Price, Last Restock Date, Photo | 9.14, 9.17, 9.18 | `AssessmentIndicatorDefinition` per column |
+| SC10 | Filters | Out of Stock, ★ Priority (n), Anomalies | 9.12 (priority flags), 9.14 (No Stock) | — (**Anomalies**: see UNVERIFIED items) |
+| SC11 | Primary Display | Verified, Product, Primary Location Present, Facing, Share of Shelf (%), Position, Planogram Compliance | 9.15, 9.17, 9.18 | indicator rows |
+| SC12 | Primary Display (scrolled) | Planogram Compliance, Price Tag Display, Adjacency Compliance, Photo | 9.15, 9.17, 9.18 | indicator rows |
+| SC13 | Secondary Display | Verified, Product, Secondary Display, Display Location, POSM, POSM Condition, Promotional Price Display | 9.16, 9.17, 9.18 | indicator rows |
+| SC14 | Secondary Display (scrolled) | Promotional Price Display, Promotional Price Value, Secondary Display Units, Photo; **Save** / **Save & Close** persist values | 9.16–9.18, 10.1 (`DbSchema_AssessmentIndValue`, `DbSchema_RetailVisitKpi`) | `AssessmentIndValue` / `RetailVisitKpi` after sync. **Gate:** Verified checkbox not persisted |
+
+### Quotes (17 screens)
+
+| # | Screen | Accept when | Configured by | Agent confirms |
+| :-- | :-- | :-- | :-- | :-- |
+| Q1 | Quotes → All Quotes / My Quotes | Columns Quote Name, Account for Quote, Status, Subtotal, Total Price; **New** | 8.5–8.6 (Quote tab), 10.1 (`DbSchema_Quote` + profile tab visibility) | Quote list via UI API |
+| Q2 | Create New Quote — Quote Information | Sales Transaction Type, Quote Name*, Quote Currency, Account for Quote*, Description, Shipping / Billing Contact Point Address, Validation Result, Status (read-only Draft), Expiration Date, Visit, Distribution Channel, Partner Account | 8.1–8.3 (RT, layout), 8.13 (FLS), 7.16 (STT) | Layout describe |
+| Q3 | Create New Quote — more sections | Aggregation Strategy; Totals; Prepared For (Contact Name, Phone, Email, Fax); Address Information | 8.2 | **Gate:** raw i18n section-header tokens |
+| Q4–Q5 | Create New Quote — address and system | Bill/Ship To City, Zip, Latitude, Longitude, Geocode Accuracy, State/Province Code, Country Code; System Information; **Save** | 8.2, 8.13, 8.15 | `Quote.Status = Draft`. **Gate:** nil Status on Save; `Workflow_XIsLockedAndCannotBeCreated` |
+| Q6 | Quote record | Header = title + the first 5 compact-layout fields in the 8.9c order (Quote Number, Expiration Date, Syncing, Opportunity ID, Account for Quote; Expiration Date is not shown and Opportunity ID is blank on device, 13.3(c)); Grand Total, Discount, Subtotal and Billing/Shipping CPA (may show "-", K20) are read in the body, not the header; path Draft → Submitted → Request for Unlock → In Review → Rejected; tabs Quote Line Items / Details / Related (the Approval tab is hidden for the rep); Quoted Line Items + Quote Summary footer (`transactionSummary`, 8.9); no separate Quote Summary tab | 8.7–8.9 (FlexiPage, header, stage path), 8.16–8.21 (stages, approval tab) | — **Gate:** blank address |
+| Q7 | Actions (Draft) | Add Line Items, Submit | 8.17–8.18 | — |
+| Q8 | Select Price Book | Account + address shown; list of `<PRICEBOOK_n>`; Select Products enabled after choice | 7.6 (price books, entries), 10.1 (`DbSchema_Pricebook2`/`PricebookEntry`) | `Pricebook2` active, PBEs per currency |
+| Q9 | Add Products to Quote | **Store Assortment** card (n Products) and **Last Order** card (from the second quote of a store, Act 15); Add Manually; Continue | 8.10 (product views), 9.12 (assortment) | — (the Last Order card is a hard expectation at 15.2 once a Submitted quote exists (15.0); only the prefill content is a known limitation, K2) |
+| Q10–Q11 | Product picker | Tabs All Products / Priority Products; search by name, code, description; select and **Add to Quote** | 7.3, 7.7–7.8, 8.10 (`EnablePriorityProductsTab`), 9.12 (priority flags) | — |
+| Q12 | Line editor | Toast "n products were added."; columns Product (price / unit), Quantity, List Price, Discount, Additional Free Item Quantity, Net Unit Price | 7.13–7.15 (procedure), 8.9 (line display fields), 8.14 (mobile pricing TPT) | `QuoteLineItem` rows after Save |
+| Q13 | Pricing | Calculation Details popover (List Price, adjustments, Net Unit Price); footer Subtotal, Order Discount, Discount, Grand Total; counters Free Goods • Products • Items • Delivery | 7.10–7.15 (tiers, procedure) | `NetUnitPrice` equals the Act 7 simulation. **Gate:** reprice ComponentContext error |
+| Q14 | Review Order | Close, lock icon (then the app passcode, human-entered, 14.5a), Submit Order (disabled until signed); summary card; Delivery Details; Order Total | 8.13, 8.18, 8.22 | — |
+| Q15 | Disclaimer + signature | `<DISCLAIMER_COUNTRY>`-prefixed `<DISCLAIMER_TEXT>`; Your Signature pad with Clear | 8.28 (disclaimer), 8.22, 8.26–8.27 (signature), 10.1 (`DbSchema_ComplianceStatementDef`, `DbSchema_DigitalSignature`) | — |
+| Q16 | Submitted | Toast "Review submitted successfully."; path at Submitted; lines read-only; Quote Summary (Subtotal / Discount / Grand Total) | 8.17–8.19 | `Quote.Status = Submitted`; one `DigitalSignature`. **Gate:** double submit |
+| Q17 | Actions (Submitted) | Request for Unlock, View Line Items, Generate PDF | 8.21 (unlock action + approval flow), 8.23–8.24, 8.29 (documents) | `QuoteDocument` created `In Progress` at Submit; one Generate PDF tap completes it (toast "PDF generation started"; no viewer on the iPad; the PDF opens on web). **Gate:** PDF stuck In Progress (G2); unlock route (G10) |

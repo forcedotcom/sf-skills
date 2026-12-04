@@ -49,7 +49,7 @@ To exclude test classes:
 ### Methods with too many parameters
 
 ```xpath
-//Method[@Arity >= 5 and @Constructor = false()]
+//Method[@Arity > 5 and @Constructor = false()]   (more than 5; constructors are Method nodes, drop the second predicate to include them)
 ```
 
 **AST evidence:** `Method[@Arity]` gives parameter count directly.

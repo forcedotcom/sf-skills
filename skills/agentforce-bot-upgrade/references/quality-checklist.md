@@ -17,6 +17,8 @@ Run this checklist before handing off to `/agentforce-generate`.
 - For Offline mode, action signatures come from local Apex/Flow/referenced files when present, falling back to bot metadata mappings when they are not; unresolved signature details are tracked in `open_questions` (non-blocking).
 - Dialog-to-subagent and intent-to-subagent mappings are consistent.
 - High-risk flows contain clear deterministic guidance.
+- When the bot has custom knowledge feedback, the Agent Spec keeps its logging actions (never `CANDIDATE_FOR_REMOVAL`), turns off knowledge pre-fetch, and asks for and logs feedback after every knowledge answer (see [Mapping Rules](mapping-rules.md), Custom Knowledge Feedback Mapping Rule). Default `logFeedback` capture is not converted.
+- Every action input that the bot sets from a context variable, a fixed value or an earlier action's output is bound to the same value in the Agent Spec (see [Mapping Rules](mapping-rules.md), Action Input Source Mapping Rule).
 
 ## Handoff Readiness
 
@@ -30,4 +32,6 @@ Run this checklist before handing off to `/agentforce-generate`.
 - Missing action inventory for flows that clearly invoke actions
 - Claimed parity while unresolved items are not documented
 - Ambiguous routing with no fallback
+- The bot has custom knowledge feedback, but one of its logging actions (Apex or flow) is missing from the action inventory or is marked `CANDIDATE_FOR_REMOVAL`
+- An action input that the bot sets from a context variable, a fixed value or an earlier action's output is missing, or is left for the model to fill
 - Unresolved or ambiguous open questions remain before automatic handoff to `/agentforce-generate`

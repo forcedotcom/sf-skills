@@ -99,6 +99,18 @@ sf data query --query "SELECT Id, DeveloperName, Name FROM Group WHERE Type = 'Q
 ```
 If it is a queue, stop before writing any file: tell the user a sharing rule can't share records with a queue, and offer a public group with the same members or a role instead. Never put a queue in `<sharedTo>`, as `<queue>` or `<group>`: the deploy fails with "field integrity exception: unknown (invalid user or group)".
 
+**Fields a rule's criteria can use.** Criteria-based and guest rules accept only some of an object's fields. When the user asks which fields they can filter on, or you pick criteria fields, list the object's fields:
+```bash
+sf data query --use-tooling-api --query "SELECT QualifiedApiName, Label, DataType, IsCalculated FROM FieldDefinition WHERE EntityDefinition.QualifiedApiName = '<ObjectName>'" --target-org <org>
+```
+Then leave out the fields criteria don't accept:
+- formula and roll-up summary fields (`IsCalculated` is true);
+- Currency, Long Text Area, Rich Text Area, multi-select picklist, and encrypted fields, by `DataType` (for example `Currency(16, 2)`, `Picklist (Multi-Select)`);
+- on any object: `Id`, `IsDeleted`, `CreatedDate`, `LastModifiedDate`, `SystemModstamp`, `LastActivityDate`, `LastViewedDate`, `LastReferencedDate`, `MasterRecordId`, `ConnectionReceivedDate`, `ConnectionSentDate`, `UserRecordAccessId`, and `RecordVisibilityId`;
+- on Opportunity also `IsPrivate`, `ForecastCategory` (use `ForecastCategoryName`), `StageSortOrder`, `Fiscal`, `PushCount`, `IqScore`, `HasOpenActivity`, and `HasOverdueTask`; on Contact `IsPersonAccount`.
+
+Criteria never accept these fields, so don't offer to try one in a rule. Lookups to User are accepted. Mark any other lookup as "may not be accepted": that depends on the lookup's delete setting, which this query doesn't return. Filter the rows yourself; don't add these conditions to the WHERE clause. Tell the user the remaining list is close but not exact, because no API returns the exact list and other standard fields can also be rejected; the deploy rejects a field it doesn't accept with FIELD_INTEGRITY_EXCEPTION.
+
 ### Phase 3 — Execute Operation
 
 #### For Get:
@@ -170,6 +182,7 @@ If it is a queue, stop before writing any file: tell the user a sharing rule can
 ### Criteria Rule Checks
 - [ ] Is `<includeRecordsOwnedByAll>` present (required boolean)?
 - [ ] Does each `<criteriaItems>` have `<field>`, `<operation>`, and `<value>`?
+- [ ] Is each `<field>` one criteria accept (not formula, roll-up summary, Currency, Long or Rich Text Area, multi-select picklist, encrypted, or a system field listed in Phase 2)?
 - [ ] Are picklist values valid for the target org?
 
 ### Guest Rule Checks   CRITICAL
@@ -215,6 +228,7 @@ If it is a queue, stop before writing any file: tell the user a sharing rule can
 | `includeRecordsOwnedByAll` is required on criteria rules | Missing it causes: "Required field is missing: sharingCriteriaRules" |
 | `includeHVUOwnedRecords` is required on guest rules | Missing it causes deployment failure |
 | Criteria field values must exist as picklist values on the org | Invalid values cause: "Picklist value does not exist" |
+| Criteria can use only fields that sharing rule criteria accept | Formula, roll-up summary, Currency, Long/Rich Text Area, multi-select picklist, and encrypted fields (and the system fields listed in Phase 2) fail at deploy with FIELD_INTEGRITY_EXCEPTION |
 | Never hardcode file paths — resolve from `sfdx-project.json` | Customer projects use custom package directories |
 | For managed package custom objects, use the full API name including namespace prefix (e.g., `ns__Object__c`) | Namespace-prefixed objects store sharing rules under the prefixed name |
 | `sharedTo` and `sharedFrom` cannot be edited in place | Platform does not support modifying sharing targets — deploy will fail. Delete the rule and create a new one instead |
@@ -236,6 +250,7 @@ If it is a queue, stop before writing any file: tell the user a sharing rule can
 | Account rule missing `accountSettings` | Add `<accountSettings>` with all three access level sub-elements set to `None` |
 | Criteria rule missing `includeRecordsOwnedByAll` | Add `<includeRecordsOwnedByAll>true</includeRecordsOwnedByAll>` |
 | Picklist value mismatch | Query the org for valid values before generating criteria |
+| User asks which fields they can filter on | List the object's fields without the ones criteria don't accept (see "Fields a rule's criteria can use" in Phase 2), and say the list is close but not exact |
 | Appending duplicates existing rule name | Check existing `<fullName>` values before writing |
 | Guest user nickname not found | Query: `SELECT CommunityNickname FROM User WHERE UserType='Guest' AND IsActive=true` |
 | User requests edit to `sharedTo` or `sharedFrom` | Not supported — refuse the edit and instruct user to delete + create a new rule |

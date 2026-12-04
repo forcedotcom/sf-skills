@@ -82,8 +82,8 @@ The stable, **verified-working** paths at time of writing (confirmed live agains
 | Poll self-service site job | GET | `/services/data/v67.0/connect/self-service/site/status/{jobId}` |
 | Partner (PRM) portal — synchronous | POST | `/services/data/v67.0/connect/prm/setup/sites` |
 | Poll a community-create `BackgroundOperation` job | GET | `/services/data/v67.0/query?q=SELECT+Id,+Status+FROM+BackgroundOperation+WHERE+Id='<jobId>'` |
-| Create the Agentforce employee agent (optional) | PATCH | `/services/data/v67.0/headless/invoke/einstein/genai-agentbuilder/create-copilot-from-template` |
-| List service-agent templates for the AI-portal editor | GET | `/services/data/v67.0/headless/invoke/platform/communities/unified-aiportal-setup/get-service-agent-templates` |
+| Create the Agentforce employee agent (optional) | PATCH | `einstein.genai-agentbuilder.createCopilotFromTemplate` |
+| List service-agent templates for the AI-portal editor | GET | `platform.communities.unified-aiportal-setup.getServiceAgentTemplates` |
 
 If `discover` surfaces a different/newer operation id for one of these, prefer the `path` it
 returns (already dispatch-ready) over the hardcoded table above — the table is a fallback, not a
@@ -107,7 +107,7 @@ body:
   "siteType": "AURA",                              // AURA (default) or LWR — never Visualforce
   "guestEmbeddedServiceConfigId": "<guest ESD id>",// REQUIRED
   "embeddedServiceConfigId": "<auth ESD id>",      // optional
-  "enableForGuest": true
+  "enableForGuest": false                          // true ONLY with explicit user authorization for guest access
 }
 ```
 
@@ -193,7 +193,7 @@ distinct call and is not required to stand up the portal:
 
 ```text
 method: "PATCH"
-url:    "/services/data/v67.0/headless/invoke/einstein/genai-agentbuilder/create-copilot-from-template"
+fully-qualified-operation-id:    "einstein.genai-agentbuilder.createCopilotFromTemplate"
 body:
 {
   "templateNameOrId": "EmployeeCopilot__AgentforceEmployeeAgent",

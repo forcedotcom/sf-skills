@@ -33,8 +33,8 @@ Resolve the running user's Id first — `GET /services/oauth2/userinfo` and read
 
 ## 5. Education Cloud Foundation enabled
 
-`GET /headless/invoke/platform/education-cloud-settings` → read `educationCloudEnabled`.
+`setup.platform.education-cloud-settings.getEducationCloudSettings` → read `educationCloudEnabled`.
 
 - `true` → all checks pass, proceed to Step 1.
-- `false` → this flips the org into Education Cloud mode and is **IRREVERSIBLE**. Warn the user explicitly and ask for confirmation before enabling. On confirmation: `PATCH /headless/invoke/platform/education-cloud-settings/enable-education-cloud`, then cold-verify with a fresh `GET /headless/invoke/platform/education-cloud-settings` (a `success:true` on the PATCH is not proof — re-read `educationCloudEnabled`). If the API path fails, fall back to the manual path: Setup → "Set Up Education Cloud" → toggle → Save, wait for the user to confirm, then re-verify with the same GET.
+- `false` → this flips the org into Education Cloud mode and is **IRREVERSIBLE**. Warn the user explicitly and ask for confirmation before enabling. On confirmation: `setup.platform.education-cloud-settings.enableEducationCloud`, then cold-verify with a fresh `setup.platform.education-cloud-settings.getEducationCloudSettings` (a `success:true` on the PATCH is not proof — re-read `educationCloudEnabled`). If the API path fails, fall back to the manual path: Setup → "Set Up Education Cloud" → toggle → Save, wait for the user to confirm, then re-verify with the same GET.
 - If the user declines to enable it, STOP — do not proceed to Step 1.

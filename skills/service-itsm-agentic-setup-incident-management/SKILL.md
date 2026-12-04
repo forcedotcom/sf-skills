@@ -64,8 +64,8 @@ send the prefix once.
    what the calls return, not by a step's `status` label — a step labelled `proposed` may still be served.
    A `discover` miss or a `401`/`403`/`404` means the surface isn't available to this user or org: surface
    it and stop.
-2. **This skill owns both prerequisite gates.** Behavior step 2 already confirmed IT Service Enablement and
-   the master switch on. If a SOR's own check reads either as anything but `ENABLED`, go back to step 2 —
+2. **This skill owns both prerequisite gates.** Behavior step 2 already checked that IT Service Enablement and
+   the master switch read `ENABLED`. If a SOR's own check reads either as anything but `ENABLED`, go back to step 2 —
    never run a SOR's own enable or delegate step for them, and never follow a hand-off a SOR names for
    either gate or for another feature on this menu.
 3. **Read before write.** Read the current state through the SOR's read steps. If it already matches what
@@ -98,8 +98,8 @@ business context that informs which features are relevant — never for which fe
 Every feature below depends on IT Service Enablement (`service-cloud-itsm-setup`) and uses the recommended
 ITSM Incident Management check (`service-cloud-itsm-incident`). Before showing the menu—or before a direct
 single-feature handoff—`discover` the `IncidentMgmt` SOR by intent and `describe` its steps, then check the
-two gates in this order, using that SOR for every read, enable, and verify
-(`read-/enable-/verify-itsm-setup-feature-status`, `read-/enable-/verify-itsm-incident-feature-status`).
+two gates in this order with that SOR's read steps (`read-itsm-setup-feature-status`, then
+`read-itsm-incident-feature-status`); any enable goes only through its `confirm-itsm-enable` step.
 Follow its current invocation and prefix each stored path as its version note says: use the org's full API
 version with its minor, such as `v68.0`, never a bare major. If a feature read fails, stop and do not retry
 other version strings. Never read or toggle `service-cloud-incident-management`, and do
@@ -110,21 +110,20 @@ gates section says: `ENABLED` continues even with blocked reasons or an unfinish
 `NOT_AVAILABLE` or a blocked reason halts — show the reason as plain text (its message is HTML-escaped
 markup) and do not attempt enable. Never infer success from a write response.
 
-1. **IT Service Enablement** — only exact `ENABLED` continues. Exact `NOT_ENABLED` with no blocked reasons:
-   ask **“IT Service Enablement is off — enable it now?”** with `AskUserQuestion` (single-select, exactly
-   two options: Yes and No) — every time, never as plain text, and do not preview the menu before it is
-   answered. Yes → delegate to the `IncidentMgmt` SOR (read → enable → verify), stating the user already
-   confirmed this exact change so it does not ask again; continue only when verify reads exact `ENABLED`.
+1. **Both gates, one question.** Exact `ENABLED` on both continues. When IT Service Enablement or
+   Incident Management reads exact `NOT_ENABLED` with no blocked reasons (for Incident Management,
+   `IT_SERVICE_NOT_ENABLED` is allowed only while IT Service Enablement also reads `NOT_ENABLED`), run the
+   `IncidentMgmt` SOR's `confirm-itsm-enable` step once. That step asks the user one Yes/No question
+   (`AskUserQuestion`) that starts "In the org" and names only the features that are off, and on Yes turns them on in
+   order and reads them back. Do not ask it yourself or add anything to its question, do not say the user already confirmed, do not
+   dispatch its enable steps yourself, and do not preview the menu before it is answered. If the
+   `IncidentMgmt` SOR has no `confirm-itsm-enable` step, stop with a plain explanation.
    Delegating means the MCP tools, not a Claude Code skill: `describe` the `IncidentMgmt` SOR, read
    its steps by `id`, and `dispatch` each step exactly as the SOR defines it. Never call `Skill` for
    it and never invent an enable URL.
-   No → stop and point to Setup. Missing entry, blocked reasons, error, or any other status → stop and explain
-   plainly; no question.
-2. **Incident Management** — same pattern, second: exact `NOT_ENABLED` with no blocked reasons →
-   `AskUserQuestion` **“Incident Management is off — enable it now?”** (Yes/No); Yes → delegate to the
-   `IncidentMgmt` SOR with the same already-confirmed statement and continue only on verify exact
-   `ENABLED`; No → stop and point to Setup. `NOT_AVAILABLE`, blocked reasons, error, or anything else → stop
-   and explain; no question.
+2. Continue only when both gates then read exact `ENABLED`. A No answer → stop and point to Setup.
+   `NOT_AVAILABLE`, a missing entry, any other blocked reason, an error, or any other status → stop and
+   explain plainly; no question.
 
 Never offer to bypass either gate.
 
@@ -235,8 +234,9 @@ so only that tier's milestones fire.
 - ALWAYS show "(via service-itsm-agentic-setup-incident-management)" in the setup header
 - ALWAYS check the IT Service Enablement and master-switch prerequisites (Behavior step 2) through
   the `IncidentMgmt` SOR before showing the menu or handing off a named feature
-- ALWAYS ask each off gate with `AskUserQuestion` (single-select Yes/No), every time, never as plain text,
-  before delegating the enable; No stops and points to Setup
+- ALWAYS hand an off gate to the `IncidentMgmt` SOR's `confirm-itsm-enable` step, which asks one Yes/No
+  question for both gates; never ask it yourself and never say the user already confirmed; No stops and
+  points to Setup
 - ALWAYS require exact `ENABLED` verification for `service-cloud-itsm-setup` before the Incident switch;
   anything else stops. Never read or toggle `service-cloud-incident-management`
 - ALWAYS present the feature menu before configuring any selected feature (the master-switch prerequisite
@@ -253,6 +253,7 @@ so only that tier's milestones fire.
 - ALWAYS read each status from the org just before you show it (step 0) — a failed read is **Couldn't
   check**, never **Not done**
 - Do not show Salesforce record IDs in any output — human-readable names only
+- Never name the org in any output, question or summary — say "the org". A customer org name differs from any test org
 
 ---
 
@@ -262,8 +263,8 @@ Before emitting any menu or summary, confirm each; adjust the output before send
 
 - [ ] The header line ends with `(via service-itsm-agentic-setup-incident-management)`
 - [ ] Both prerequisite gates were read from the org through the `IncidentMgmt` SOR just before the menu
-      or direct feature handoff; each off gate was asked with `AskUserQuestion` (Yes/No), not plain text,
-      before the enable was delegated
+      or direct feature handoff; any off gate went through `confirm-itsm-enable`, which asked one Yes/No
+      question, and this skill asked no gate question of its own
 - [ ] The exact `service-cloud-itsm-setup` entry verified exact `ENABLED` before the Incident-switch
       sequence; any other result stopped
 - [ ] The feature menu is the full table, every row with its status, then the reply line — no

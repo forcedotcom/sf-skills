@@ -13,6 +13,7 @@ Render a table with **all four columns** — never omit `Configured Value`:
 - `Check` — check description
 - `Status` — OK, FAIL, or MANUAL verification required
 - **`Configured Value`** — the actual value read from the org (CORS URLs, Enabled/Disabled, app name, PSL assignment, etc.)
+  **Never include secrets** — no client secrets, `ConsumerSecret`, access/refresh tokens, or private keys. For secret-bearing settings report only `set` / `not set` from a manual check.
 - `Action Required` — the remediation for any FAIL / MANUAL (Setup path from the checklist)
 
 ## Status rendering rules
@@ -30,11 +31,11 @@ Only `MISCONFIGURED`, `MISSING`, `DISABLED`, `ERROR` are FAIL.
 
 ## Special cases
 
-**Azure AD App check when `MANUAL_CHECK_REQUIRED`** (Tenant ID not provided) — after the table add:
+**Azure AD App checks (always `MANUAL_CHECK_REQUIRED`)** — after the table add:
 
-> **Note —** The Azure AD App check requires manual verification. Re-run and provide the Azure AD
-> Tenant ID to validate the Azure app, or verify it manually per the Salesforce help doc for
-> configuring the Teams fulfiller-hub app.
+> **Note —** The Azure AD App checks require manual verification in Azure Portal. This skill does
+> not use the org's client secret to call Microsoft. Verify the listed items per the Salesforce help
+> doc for configuring the Teams fulfiller-hub app.
 
 **Swarming per-user OAuth token when `MISSING`** — the token is minted on the user's first swarm
 attempt. Tell the user to: open Microsoft Teams → the **Salesforce IT Desk app** (the fulfiller
@@ -81,11 +82,16 @@ per-user OAuth token for the `MSTeamsBrowserFlowEC` external credential (a stale
 swarming even when config is correct). Ask first with `AskUserQuestion`; only proceed on an
 explicit "yes."
 
-This is the **one state-changing action** in this skill. Perform it as the end-user (the person
-with the swarming issue):
+This is the **one state-changing action** in this skill. It clears the per-user token of the
+**authenticated headless-360 identity**, so it must run as the end-user (the person with the
+swarming issue):
 
-1. **Check current token:**
-   `dispatch_readonly GET /services/data/v65.0/named-credentials/credential?principalType=PerUserPrincipal&externalCredential=MSTeamsClientCredentialsEC`
+0. **Confirm identity:** `dispatch_readonly GET /services/data/v65.0/chatter/users/me` and show the
+   returned username. Proceed only if it matches the end-user's username collected in Step 1 and the
+   user confirms via `AskUserQuestion`; otherwise stop and tell them to re-run as that user.
+1. **Check current token** (same external credential that step 2 deletes):
+   `dispatch_readonly GET /services/data/v65.0/named-credentials/credential?principalType=PerUserPrincipal&externalCredential=MSTeamsBrowserFlowEC`
+   If the precheck errors or shows no token, stop — don't issue the DELETE.
 2. **Clear it:**
    `dispatch DELETE /services/data/v65.0/named-credentials/credential?principalType=PerUserPrincipal&externalCredential=MSTeamsBrowserFlowEC`
 

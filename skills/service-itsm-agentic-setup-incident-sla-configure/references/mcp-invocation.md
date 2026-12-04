@@ -51,15 +51,15 @@ them too.
 
 | Method + path | Purpose |
 |---------------|---------|
-| `GET  /headless/invoke/platform/slasettings/get-sla-management-permission` | Phase 1c — read whether SLA Management is on (composite: Entitlements + Simplified SLA Setup + Pause Milestone). Delegated to `itsm-shakti/SLASettings` |
-| `PATCH /headless/invoke/platform/slasettings/set-sla-management-permission` | Phase 1c — turn SLA Management on (`isEnabled:true`; flips the three prefs atomically; requires Entitlements already on or it throws). **Reversible.** Delegated to `itsm-shakti/SLASettings` |
-| `GET  /headless/invoke/platform/slasettings/get-sla-versioning-permission` | Phase 1c — read whether SLA Versioning is on. Delegated to `itsm-shakti/SLASettings` |
-| `PATCH /headless/invoke/platform/slasettings/set-sla-versioning-permission` | Phase 1c — turn SLA Versioning on (`isEnabled:true`). **Separate write; permanent / one-way** — the controller refuses to disable it. Delegated to `itsm-shakti/SLASettings` |
+| `setup.platform.slasettings.getSlaManagementPermission` | Phase 1c — read whether SLA Management is on (composite: Entitlements + Simplified SLA Setup + Pause Milestone). Delegated to `itsm-shakti/SLASettings` |
+| `setup.platform.slasettings.setSlaManagementPermission` | Phase 1c — turn SLA Management on (`isEnabled:true`; flips the three prefs atomically; requires Entitlements already on or it throws). **Reversible.** Delegated to `itsm-shakti/SLASettings` |
+| `setup.platform.slasettings.getSlaVersioningPermission` | Phase 1c — read whether SLA Versioning is on. Delegated to `itsm-shakti/SLASettings` |
+| `setup.platform.slasettings.setSlaVersioningPermission` | Phase 1c — turn SLA Versioning on (`isEnabled:true`). **Separate write; permanent / one-way** — the controller refuses to disable it. Delegated to `itsm-shakti/SLASettings` |
 | `GET  /services/data/v{version}/setup/org/preferences/IncPriorityMatrixEnabled` | Phase 2 / 6 — is the Impact × Urgency priority matrix on? Read-only warning, not a gate |
 | `GET  /services/data/v{version}/sobjects/Incident/describe` | Preflight — Incident Management on + SLA fields present |
 | `GET  /services/data/v{version}/query` | SOQL reads (BusinessHours, SlaProcess, EntityMilestone) via `query_params.q` |
-| `GET  /headless/invoke/platform/slasettings` | Phase 2 / 4B — the seeder's existence map (get-existing-checkbox-states); lowercase keys `{incident,problem,changeRequest}`, `true` = default already seeded (dedup read) |
-| `PATCH /headless/invoke/platform/slasettings/save-selected-options` | Phase 4B — seed the predefined bundle in one call; body `{"selectedOptions":["incident"]}` (**lowercase** — capitalized 500s); provisions the full active policy + Entitlement + criteria |
+| `setup.platform.slasettings.getExistingCheckboxStates_DefaultSlaPolicyController` | Phase 2 / 4B — the seeder's existence map (get-existing-checkbox-states); lowercase keys `{incident,problem,changeRequest}`, `true` = default already seeded (dedup read) |
+| `setup.platform.slasettings.saveSelectedOptions` | Phase 4B — seed the predefined bundle in one call; body `{"selectedOptions":["incident"]}` (**lowercase** — capitalized 500s); provisions the full active policy + Entitlement + criteria |
 | `GET  /services/data/v{version}/connect/sla-management/sla-policies` | List Incident SLA policies via `query_params.processTypes=Incident` (coexistence detect — is another active Incident policy present?) |
 | `POST /services/data/v{version}/connect/sla-management/milestone-types` | Create MilestoneType |
 | `POST /services/data/v{version}/connect/sla-management/sla-policies` | Create SLA Policy (SlaProcess) |
@@ -88,31 +88,29 @@ via the same Setup Discovery Connect API used by Phase 1b:
 
 ```json
 mcp__headless-360__dispatch_readonly({
-  "url":    "/services/data/v{version}/connect/setup/discovery/features",
+  "url":    "/services/data/v{version}/connect/setup/discovery/feature/service-cloud-itsm-setup/status",
   "method": "GET"
 })
 ```
 
-Filter `body.features[]` client-side to the element where `apiName == "service-cloud-itsm-setup"` —
-the **exact** apiName, never a look-alike. Only the exact status `ENABLED` passes immediately.
-Only exact `NOT_ENABLED` with no blocked reasons is eligible for confirmed enablement.
+The response is one feature (`body.status`). Use this single-feature route only: the all-features list
+`.../discovery/features` can report features as `ENABLED` when they are not, so a gate read from it passes wrongly. Use the
+**exact** apiName `service-cloud-itsm-setup`, never a look-alike. Only the exact status `ENABLED` passes immediately.
+Only exact `NOT_ENABLED` with no blocked reasons is eligible for the delegated enable.
 
 **Status → action:**
 
 - `ENABLED` → continue to Phase 1b (the Incident Management gate), then Phase 1c.
-- Exact `NOT_ENABLED` with no blocked reasons → ask every time, never as plain text, with a single
-  `AskUserQuestion` (single-select, exactly two options: Yes and No): **“IT Service Enablement is off —
-  enable it now?”** The options are exactly “Yes” and “No”, with no other text in the question
-  or options. Do not preview later steps before it is answered.
-  - **Yes** → delegate to the `IncidentMgmt` SOR, explicitly stating that the user already
-    confirmed this exact change in this conversation so the delegate does not ask again. Run
-    `read-itsm-setup-feature-status`, `enable-itsm-setup-feature`, and
-    `verify-itsm-setup-feature-status`. The delegate owns the empty-body POST and the read-back.
-    If blocked reasons are present, the call fails, the entry is missing, or the verify step does
-    not read exact `ENABLED`, halt, surface the raw error or blocked reasons, and point to Setup.
-    Delegating means the MCP tools, not a Claude Code skill: `describe` the `IncidentMgmt` SOR, read
-    its steps by `id`, and `dispatch` each step exactly as the SOR defines it. Never call `Skill` for
-    it and never invent an enable URL.
+- Exact `NOT_ENABLED` with no blocked reasons → delegate to the `IncidentMgmt` SOR. Its
+  `confirm-itsm-enable` step asks the user one Yes/No question (`AskUserQuestion`, never plain text) that starts
+  "In the org" and names the features that are off. Never name the org itself. Do not ask it yourself or add anything to its question, do not say the user already confirmed, and do
+  not preview later steps before it is answered.
+  - **Yes** → IncidentMgmt's own enable and verify steps run inside `confirm-itsm-enable`. Do not
+    dispatch IncidentMgmt's enable step or POST its enable route yourself. Continue only when
+    IT Service Enablement then reads exactly `ENABLED`; blocked reasons, an error, a missing entry, or
+    any other status halts with a plain explanation.
+    Delegating means the MCP tools, not a Claude Code skill: `discover` and `describe` the `IncidentMgmt` SOR; if discover misses it, describe fails, or it has no `confirm-itsm-enable` step, halt with a plain explanation, then run its
+    `confirm-itsm-enable` step. Never call `Skill` for it and never invent an enable URL.
   - **No** → halt, point to Setup for manual enablement.
 - Missing entry, error, blocked reasons, or any other status → halt and point to Setup; do not
   ask to enable and do not delegate.
@@ -128,14 +126,14 @@ Setup Discovery instead.
 
 ```json
 mcp__headless-360__dispatch_readonly({
-  "url":    "/services/data/v{version}/connect/setup/discovery/features",
+  "url":    "/services/data/v{version}/connect/setup/discovery/feature/service-cloud-itsm-incident/status",
   "method": "GET"
 })
 ```
 
-The endpoint returns the full feature catalog (~763 entries, ~1.1 MB) and does not honor
-`?apiName=` server-side. Filter `body.features[]` client-side to the element where
-`apiName == "service-cloud-itsm-incident"` — the **exact** apiName. Read its `status`
+The response is one feature. Use this single-feature route only: the all-features list
+`.../discovery/features` can report features as `ENABLED` when they are not. Use the **exact**
+apiName `service-cloud-itsm-incident`. Read its `status`
 (`ENABLED` / `NOT_ENABLED` / `NOT_AVAILABLE`).
 
 > **Never substitute a look-alike.** The catalog also contains `service-cloud-incident-management`
@@ -152,17 +150,14 @@ The endpoint returns the full feature catalog (~763 entries, ~1.1 MB) and does n
   surface it** — the master cannot be enabled here, so there is no ack and no delegate. This is the
   correct terminal outcome on an unlicensed org (do not pursue Case Management / generic Incident
   Management as a workaround).
-- `NOT_ENABLED` → get an explicit `AskUserQuestion` ack first (per `references/workflow.md` Phase 1b), phrased
-  as the delegate's own confirm payload — `Master Incident Management: NOT_ENABLED → ENABLED` — then
-  delegate to the `IncidentMgmt` SOR, stating that the user already confirmed this exact change
-  in this conversation. That "yes" **is** the delegate's confirm-to-write (same change, same session,
-  nothing written in between), so do **not** ask a second time. Run the delegate's
-  `read-itsm-incident-feature-status`, `enable-itsm-incident-feature`, and
-  `verify-itsm-incident-feature-status` steps, and require exact `ENABLED` before continuing. If the
-  user declines, halt — every downstream SLA artifact depends on the master being on.
-  Delegating means the MCP tools, not a Claude Code skill: `describe` the `IncidentMgmt` SOR, read
-  its steps by `id`, and `dispatch` each step exactly as the SOR defines it. Never call `Skill` for
-  it and never invent an enable URL.
+- `NOT_ENABLED` → delegate to the `IncidentMgmt` SOR (per `references/workflow.md` Phase 1b). Its
+  `confirm-itsm-enable` step asks the one Yes/No question for `Master Incident Management: NOT_ENABLED → ENABLED`.
+  Do not ask it yourself or add anything to its question and do not say the user already confirmed. On Yes, IncidentMgmt's own enable and verify
+  steps run inside `confirm-itsm-enable`; do not dispatch its enable step or POST its enable route yourself.
+  Continue only when Incident Management then reads exactly `ENABLED`. No, an error, or any other status
+  halts with a plain explanation and no question — every downstream SLA artifact depends on the master being on.
+  Delegating means the MCP tools, not a Claude Code skill: `discover` and `describe` the `IncidentMgmt` SOR; if discover misses it, describe fails, or it has no `confirm-itsm-enable` step, halt with a plain explanation, then run its
+  `confirm-itsm-enable` step. Never call `Skill` for it and never invent an enable URL.
 
 ## Phase 1c — SLA Management for IT Service prerequisite gate
 
@@ -195,7 +190,7 @@ and report the **real** state.
 
 ```json
 mcp__headless-360__dispatch_readonly({
-  "url":    "/headless/invoke/platform/slasettings/get-sla-management-permission",
+  "fully-qualified-operation-id":    "setup.platform.slasettings.getSlaManagementPermission",
   "method": "GET"
 })
 → true | false     // composite over Entitlements + Simplified SLA Setup + Pause Milestone
@@ -208,7 +203,7 @@ mcp__headless-360__dispatch_readonly({
 
 ```json
 mcp__headless-360__dispatch_readonly({
-  "url":    "/headless/invoke/platform/slasettings/get-sla-versioning-permission",
+  "fully-qualified-operation-id":    "setup.platform.slasettings.getSlaVersioningPermission",
   "method": "GET"
 })
 → true | false
@@ -220,7 +215,7 @@ mcp__headless-360__dispatch_readonly({
 
 ```json
 mcp__headless-360__dispatch({
-  "url":    "/headless/invoke/platform/slasettings/set-sla-management-permission",
+  "fully-qualified-operation-id":    "setup.platform.slasettings.setSlaManagementPermission",
   "method": "PATCH",
   "body":   { "isEnabled": true }
 })
@@ -233,7 +228,7 @@ re-read `get-sla-management-permission` and require `true` before the versioning
 
 ```json
 mcp__headless-360__dispatch({
-  "url":    "/headless/invoke/platform/slasettings/set-sla-versioning-permission",
+  "fully-qualified-operation-id":    "setup.platform.slasettings.setSlaVersioningPermission",
   "method": "PATCH",
   "body":   { "isEnabled": true }
 })
@@ -660,7 +655,7 @@ read the seeder's own existence map:
 
 ```json
 mcp__headless-360__dispatch_readonly({
-  "url":    "/headless/invoke/platform/slasettings",
+  "fully-qualified-operation-id":    "setup.platform.slasettings.getExistingCheckboxStates_DefaultSlaPolicyController",
   "method": "GET"
 })
 ```
@@ -677,7 +672,7 @@ One call:
 
 ```json
 mcp__headless-360__dispatch({
-  "url":    "/headless/invoke/platform/slasettings/save-selected-options",
+  "fully-qualified-operation-id":    "setup.platform.slasettings.saveSelectedOptions",
   "method": "PATCH",
   "body":   { "selectedOptions": ["incident"] }
 })
@@ -693,7 +688,7 @@ mcp__headless-360__dispatch({
 
 ### Verify
 
-Re-read the existence map (`GET /headless/invoke/platform/slasettings`) and confirm `incident: true`,
+Re-read the existence map (`setup.platform.slasettings.getExistingCheckboxStates_DefaultSlaPolicyController`) and confirm `incident: true`,
 then SOQL `SlaProcess` for **"Standard Support for Incidents"** with `IsActive = true` (do not trust the
 write body), selecting `BusinessHours.Name`. Report that Business Hours by name — the seeder takes no
 Business Hours input and attaches the org's active default (`IsDefault = true`), or none if there is
@@ -797,6 +792,6 @@ the matrix is configured in Setup (Priority Matrix). Never loop on recreates.
 | Milestone filter payload | `milestoneCriteria` is mandatory (omitting it → `400: Criteria details cannot be empty`). Use `filterType: "RuleFilter"` with concrete `filterItems[]` — `filterType: "Formula"` triggers a 500. Operators are `Equals` (not `Equal`) and `NotEqual` (not `NotEquals`/`NotEqualTo`/`!=`); wrong forms → `POST_BODY_PARSE_ERROR: Invalid value for Filter Operation Enum`. |
 | `slaProcessId` rejected in body | The server returns `JSON_PARSER_ERROR: Unrecognized field "slaProcessId"` — the id is in the path only. |
 | OOB seed `selectedOptions` casing | The `save-selected-options` values MUST be **lowercase** (`incident`/`problem`/`changeRequest`), matching the existence-map keys. The capitalized `Incident` form returns a server-side **`500`** — the single most common OOB failure; the describe metadata's `{Incident,Problem,ChangeRequest}` casing is misleading. |
-| OOB seed has no idempotency | `save-selected-options` does not dedupe — re-seeding "Standard Support for Incidents" duplicates every artifact. Detect first via `GET /headless/invoke/platform/slasettings` (existence map; `incident: true` = already seeded) before seeding. |
+| OOB seed has no idempotency | `save-selected-options` does not dedupe — re-seeding "Standard Support for Incidents" duplicates every artifact. Detect first via `setup.platform.slasettings.getExistingCheckboxStates_DefaultSlaPolicyController` (existence map; `incident: true` = already seeded) before seeding. |
 | OOB uses the seeder, not the Connect activate PATCH | The **OOB seed** does one `save-selected-options` call that seeds an already-active policy + auto-provisions its Entitlement — it never touches the Connect activate PATCH. The **custom flow** activates via the `csp-sun/activate-sla-policy` leaf (`isActive`+`createEntitlement` query params) — the no-500 activation path (a `200` with a returned `entitlementId` is the success shape). |
 | Never leak a record Id (SKILL.md Output contract) | In **every** user-facing message — interim narration *and* the final report, incl. "created milestone …" / "policy created …" / "reusing existing … →" progress lines — refer to the Phase-6 test Incident by its **`IncidentNumber`** (the verify SOQL selects it) and milestones/policy by their **name** — never the 15/18-char record Id (full **or masked**, e.g. `557VW…R3XVYA0`) or a `triggerId`. This covers **detected/reused** artifacts too — no `→ <Id>` "proof of reuse". Ids stay internal (chaining only). |

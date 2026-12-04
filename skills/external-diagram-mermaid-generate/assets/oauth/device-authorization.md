@@ -226,20 +226,22 @@ CLIENT_ID = 'YOUR_CONSUMER_KEY'
 # Step 1: Request device code
 device_response = requests.post(
     'https://login.salesforce.com/services/oauth2/device/code',
-    data={'client_id': CLIENT_ID, 'scope': 'api refresh_token'}
+    data={'client_id': CLIENT_ID, 'scope': 'api refresh_token'},
+    timeout=30
 ).json()
 
 device_code = device_response['device_code']
 user_code = device_response['user_code']
 verification_uri = device_response['verification_uri']
 interval = device_response['interval']
+deadline = time.monotonic() + device_response.get('expires_in', 600)  # stop when the code expires
 
 # Step 2: Display to user
 print(f"\nVisit: {verification_uri}")
 print(f"Enter code: {user_code}\n")
 
 # Step 3: Poll for token
-while True:
+while time.monotonic() < deadline:
     time.sleep(interval)
 
     token_response = requests.post(
@@ -248,7 +250,8 @@ while True:
             'grant_type': 'device',
             'client_id': CLIENT_ID,
             'code': device_code
-        }
+        },
+        timeout=30
     ).json()
 
     if 'access_token' in token_response:
@@ -259,6 +262,8 @@ while True:
     elif token_response.get('error') != 'authorization_pending':
         print(f"Error: {token_response.get('error_description')}")
         break
+else:
+    raise TimeoutError('Device code expired before authorization completed')
 
 access_token = token_response['access_token']
 ```

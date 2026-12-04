@@ -26,11 +26,11 @@ Before proceeding to STEP 3 (Final Summary), validate that all required phases w
   Please review the phase execution logic and ensure Phase 4 is always executed.
   ```
 
-- [ ] **Phase 7 hosting infrastructure deployed**: If neither Phase 7a nor Phase 7b was executed, STOP and report error:
+- [ ] **Phase 7 hosting infrastructure generated**: If neither Phase 7a nor Phase 7b was executed, STOP and report error:
   ```text
   ERROR: Hosting target infrastructure (Phase 7a Experience Site or Phase 7b Custom
-  Application) was not deployed. The app was built but is not reachable by any user.
-  Exactly one of Phase 7a/7b must run -- it is never optional or "skipped".
+  Application) was not generated. Exactly one of Phase 7a/7b must run -- generation is never optional.
+  (Deployment of it happens only if the user requested deployment.)
   ```
 
 - [ ] **No dangling references after scaffold pruning**: If any file was deleted during Phase 1 scaffold pruning (see "Prune unused scaffold" in SKILL.md), run `node scripts/check-dangling-refs.mjs <deleted-basename>` for each deleted file. If it returns non-zero (e.g. `vite.config.ts` still imports `vite-plugin-graphql-codegen` after `codegen.yml` was deleted, or a page still imports a deleted hook/component), STOP and report error:
@@ -44,8 +44,8 @@ Before proceeding to STEP 3 (Final Summary), validate that all required phases w
 - [ ] **Phase 2.5 execution**: If the prompt requires a new custom object (e.g. `Case__c`, `Asset__c`) but `platform-custom-object-generate` was never loaded:
   ```text
   WARNING: Phase 2.5 (Custom Objects) was skipped but the prompt requires a new custom object.
-  Phase 3's grounding step will fail to find it in the org. Load platform-custom-object-generate
-  and deploy the custom object before proceeding to Phase 3.
+  When deployment was requested, Phase 3's grounding step will fail to find it in the org. Load platform-custom-object-generate
+  and create the custom object before proceeding to Phase 3 (deploy only if the user requested deployment).
   ```
 
 - [ ] **Phase 2 execution**: If Phase 2 was skipped but the prompt matches any keyword from the "Prompt Classification Keywords" table in SKILL.md (data features, navigation, authentication, integrations, or UI category):

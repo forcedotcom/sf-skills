@@ -11,7 +11,7 @@ adds what is specific to the personas.
    user") and `describe` the id `discover` returns (`service-itsm-incident-persona-assign`).
 2. Find the personas (`resolve-incident-persona-psgs`). If neither PSG exists, stop and report that the
    incident personas aren't provisioned on this org. Don't follow the hand-off that step names for this
-   case: Behavior step 2 already confirmed Incident Management is on, and turning it on doesn't prove the
+   case: Behavior step 2 already read Incident Management as on, and turning it on doesn't prove the
    PSGs exist.
 3. Unless the user named one, ask which persona (`AskUserQuestion`, multi-select), offering only the PSGs
    that exist — Fulfiller works incidents, Manager runs the process. Never auto-select, and never offer the

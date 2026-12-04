@@ -20,7 +20,7 @@ sf --version 2>&1
 
 **If output contains "command not found":**
 → STOP. Do not run any other commands. Tell user: "sf CLI is not installed. I'll install it now."
-→ Ask user for permission, then run: `npm install -g @salesforce/cli`
+→ Ask user for permission, then run: `npm install -g @salesforce/cli@latest`
 → After install, re-run `sf --version 2>&1` to verify. If it works, continue to next layer.
 
 **If sf works**, run ONLY:
@@ -47,7 +47,7 @@ sf code-analyzer run --rule-selector Recommended 2>&1 | tail -20
 
 | Error Pattern | The ONE Fix |
 |--------------|-------------|
-| `sf: command not found` | `npm install -g @salesforce/cli` |
+| `sf: command not found` | `npm install -g @salesforce/cli@latest` |
 | Plugin missing / JIT error | `sf plugins install @salesforce/plugin-code-analyzer` |
 | `Cannot find module` | `sf plugins uninstall @salesforce/plugin-code-analyzer && sf plugins install @salesforce/plugin-code-analyzer` |
 | `java: command not found` | Install Java 11+ (see `<skill_dir>/references/engine-prerequisites.md`) |

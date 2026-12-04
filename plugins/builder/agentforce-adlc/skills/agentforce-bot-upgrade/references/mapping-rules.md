@@ -40,6 +40,32 @@ Instead:
 - Express the end chat as an explicit `@utils.end_session` invocation in the relevant subagent's instructions, at the point in the flow where the bot ended the chat (typically the terminal step of that path).
 - Exclude the end chat from the action inventory entirely (it is not an authored action).
 
+## Custom Knowledge Feedback Mapping Rule
+
+Apply this rule only when the extraction found `custom_knowledge_feedback` (see [Extraction Blueprint](extraction-blueprint.md) section 4). The standard `logFeedback` capture (`standard_knowledge_feedback`) is not converted; the run summary lists it under Not converted.
+
+Convert the bot's feedback steps as they are in the bot: its questions, conditions, logging calls with their inputs, and messages. The steps below make those feedback steps run after every knowledge answer:
+
+1. Keep every custom feedback logging action (Apex or flow) in the action inventory, with status `EXISTS` (or `NEEDS_STUB` when its implementation is not available). These actions write business data, so they are not bot-only: never mark them `CANDIDATE_FOR_REMOVAL`.
+2. Turn off knowledge pre-fetch: add `additional_parameter__skip_pre_orch_knowledge_retrieval: True` to `## Agent Configuration`. With pre-fetch on, the agent can answer from pre-fetched knowledge without calling the knowledge action, and the feedback steps never run.
+3. Add a mutable boolean variable `last_turn_was_knowledge_answer` (default `False`). The knowledge action sets it to `True` after each search.
+4. Gate the router: when `last_turn_was_knowledge_answer` is `True`, the router's first deterministic step transitions to the subagent that answers knowledge questions, so the customer's reply to the feedback question is handled there. If the reply is a new question, search again.
+5. Run the logging actions deterministically (`run @actions.<name>`) in that subagent's `after_reasoning` block, not in `instructions: ->`: the answer exists only after the search. `after_reasoning` runs on every turn in the subagent, so guard each logging call with a variable so that it runs once per answer or rating.
+6. When the feedback is handled, set `last_turn_was_knowledge_answer` back to `False` in `after_reasoning`. Do not reset it in `before_reasoning`: it runs on every turn.
+
+## Action Input Source Mapping Rule
+
+Apply this rule to every action input whose `input_source` is `context`, `literal` or `action_output` (see [Extraction Blueprint](extraction-blueprint.md) section 4). The bot sets these inputs itself; the customer never gives them. The agent sets them in the script too: bind each one to a variable (`with <input> = @variables.<name>`) or a fixed value (`with <input> = "<text>"`), never `with <input> = ...`, so the model does not fill or drop it.
+
+1. **`context`** — the input comes from a context variable, directly or through `Set` steps:
+   - Declare the context variable as a linked variable with the same source (for example `source: @MessagingSession.CaseId`), and bind the input to it: `with <input> = @variables.<linked variable>`.
+   - Linked variables are read-only. When an action output also writes the bot variable that the input reads, declare a mutable variable instead: set it from the linked variable before the first call that reads it, only while the mutable variable is empty (so a later action output is not overwritten), bind the input to it, and set the action output into it.
+   - A record id from a `MessagingSession` or `MessagingEndUser` field (for example `CaseId`) usually points to a record that the channel's routing flow created when the chat started. Pass the id to every action that the bot passes it to, so the action updates that record instead of creating a new one.
+2. **`literal`** — bind the input to the same fixed value, for example `with case_origin = "Chat"`. When the bot calls the same action with different values, bind each call to its own value.
+3. **`action_output`** — set the earlier action's output into a variable, and bind the input to that variable.
+
+Keep every condition that the bot checks on these variables before the call, as a deterministic condition (`available when` or `if`).
+
 ## Dialog Functionality Extraction Rules
 
 Capture the functional behavior of each bot dialog before action optimization.
@@ -73,7 +99,7 @@ When generating `step_functionality`, handle all supported Einstein Bot step fam
    - **Collect**: capture which variable is collected, requiredness, and option source (static/dynamic).
    - **SetConversationLanguage** and **CollectAttachment** are not supported: do not convert them, and record each skipped step (dialog + step) in open questions so it appears in the run report.
 3. **Invocation**
-   - Capture invocation target, invocation type (`apex`, `flow`, `standardInvocableAction`, `externalService`, `quickAction`, `api`), input mappings, output mappings, and resulting variable writes.
+   - Capture invocation target, invocation type (`apex`, `flow`, `standardInvocableAction`, `externalService`, `quickAction`, `api`), input mappings with each input's `input_source` (see Action Input Source Mapping Rule), output mappings, and resulting variable writes.
 4. **Navigation**
    - Capture transition type (`Redirect` / `Call`), target dialog, and trigger condition.
 5. **Wait**

@@ -114,13 +114,14 @@ classifier computes. Use the same source here so the skill and the UI recommend 
 this once per target object, before inserting any `DataMaskPolicyField` row.
 
 1. **Call the classification operation** through the `project-codey` server's `dispatch_readonly`
-   tool. It takes a `path`, not an operationId: `path`
-   `/headless/invoke/platform/datamask/data-mask-policy/get-object-fields-with-masking-info`, `method`
-   `GET`, and `query_params` `{objectApiName: <object>, includePicklistValues: false,
+   tool. Pass the operation id as the `fully-qualified-operation-id` argument. Send no `path` and no
+   `method`. The id is
+   `platform.datamask.data-mask-policy.getObjectFieldsWithMaskingInfo`. Pass
+   `query_params` `{objectApiName: <object>, includePicklistValues: false,
    includeFilterOnlyFields: false}` (for example `objectApiName: "Contact"`). Omit `policyObjectId` (a
-   new object has no `DataMaskPolicyObject` row yet). If this path 404s, re-resolve it with `find_route`
-   rather than guessing. The `.../data-mask-policy-builder/...` route serves the same operation but does
-   not take the two picklist/filter params.
+   new object has no `DataMaskPolicyObject` row yet). If the id is not found, call `describe` on this
+   skill again and copy the id exactly rather than guessing. The `.../data-mask-policy-builder/...` route
+   serves the same operation but does not take the two picklist/filter params.
 2. **Read the response.** The result is `{status_code, body}`, where `body` is an array with one entry
    per field. Each entry carries `apiName`, `label`, `type`, and `recommendedPiiType` (`null` when Core
    has no recommendation). Any other shape counts as a failed call (step 4).

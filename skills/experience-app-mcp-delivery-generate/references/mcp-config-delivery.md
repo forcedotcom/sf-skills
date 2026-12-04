@@ -16,7 +16,7 @@ A configuration input needs only `destination`, `mcp`, and optionally `authStyle
     "domain": "your-my-domain",
     "siteDeveloperName": "PartnerPortal",
     "mcpName": "PartnerTools",
-    "clientId": "actual-public-eca-consumer-key"
+    "clientId": "actual-agent-id"
   }
 }
 ```
@@ -35,4 +35,4 @@ Create the selected file:
 node "<skill-dir>/scripts/generate_mcp_config.mjs" /path/to/delivery-config.json --write
 ```
 
-Inspect the written JSON: `mcpServers` wraps the selected server key; its entry contains `type: "http"`, the exact HTTPS URL and the selected public client ID in the target profile. Confirm an omitted callback port remains absent. The generator refuses existing destinations and does not write plugin files or a README. Report the file path, selected org/site/server/ECA, profile and validation results. Provide import/merge guidance for the selected client; leave OAuth, routing, tool listing and user permissions pending until verified there. Do not run `claude plugin validate` on a standalone configuration file or provide publication steps unless separately requested.
+Inspect the written JSON: `mcpServers` wraps the selected server key; its entry contains `type: "http"`, the exact HTTPS URL and the selected public client ID in the target profile. Confirm an omitted callback port remains absent. The generator refuses existing destinations and does not write plugin files or a README. Report the file path, selected org/site/server/agent, profile and validation results. Provide import/merge guidance for the selected client; leave OAuth, routing, tool listing and user permissions pending until verified there. Do not run `claude plugin validate` on a standalone configuration file or provide publication steps unless separately requested.

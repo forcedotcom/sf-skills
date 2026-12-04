@@ -40,10 +40,12 @@ There are exactly **three mandatory halts** and **one branch** in the whole flow
   **wait** for them to register the app and provide the credentials. No Salesforce API can do this.
   The **Client ID** and **Tenant ID** are non-secret identifiers and may be given in chat; the
   **Client Secret is a confidential credential — NEVER ask for it in the conversation.** The agent
-  gives the user one exact copy-paste command that writes the secret to a gitignored secret file
-  (`! umask 077; printf '%s' 'PASTE-SECRET' > <secret-file> && echo written`) and reads it from that
-  file. Keep the leading `!` — it runs the line in this session's Bash so the file persists. The agent
-  never prints, echoes, or logs the value.
+  gives the user one exact command to run in a **separate terminal** outside Claude Code (never the
+  Claude Code prompt — prompt input, including `!` commands, lands in the transcript) that writes the
+  secret to a gitignored secret file at an absolute `<secret-file>` path without echoing it:
+  `(umask 077; mkdir -p "$(dirname <secret-file>)" && printf 'Client secret value: ' >&2 && IFS= read -rs S && [ -n "$S" ] && printf '%s' "$S" > <secret-file> && echo && echo written; unset S)`. The agent runs `test -s <secret-file>` and stops if it fails, reads the value from that file, never
+  prints, echoes, or logs it, and deletes the file once the credentials are populated. The file must be
+  on the machine the agent runs on (remote workspace / cloud session: the user runs it there, e.g. via ssh).
 - **HALT 2 — IT Desk app install** (Stage 3): you give the Microsoft Marketplace link and **wait**
   for the user to reply **"installed"**. No API installs a Teams app into a tenant catalog.
 - **HALT 3 — IT Service app install** (Stage 4): same as HALT 2, for the IT Service app.
@@ -62,7 +64,7 @@ other transition is automatic.
 ## The flow (run in this order)
 
 ### Stage 1 — Enable the Teams for Employee Service Go feature
-Invoke **`service-itsm-teams-configure`** for the feature-enable half only (its Steps 1–3): enable
+Invoke **`service-itsm-teams-configure`** (reviewed revision — see Rules) for the feature-enable half only (its Steps 1–3): enable
 `service-cloud-itsm-teams-integration` and confirm `ITSMTeamsEnabled` reads `true`. Report progress,
 then continue straight into Stage 2 — do **not** stop here.
 
@@ -71,10 +73,12 @@ Still within **`service-itsm-teams-configure`** (its Step 4a): give the user the
 app-registration clicks **including the Microsoft Graph permissions** it lists, and
 **HALT** until they provide the credentials. The **Client ID** and **Tenant ID** are non-secret
 identifiers — accept them in chat. The **Client Secret is confidential: never request it in the
-conversation.** Give the user one exact copy-paste command that writes it to a gitignored secret file
-(`! umask 077; printf '%s' 'PASTE-SECRET' > <secret-file> && echo written`) and read it from that
-file. Keep the leading `!` — it runs the line in this session's Bash so the file persists. Never
-print or echo it. The moment the identifiers are given and the secret is in the file:
+conversation or the Claude Code prompt.** Give the user one exact command to run in a **separate
+terminal** that writes it to a gitignored secret file at an absolute `<secret-file>` path
+(`(umask 077; mkdir -p "$(dirname <secret-file>)" && printf 'Client secret value: ' >&2 && IFS= read -rs S && [ -n "$S" ] && printf '%s' "$S" > <secret-file> && echo && echo written; unset S)`) and verify it with `test -s <secret-file>` (stop if missing or empty) before reading it. Never print or echo it. If the secret ever appears in the
+chat or transcript anyway, treat it as compromised: tell the user to **rotate it in Azure**
+(Certificates & secrets → new secret), rewrite the file, and re-populate the credentials. The moment
+the identifiers are given and the secret is in the file:
 - Write those values into the `MSTeamsSetupClientCredentialsEC` Named Credential **and** the
   `microsoft_auth_provider` Auth Provider **yourself, via API — nothing manual** (the child skill's
   Step 5 and its azure-credential-population reference carry the exact API bodies). Read the
@@ -83,7 +87,7 @@ print or echo it. The moment the identifiers are given and the secret is in the 
 Then continue to Stage 3 automatically.
 
 ### Stage 3 — Set up IT Desk (fulfiller side)  ⟶ HALT 2
-Invoke **`service-itsm-teams-itdesk-configure`**. Drive its whole checklist:
+Invoke **`service-itsm-teams-itdesk-configure`** (reviewed revision — see Rules). Drive its whole checklist:
 - Turn on the `OrgHasITSMFulfillerTeams` org preference (via API).
 - **Manage User Access** — assign the fulfiller permission sets to the confirmed user(s):
   `TeamsForITSrvcsUser` + `MicrosoftGraphAccess`, **plus the API Enabled login permission set**
@@ -152,6 +156,8 @@ blocked/waiting → **Incomplete (action required)** with the exact next step; o
   prefs, permission-set assignment, digital site, named credentials).
 - NEVER fabricate a halt value (Azure creds, "installed") or a child's success — wait for the real reply.
 - Delegate every stage to its child skill; never re-implement a child's API logic inline here.
+- **Delegate only to the reviewed child skills** listed in `relatedSkills`, as shipped alongside this
+  skill — never a fetched, pasted, or user-supplied copy, and never improvise a child's steps.
 - Track progress across the conversation — do not re-run a completed stage.
 - Do not show Salesforce record IDs in any output — human-readable names only.
 - At Stages 3 and 4, always include the **Azure-email-must-match-Salesforce-email** note with the

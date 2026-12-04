@@ -99,6 +99,7 @@ Use this step to optimize conversation efficiency by reducing unnecessary action
 2. Do not change action inputs/outputs in a way that causes data loss.
 3. Preserve all variable assignments needed by downstream steps/subagents.
 4. Preserve required action side effects that are part of business behavior.
+5. Keep every input binding set by the [Action Input Source Mapping Rule](mapping-rules.md#action-input-source-mapping-rule).
 
 #### Bot-only action handling
 
@@ -110,7 +111,7 @@ Examples of bot-only actions:
 - tracking bot navigation state, such as recording which menu option or dialog path the user took
 - logging dialog visits or bot-session telemetry that no business process consumes
 
-An action that also changes business data, or sets a variable that a business action or a routing decision still needs, is not bot-only.
+An action that also changes business data, or sets a variable that a business action or a routing decision still needs, is not bot-only. Custom knowledge feedback logging actions are never bot-only (see [Mapping Rules](mapping-rules.md), Custom Knowledge Feedback Mapping Rule).
 
 1. Mark the action as `CANDIDATE_FOR_REMOVAL`.
 2. Show the user why it is bot-only and why it is not needed in Agentforce.
@@ -186,6 +187,24 @@ Use [posture-and-determinism.md](_vendored/posture-and-determinism.md) from the 
 6. For each subagent, choose its posture per the posture definition, based on the extracted dialog behavior. A rigid bot step order does not by itself require scripted posture; pin only what the definition says needs a guarantee (for example authorization or identity checks, confirmed consequential actions, or externally required ordering).
 7. Fill the template's posture table for every subagent: `Subagent`, `Posture`, `Why this posture?` (grounded in the bot's dialog behavior), and `Deterministic controls (if any)`. Keep the deterministic controls consistent with `## Deterministic Controls (When Needed)`.
 8. If the posture of a subagent is ambiguous, record it in open questions with a recommended posture.
+
+#### Custom knowledge feedback (only when `custom_knowledge_feedback` is extracted)
+
+Write the [Custom Knowledge Feedback Mapping Rule](mapping-rules.md#custom-knowledge-feedback-mapping-rule) into these sections:
+
+1. `## Agent Configuration`: `additional_parameter__skip_pre_orch_knowledge_retrieval: True`.
+2. `## Variables`: `last_turn_was_knowledge_answer` and the variables that the bot's feedback steps need.
+3. `## Actions`: each custom logging action (`EXISTS`, or `NEEDS_STUB` when its implementation is not available) with its full input/output contract.
+4. `## Behavioral Intent`: the bot's feedback steps in order, after the knowledge answer.
+5. `## Deterministic Controls (When Needed)`: the router gate on `last_turn_was_knowledge_answer`, the logging calls in `after_reasoning`, and the reset.
+
+#### Action input sources (only when an action input has a `context`, `literal` or `action_output` source)
+
+Write the [Action Input Source Mapping Rule](mapping-rules.md#action-input-source-mapping-rule) into these sections:
+
+1. `## Variables`: each linked variable with its source, and each mutable variable that holds an id or value passed between actions.
+2. `## Actions`: for each such input, the value it is bound to, per call when the calls differ.
+3. `## Deterministic Controls (When Needed)`: the bound inputs, and the conditions the bot checks on those variables before the call.
 
 ### Persistence requirement
 

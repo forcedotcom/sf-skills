@@ -16,10 +16,6 @@ metadata:
     - "platform-permission-set-generate"
     - "platform-validation-rule-generate"
     - "platform-metadata-api-context-get"
-  mcpTools:
-    metadata-experts:
-      tools: ["execute_metadata_action"]
-      semver: ">=1.0.0"
 ---
 
 # Generating Lightning App
@@ -64,7 +60,7 @@ This table shows which metadata types are commonly needed for Lightning Experien
 | **Custom Application** | `platform-custom-application-generate` | `platform-metadata-api-context-get` | MUST load skill AND consume schema context |
 | **List View** | `platform-list-view-generate` | `platform-metadata-api-context-get` | MUST load skill AND consume schema context (if requested) |
 | **Validation Rule** | `platform-validation-rule-generate` | `platform-metadata-api-context-get` | MUST load skill AND consume schema context (if requested) |
-| **Flow** | `automation-flow-generate` | `metadata-experts` pipeline | MUST load skill AND run pipeline. **Exempt from the non-Flow schema-context step**. |
+| **Flow** | `automation-flow-generate` | N/A | MUST load skill. **Exempt from the non-Flow schema-context step**. |
 | **Permission Set** | `platform-permission-set-generate` | `platform-metadata-api-context-get` | MUST load skill AND consume schema context |
 
 ### Usage Rules
@@ -194,7 +190,7 @@ PER-TYPE EXECUTION (skill + API context for each):
 - CustomObject: load platform-custom-object-generate + consume platform-metadata-api-context-get for CustomObject
 - CustomField: load platform-custom-field-generate + consume platform-metadata-api-context-get for CustomField
 - ValidationRule: load platform-validation-rule-generate + consume platform-metadata-api-context-get for ValidationRule (if requested)
-- Flow: load automation-flow-generate + run metadata-experts pipeline (if requested)
+- Flow: load automation-flow-generate (if requested)
 - ListView: load platform-list-view-generate + consume platform-metadata-api-context-get for ListView (if requested)
 - CustomTab: load platform-custom-tab-generate + consume platform-metadata-api-context-get for CustomTab
 - FlexiPage: load platform-flexipage-generate + consume platform-metadata-api-context-get for FlexiPage
@@ -203,7 +199,7 @@ PER-TYPE EXECUTION (skill + API context for each):
 
 STATUS LINES TO EMIT BEFORE FILE WRITES:
 - `type=<Type> skill=complete context=complete|unavailable context_sections=<section-list|none>`
-- Flow exception: `type=Flow skill=complete pipeline=complete`
+- Flow exception: `type=Flow skill=complete`
 
 DEPENDENCY ORDER:
 1. Phase 1: Data Model (Objects -> Fields)
@@ -250,9 +246,9 @@ If the context skill or required type/section is unavailable after a real lookup
 
 **4. Flows** (only if requested)
 - ① Load skill: Read `automation-flow-generate` SKILL.md
-- ② Pipeline: Run `metadata-experts/execute_metadata_action` 3-step pipeline (exempt from the non-Flow schema-context step)
-- ③ Status: `type=Flow skill=complete pipeline=complete`
-- ④ Generate + Checkpoint: Generate all Flow files via the pipeline, then proceed to #5
+- ② Follow the loaded skill's instructions
+- ③ Status: `type=Flow skill=complete`
+- ④ Generate + Checkpoint: Generate all Flow files, then proceed to #5
 
 **5. List Views** (only if requested)
 - ① Load skill: Read `platform-list-view-generate` SKILL.md

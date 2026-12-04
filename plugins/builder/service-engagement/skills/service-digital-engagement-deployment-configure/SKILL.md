@@ -141,7 +141,7 @@ Use this path when the operation is `update`.
 
 13. **Apply branding customization** (Web only) — a BrandingSet is automatically created with defaults when the deployment is created via Connect API. If the user wants to override specific branding properties (colors, fonts, dimensions), read `references/branding_and_tooling.md` for the Tooling API steps to update individual properties.
 
-14. **Apply invitation** (Web only) — set `isInvitationEnabled` to `true`, add `<embdMsgChannelInvitationConditions>` (fields and operators in `references/deployment_settings.md`), and keep `formula` (e.g. `1 AND 2`) in sync with the condition `sequence` numbers whenever conditions change.
+14. **Apply invitation** (Web only; only if asked) — **read `references/chat_invitations.md` first** (pre-deploy checks, condition and formula rules, enable/disable, updating a deployment that already has conditions; contextual invitations are Setup-only). Example: `examples/esd_web_invitation.xml`.
 
 15. **Apply additional settings**:
     - `isTermsAndConditionsEnabled` / `isTermsAndConditionsRequired` — T&C in pre-chat
@@ -185,7 +185,7 @@ Runs for both Phase 2A and 2B, except when the pre-scan returned `already-config
 | File extension is `.EmbeddedServiceConfig-meta.xml` | Metadata API uses this specific extension |
 | Do not hardcode file paths — respect `sfdx-project.json` package directories | Customer orgs customize source paths |
 | Do not embed deploy/push commands inside generated files or artifacts | Artifacts stay portable; in-session writes happen in Phase 2C through the chosen transport |
-| Update with the full retrieved document, never a minimal PUT | Omitted inline blocks can be silently cleared by the update |
+| Update with the full retrieved document, never a minimal PUT. Exception: omit stored `<embdMsgChannelInvitationConditions>` blocks (send only new ones) but always resend a checked `<formula>` | Omitted inline blocks can be silently cleared by the update; existing invitation conditions must not be sent back (`references/chat_invitations.md`) |
 
 ---
 
@@ -214,7 +214,7 @@ Runs for both Phase 2A and 2B, except when the pre-scan returned `already-config
 - [ ] Is `site` populated with the Experience Site name?
 - [ ] If branding is configured, does `embeddedServiceBrandingName` reference an existing BrandingSet?
 - [ ] Pre-chat (if configured): does every item in the `references/prechat_forms.md` Verification Checklist pass?
-- [ ] If `isInvitationEnabled` is `true`, is `formula` populated and consistent with all `sequence` numbers in `<embdMsgChannelInvitationConditions>`?
+- [ ] Invitations (if touched): does every check in `references/chat_invitations.md` pass, including the formula checks against stored plus new sequences?
 
 ### API/Mobile Type Checks
 - [ ] Is `siteUrl` empty (no site needed)?
@@ -254,9 +254,10 @@ File structure follows the templates in `assets/`.
 | `assets/esd_api_mobile_template.xml`, `assets/esd_web_update_template.xml` | Before generating API/Mobile deployments and Web updates, respectively |
 | `references/deployment_settings.md` | When configuring deployment options beyond defaults; less common gotchas (embedded flow, reCAPTCHA, business hours) |
 | `references/custom_labels.md` | Whenever custom labels are requested — prerequisites, key validation, create/update/remove, transport |
+| `references/chat_invitations.md` | Whenever chat invitations are requested: enable/disable, pre-deploy checks, updating a deployment that already has conditions |
 | `references/prechat_forms.md` | Whenever pre-chat is requested — inputs, field rules, ChoiceList, `displayNameFormat`, deactivate vs. remove, pre-chat gotchas and checklist |
 | `references/connect_api_creation.md` | When creating Web type deployments (Connect API required); publish command and ID query |
 | `references/branding_and_tooling.md` | When user asks about branding configuration |
 | `references/code_snippet.md` | When user wants the JavaScript embed code snippet for their website |
 | `scripts/check-api-version.sh` | Phase 1 — verify org API version meets the passed minimum (67.0) |
-| `examples/esd_api.xml`, `esd_mobile.xml`, `esd_web_full.xml`, `esd_web_prechat_fields.xml` | To verify output per type; the pre-chat file is a forms delta to graft onto `esd_web_full.xml` |
+| `examples/esd_api.xml`, `esd_mobile.xml`, `esd_web_full.xml`, `esd_web_invitation.xml`, `esd_web_prechat_fields.xml` | To verify output per type; the pre-chat file is a forms delta to graft onto `esd_web_full.xml` |

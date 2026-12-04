@@ -20,9 +20,16 @@ import subprocess
 import json
 import sys
 import argparse
+import re
 from typing import Optional
 
+_failures: list[str] = []  # sf commands that failed; drives the exit code
+
 LDV_THRESHOLD = 2_000_000  # 2 million records
+
+# Object API names are interpolated into SOQL, so only accept valid identifiers
+# (optionally namespaced, e.g. ns__Obj__c / Obj__x / Obj__mdt).
+_OBJECT_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,79}$")
 
 
 def run_sf_command(cmd: list[str], timeout: int = 30) -> Optional[dict]:
@@ -36,12 +43,17 @@ def run_sf_command(cmd: list[str], timeout: int = 30) -> Optional[dict]:
         )
         if result.returncode == 0:
             return json.loads(result.stdout)
+        _failures.append(" ".join(cmd[:3]))
+        print(f"WARN: sf command failed (exit {result.returncode}): {' '.join(cmd[:3])}", file=sys.stderr)
     except subprocess.TimeoutExpired:
-        pass
+        _failures.append(" ".join(cmd[:3]))
+        print(f"WARN: sf command timed out after {timeout}s: {' '.join(cmd[:3])}", file=sys.stderr)
     except json.JSONDecodeError:
-        pass
-    except Exception:
-        pass
+        _failures.append(" ".join(cmd[:3]))
+        print(f"WARN: sf command returned non-JSON output: {' '.join(cmd[:3])}", file=sys.stderr)
+    except OSError as e:
+        _failures.append(" ".join(cmd[:3]))
+        print(f"WARN: could not run sf CLI: {e}", file=sys.stderr)
     return None
 
 
@@ -240,7 +252,10 @@ Examples:
 
     args = parser.parse_args()
 
-    objects = [o.strip() for o in args.objects.split(",")]
+    objects = [o.strip() for o in args.objects.split(",") if o.strip()]
+    invalid = [o for o in objects if not _OBJECT_NAME.match(o)]
+    if invalid or not objects:
+        parser.error(f"invalid object API name(s): {', '.join(invalid) or '(none given)'}")
     results = {}
 
     # Show progress for table output
@@ -252,8 +267,9 @@ Examples:
     if args.output == "table":
         print("  [0] Querying OWD via Tooling API...", end=" ", flush=True)
     owd_data = query_owd_bulk(objects, args.target_org)
+    owd_failed = bool(_failures)
     if args.output == "table":
-        print(f"OK ({len(owd_data)} found)")
+        print(f"FAILED (see warnings)" if owd_failed else f"OK ({len(owd_data)} found)")
 
     for i, obj in enumerate(objects, 1):
         if args.output == "table":
@@ -274,6 +290,8 @@ Examples:
             "owd": format_owd(internal_owd),
             "external_owd": format_owd(obj_owd.get("external_owd", "Unknown")),
             "label": describe.get("label", obj),
+            "owd_query_ok": not owd_failed,
+            "describe_ok": bool(describe),
         }
 
         if args.output == "table":
@@ -287,6 +305,11 @@ Examples:
         print_table_output(results)
         if args.mermaid:
             print_mermaid_hints(results)
+
+    if _failures:
+        print(f"ERROR: {len(_failures)} org quer{'y' if len(_failures) == 1 else 'ies'} failed; "
+              "results are incomplete", file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

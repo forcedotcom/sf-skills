@@ -47,7 +47,7 @@ This example is a configuration schema illustration, not real connection data. R
     "domain": "your-my-domain",
     "siteDeveloperName": "PartnerPortal",
     "mcpName": "PartnerTools",
-    "clientId": "actual-public-eca-consumer-key"
+    "clientId": "actual-agent-id"
   },
   "skills": ["/absolute/path/to/optional-skill"]
 }
@@ -61,13 +61,13 @@ Use `skills: []` for an MCP-only plugin. Substitute the selected environment (`p
 
 ### Callback port input
 
-Set `mcp.callbackPort` only to a user-selected JSON integer from 1 through 65535, and only with the `claude-code` profile. Omit the input when the user skips or cannot provide a port; do not supply `null`, an empty string or a guessed value. Check that the intended redirect URI matches the ECA registration; report that check as pending if unverified, and do not modify org settings as part of packaging.
+Set `mcp.callbackPort` only to a user-selected JSON integer from 1 through 65535, and only with the `claude-code` profile. Omit the input when the user skips or cannot provide a port; do not supply `null`, an empty string or a guessed value. The port comes from the user, or, with the user's approval to retrieve from the org, from the `callbackUrls` returned by `retrieve_agent_client_id.mjs` (the port of a localhost/loopback URL). If several loopback URLs carry different ports, ask which to use; if none does, ask or skip. Check that the redirect URI matches the callback URL registered on the agent's managed ECA; report that check as pending if unverified, and do not modify org settings as part of packaging.
 
 Present the generated README's **Local check** instructions, preserving one command per fenced block and its safely quoted destination. Adapt the CLI path when needed. The launch command is for the user to run; do not start an interactive session automatically.
 
 Run validation on the final files, not just an earlier preview. Record exit status, errors and warnings, fix packaging errors, and rerun after changes. Compare the generated connection settings with the approved inputs; a successful manifest check alone does not verify the connection. If the executable is not on PATH, use its installed absolute path when available; otherwise mark validation pending.
 
-In the interactive client, use `/mcp` to authenticate with the intended Experience Site user and inspect the available tools. Check that the OAuth client and allowed redirect URI match the ECA, the server is active, and the user has permission for the backing actions. Read-only listing is sufficient for packaging verification; do not execute an action just to test the connection. A successful connection does not prove every business tool works or a widget renders.
+In the interactive client, use `/mcp` to authenticate with the intended Experience Site user and inspect the available tools. Check that the OAuth client and allowed redirect URI match the agent's managed ECA, the server is active, and the user has permission for the backing actions. Read-only listing is sufficient for packaging verification; do not execute an action just to test the connection. A successful connection does not prove every business tool works or a widget renders.
 
 ## Private GitHub handoff
 

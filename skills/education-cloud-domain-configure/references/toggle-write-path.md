@@ -26,8 +26,8 @@ Education Cloud domain toggles — `enableEducationCloud`, `enableStudentSuccess
 Root cause of the silent no-op: this toggle is AURA-IS-CANONICAL — the real enable action runs extra `ReleasableAction` provisioning wiring beyond a raw field flip, and only the dedicated controller endpoint below runs it. Do not attempt the metadata PUT for foundation.
 
 Same `dispatch`/`dispatch_readonly` tools and headless-360 transport as the metadata path, different URL:
-- READ: `GET /headless/invoke/platform/education-cloud-settings` (`dispatch_readonly` is fine) — inspect `educationCloudEnabled`.
-- WRITE: `PATCH /headless/invoke/platform/education-cloud-settings/enable-education-cloud` (empty body, via the write-enabled `dispatch` tool).
+- READ: `setup.platform.education-cloud-settings.getEducationCloudSettings` (`dispatch_readonly` is fine) — inspect `educationCloudEnabled`.
+- WRITE: `setup.platform.education-cloud-settings.enableEducationCloud` (empty body, via the write-enabled `dispatch` tool).
 - cold-VERIFY: repeat the GET above — confirm `educationCloudEnabled: true` on a fresh read. Also cold-check the `IndustriesSettings` tooling GET (`.Metadata.enableEducationCloud` / `IsEducationCloudEnabled`) as a secondary check — the invoke GET is authoritative if they disagree.
 - If the invoke endpoint errors or cold-verify still shows `false`: fall back to manual UI — Setup → Quick Find → "Set Up Education Cloud" → Toggle "Enable Education Cloud" → Save. Warn this cannot be disabled after enabling. Wait for user confirmation, then cold-verify again.
 | Person Accounts | No — manual UI only |

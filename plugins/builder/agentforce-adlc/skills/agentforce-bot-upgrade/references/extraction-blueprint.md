@@ -168,6 +168,22 @@ Paths below are shown relative to the bots root directory. For org-backed retrie
      - add an action entry with `action_type: "knowledge"`
      - include `knowledgeFallbackEnabled: true`
 - When both fields are `true`, capture both flags (either on one combined knowledge action record or two explicit knowledge action records), but ensure both booleans are present in extracted output.
+- Also detect custom knowledge feedback when either knowledge flag is `true`:
+  1. Look in the dialogs mapped in `<conversationSystemDialogs>` with `<type>KnowledgeAction</type>` or `<type>KnowledgeFallback</type>`, and the dialogs they move to through `Navigation` steps.
+  2. The feedback is custom when the bot asks the customer for feedback on the knowledge answer and passes the answer or the feedback to its own `apex` or `flow` invocation. The standard `logFeedback` invocation (`generateKnowledgeLogData`) is not custom and is not converted: add `standard_knowledge_feedback` to the knowledge action entry with its dialogs and steps, so the run summary lists it under **Not converted**.
+  3. When the feedback is custom, add `custom_knowledge_feedback` to the knowledge action entry with the feedback dialogs and their feedback steps in order, as they are in the bot: questions, conditions, variables, invocations with their input/output mappings, messages and transitions.
+- Record where the value of every action input comes from, per call (`call_context`), as `input_source`:
+  1. An input mapping (`invocationMappings` of type `Input`) has either a `<value>` (a fixed value) or a `<variableName>` with its `<variableType>`.
+  2. When the input reads a `ConversationVariable`, find where that variable gets its value earlier in the conversation:
+     - A `VariableOperation` `Set` step whose `targetName` is the variable. The value comes from the variable in `sourceName` (of type `sourceType`), or is the fixed value in `sourceValue`. When `sourceName` is another `ConversationVariable`, repeat this step for that variable.
+     - An action output mapping (`invocationMappings` of type `Output`) that writes the variable.
+  3. Record the source as one of:
+     - `context` — a context variable; include the context variable and its `source` (for example `MessagingSession.CaseId`)
+     - `literal` — a fixed value; include the value
+     - `action_output` — an output of an earlier action; include the action and output parameter
+     - `collected` — a value the bot asks the customer for
+  4. Also record every action output that writes back to the same variable, and every condition the bot checks on that variable before the call.
+  5. When different paths give different sources, record each source with the condition under which it applies. When no source is found, record it as an open question.
 
 **Offline mode signature generation (required):**
 
@@ -241,7 +257,7 @@ Write the extraction summary to a JSON file before starting mapping.
 - The file content must preserve the extraction output shape defined above
 - If extraction is rerun, overwrite this file with the latest extraction snapshot
 
-`action_inventory` should include any extracted knowledge action entries with explicit `knowledgeActionEnabled` and/or `knowledgeFallbackEnabled` boolean flags when present in bot version metadata.
+`action_inventory` should include any extracted knowledge action entries with explicit `knowledgeActionEnabled` and/or `knowledgeFallbackEnabled` boolean flags when present in bot version metadata, and `custom_knowledge_feedback` when detected. Every action input in `action_inventory` carries its `input_source` per call.
 
 ## Extraction Principles
 

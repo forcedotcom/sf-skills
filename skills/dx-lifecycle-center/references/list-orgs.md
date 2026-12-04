@@ -35,7 +35,7 @@ It exits `1` and prints one reason on stderr. Say only what the reason supports:
 
 | Script says | Tell the user | Then |
 |---|---|---|
-| `DevOps Center not enabled or no access` | "DX Inspector isn't enabled for this org or user, so there are no environments to list or deploy to. An admin needs to enable it." | Stop. Do not run another query, do not fall back to `sf org list`, and do not offer a deploy. |
+| `DevOps Center not enabled or no access` | "DX Inspector is not enabled for this org or user, so there are no environments to list or deploy to. An admin needs to enable it." | Stop. Do not run another query, do not fall back to `sf org list`, and do not offer a deploy. |
 | `query failed, not an enablement problem` | The error in plain words (often an expired session). | Tell them to reconnect the source org (in Builder Central use the Reconnect prompt; running the CLI locally, `sf org login web --alias "<alias>"`), then try again. Never say DX Inspector is disabled. |
 | `unexpected query result` | The environment lookup returned something unreadable. | Report that and stop. Do not guess a list. |
 | `cannot read source org` | The source org is not authorized on this machine. | Ask which org they build in. If it is not authorized, reconnect it the same way as above, then start again. |
@@ -60,61 +60,57 @@ When the identifier is an alias that is not connected, `sf org display --target-
 
 Show the orgs the user can use, then say in one line what is left out.
 
-**Table** (columns `#`, `Name`, `Type`, `URL`, `Org id`): one row per environment with `state = selectable`. **Never list the current (source) org.** It is not a deploy target, so leave out any row with `isSource: true` and do not append a row for `source`. Mention the current org only if the user asks about it (section 5).
+**Table** (columns `#`, `Name`, `Type`, `URL`, `Org id`): one row per environment with `state = selectable` **and** `userAuth = configured` (an org this user has not signed in to goes in the left-out line instead). **Never list the current (source) org.** It is not a deploy target, so leave out any row with `isSource: true` and do not append a row for `source`. Mention the current org only if the user asks about it (section 5).
 
-- **Lifecycle Center row.** When `hub` is present and `hub.userAuth` is `configured`, add one last row: Name `Lifecycle Center (Production Org)`, Type `Production`, URL from `hub.url`, Org id `—`. Follow the table with: "Lifecycle Center (Production Org) is the Lifecycle Center hub. It is not a deploy target." It gets no button and is never in Sync all. If `hub` is null or not `configured`, say nothing about it.
+- **Lifecycle Center row.** When `hub` is present and `hub.userAuth` is `configured`, add one last row: Name `Lifecycle Center (Production Org)`, Type `Production`, URL from `hub.url`, Org id `—`. Follow the table with: "Lifecycle Center (Production Org) is the Lifecycle Center hub. It is not a deploy target." It has no option. If `hub` is null or not `configured`, say nothing about it.
 - Always include the `Org id` column. Write `—` for any empty cell.
 - **Same org under several names.** Environments are separate connections, so two or more can point at one org (same `Org id`). Keep each row, but add one line after the table: "`<A>`, `<B>` and `<C>` are three connections to the same org (`<Org id>`)." Tell the user this whenever they ask to copy or move something between two of them: it would do nothing or create a duplicate, so offer a genuinely different org instead.
 - Never show row ids or credential names. If several rows share a name, tell them apart by URL.
-- There is no status column. The state is shown as the **action button** under the table (below), so the user fixes a row with one click instead of reading a status.
+- There is no status column and no sync or refresh note in any row. The list never asks the user to sync anything: a connection that needs a workspace sync is synced silently in the background (below).
 
-**Where the list comes from.** Rows are the DX Inspector environments, so an org connected in DX Inspector (the Lifecycle Center UI) is listed even though it was never connected from Builder Central chat. Such an org has a credential but **no workspace CLI alias**, so `sf ... --target-org "<name>"` fails here until it is synced. An org connected from Builder Central chat gets both the row and the alias. The buttons cover both cases.
+**Where the list comes from.** Rows are the DX Inspector environments, so an org connected in DX Inspector (the Lifecycle Center UI) is listed even though it was never connected from Builder Central chat. Such an org has a credential but **no workspace CLI alias**, so `sf ... --target-org "<name>"` fails here until it is synced. The list itself is read-only; the sync happens only when it is needed (below).
 
-**Actions.** Under the table, offer one text action per selectable row, plus the batch action, as a short list. The user replying with the action (or the message shown) is their confirmation. The label depends on `readiness`:
+**The choice after the table.** Write the table (and the same-org line, if any) as a plain chat message, then ask with `selectOption`, whose label is only `Which org do you want to look at?`, so the question is the only bold text. No other sentence is added: the question and the table are enough. Options, in this order:
 
-| `readiness` | Button label | Message sent on click | What the click does |
-|---|---|---|---|
-| `needs-sync` | Sync `<name>` | `Sync workspace access for <name>` | Sync procedure (`connect-org.md`, *Sync workspace access*) |
-| `unverified` | Sync `<name>` | same | same |
-| `needs-refresh` | Refresh `<name>` | `Refresh workspace access for <name>` | same procedure |
-| `ready` | Re-sync `<name>` | `Sync workspace access for <name>` | same procedure (safe: it overwrites the same alias with a fresh token) |
-| `alias-conflict` | Fix name `<name>` | `Fix the workspace alias name for <name>` | Do **not** PATCH. Explain the clash and offer `sf alias unset` or a different name (`troubleshooting.md`) |
-| `needs-my-signin` | Sign in as me: `<name>` | `Sign me in to <name>` | Per-user sign-in: repair path in `connect-org.md` (fresh link, login as this user, PATCH once). No sync before it; a sync would fail with 401/403 |
-| `needs-signin` | Finish sign-in `<name>` | `Finish connecting <name>` | Repair path in `connect-org.md` |
-| `retired` | none | | Not repairable; goes in the left-out line |
+1. One per usable org, labelled with its name and type in brackets, `MainProdOrg (Production)` or `QA Sandbox (Sandbox)`, ordered by name. Only these two types are shown (OrgFarm orgs count as Sandbox). The reply is the org name.
+2. **Not now** (value `none`).
+3. **Connect a new org** as the last option (starts the connect flow, `connect-org.md`).
 
-- When **two or more** rows are `needs-sync`, `needs-refresh`, or `unverified`, add a first button **Sync all N** (message `Sync workspace access for all connected orgs`). The batch runs the sync procedure for each of those rows in turn, one PATCH each, never in parallel, and reports one line per org.
-- The source org row has no button.
-- **Orgs connected by someone else.** Everyone with access to the dev org sees the same environments, but the sign-in belongs to one user. A `needs-my-signin` row is listed with its "Sign in as me" button, and one line goes after the table: "N orgs were connected by someone else; sign in to use them." Never offer Sync (or include the row in Sync all) for such a row. Do not claim it is unusable: deploys use the signed-in user's credential, so it is not deployable for this user until they sign in.
-- No selectable row needs an action: skip the list. Otherwise, if the list would be long, add one sentence after the table naming the rows that need syncing and asking if they want them synced.
+There are **no Sync, Re-sync, or Refresh options**, and the words are not used in labels. The user is never asked to do a sync.
+
+**When the user chooses an org.** Show its details as ordinary chat text, nothing else:
+
+> **MainProdOrg (Production)**
+> - Domain: `<host>`
+> - URL: `https://<host>`
+> - Type: Production
+> - Org Id: `<15-character id>`
+
+If the row's `readiness` is `needs-sync`, `needs-refresh`, or `unverified`, run the sync procedure (`connect-org.md`, *Sync workspace access*) **silently first**, in the same turn, then show the details. Say nothing about the sync when it works; if it fails, add one line saying the workspace access for that org could not be refreshed and why (a 401/403 means a sign-in is needed, then offer the repair path). A `ready` row needs no sync. An `alias-conflict` row follows `troubleshooting.md`. The list is read-only; it never syncs by itself.
+
+- The source org row has no option.
+- **Same org under several names.** See the line rule above.
 - Deploys run through DX Inspector's credential, not the workspace alias, so a row that needs a sync is still deployable. Say so only if the user asks.
-- **Never sync by itself while listing.** A list is read-only. The sync runs only after a button click or an explicit request.
 
-After a click the agent runs the procedure, then **shows the list again**, so the user sees the result. The list is rebuilt from a fresh resolver run, not from memory.
+**Left-out line** (**only when the user asks** why an org is missing, or names an org that is not in the table; never shown in the list by default; one sentence): "Not shown as usable: `<name>` (sign-in not finished), `<name>` (set up by another user, you have not signed in), `<name>` (retired or replaced). To set one up, tell me its name." (Leave out the last sentence when only retired rows exist.) When the user names one, run the repair path (`connect-org.md`); never sync such a row.
 
-**Left-out line** (only if any row is `needs-signin` or `retired`; one sentence, placed after the table): "Not shown as usable: `<name>` (sign-in not finished), `<name>` (retired or replaced)." Details only if the user asks.
-
-**Example** (table, then the button row):
+**Example** (table, then the action choice):
 
 | # | Name | Type | URL | Org id |
 |---|---|---|---|---|
 | 1 | MySandbox | Sandbox | mydomain--mysandbox.sandbox.my.salesforce.com | 00D5g000001AbCd |
 | 2 | QaSandbox | Sandbox | mydomain--qa.sandbox.my.salesforce.com | 00D5g000001QqQq |
 
-The current org (`my-alias`) is not listed. Buttons: **Sync all 2**, **Re-sync MySandbox**, **Refresh QaSandbox**.
+The current org (`my-alias`) is not listed. Options: **MySandbox (Sandbox)**, **QaSandbox (Sandbox)**, **Not now**, **Connect a new org**.
 
-Not shown as usable: OldSandbox (retired or replaced).
-
-End the list with exactly this sentence and nothing after it:
-
-> Want to deploy to an org that isn't listed? I can help you connect a new one.
-
-Do not add any other offer, summary, or follow-up. The action buttons are the only addition.
+There is no closing sentence: the **Connect a new org** option replaces it. Do not add any other offer, summary, or follow-up. The org choice is the only addition.
 
 | Situation | Reply instead of the table |
 |---|---|
-| No environments | "No environments are connected to DX Inspector in `<source-org-alias>` yet." Then the closing sentence. |
-| No row has `state = selectable` | "None of the connected environments can accept a deploy right now: <names and reasons>." Then the closing sentence. |
+| No environments | "No environments are connected to DX Inspector in `<source-org-alias>` yet." Then the org choice with **Connect a new org**. |
+| No row has `state = selectable` | "None of the connected environments can accept a deploy right now: <names and reasons>." Then the org choice with **Connect a new org**. |
+
+**Picking a deploy target is different from listing.** The list above shows every selectable environment so the user can fix connections. A deploy offers only the orgs this user has configured, and names the rest once in a plain sentence: use `scripts/deploy-targets.sh` and `deploy.md`, G3, never this table, to choose a target.
 
 ## 5. Current-org details
 

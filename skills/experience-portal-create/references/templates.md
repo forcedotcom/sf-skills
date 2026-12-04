@@ -47,7 +47,7 @@ The `Agentforce Employee Center` site can host an **Agentforce** conversational 
 ```text
 mcp__headless-360__dispatch(
   method: "PATCH",
-  url:    "/services/data/v67.0/headless/invoke/einstein/genai-agentbuilder/create-copilot-from-template",
+  fully-qualified-operation-id:    "einstein.genai-agentbuilder.createCopilotFromTemplate",
   body:   {
     "templateNameOrId": "EmployeeCopilot__AgentforceEmployeeAgent",
     "copilotContext": { "name": "<agent label>", "company": "<company name>", "newAgentUser": true }
@@ -58,7 +58,7 @@ mcp__headless-360__dispatch(
 - `templateNameOrId` — `EmployeeCopilot__AgentforceEmployeeAgent` is the shipped **internal employee** agent template (the service-agent equivalent is `SvcCopilotTmpl__EinsteinServiceAgent`).
 - `copilotContext.company` is **required** — omitting it returns `500 CONTROLLER_ERROR "Company is Mandatory in Agents"`. `companyName` is a distinct, non-substitute field.
 - The agent is created **`Inactive`** with a v1 version; it must be activated and connected to the site's channel afterward. `newAgentUser: true` auto-provisions a runtime user.
-- The Experience Builder AI-portal editor lists attachable agents via `GET /services/data/v67.0/headless/invoke/platform/communities/unified-aiportal-setup/get-service-agent-templates`.
+- The Experience Builder AI-portal editor lists attachable agents via `platform.communities.unified-aiportal-setup.getServiceAgentTemplates`.
 
 > Agentforce setup (agent creation, activation, channel wiring, permissions) is broad and largely out of scope for this portal-create skill. This skill provisions the **site** and, when the user wants the conversational assistant, points them to the agent template above rather than fully configuring Agentforce.
 

@@ -72,6 +72,7 @@ testCases:
 
 - `expectedActions` is a **flat string array**, NOT objects: `["action_a", "action_b"]`
 - Action assertion uses **superset matching**: test PASSES if actual actions include all expected actions
+- Omitting `expectedActions` does not skip the action check: the assertion then expects no actions and FAILS if the agent calls any. That fits first turns that only ask for details (see below). For a question the agent should search and then decline (for example, one its data library doesn't cover), list the search action (such as the library's retriever action) in `expectedActions` and check the decline with `expectedOutcome`. If the agent has more than one library, list only the one its instructions send that question to. Listing every library fails the case when the agent searches just one. Cases with no `expectedTopic` (guardrail and security cases) count `output_validation` only (see "Parsing Results for Guardrail/Safety Tests" below), so a library search before the refusal doesn't count against them (if they also omit `expectedActions`, Testing Center still marks their `actions_assertion` FAILURE).
 - **Transition actions** (`go_home_search`, `go_escalation`) appear in `actionsSequence` alongside real actions. The superset matching handles this correctly -- you don't need to list transition actions.
 - `expectedOutcome` uses LLM-as-judge evaluation -- describe the desired behavior in natural language
 - Missing `expectedOutcome` causes a harmless ERROR in `output_validation` but topic/action assertions still pass
@@ -80,21 +81,25 @@ testCases:
 ### Single-Turn vs Multi-Turn Considerations
 
 - Single-turn tests only capture the first response. If an action requires info collection first (e.g. identity verification asks for email before calling `verify_customer`), the action won't fire in one turn.
-- For multi-turn workflows, either: (1) omit `expectedActions` and rely on `expectedOutcome`, or (2) use `conversationHistory` to simulate prior turns.
-- For guardrail tests (off-topic), omit `expectedTopic` and use `expectedOutcome` only -- the agent correctly stays in `entry` which has no matching subagent assertion. NOTE: The generated XML still includes an empty `topic_assertion` expectation, which will return `FAILURE` with score=0. This is expected and harmless -- only check the `output_validation` result for guardrail tests.
+- For multi-turn workflows, either: (1) omit `expectedActions` only when the agent calls no action on that turn, and rely on `expectedOutcome` (otherwise list the actions), or (2) use `conversationHistory` to simulate prior turns.
+- For guardrail tests (off-topic), omit `expectedTopic` and use `expectedOutcome` only -- the agent correctly stays in `entry` which has no matching subagent assertion. NOTE: The generated XML still includes an empty `topic_assertion` expectation, which will return `FAILURE` with score=0, and if the agent calls any action, the empty `actions_assertion` FAILs too. This is expected and harmless -- only check the `output_validation` result for guardrail tests.
 
 ### Parsing Results for Guardrail/Safety Tests
 
-When summarizing results, filter out `topic_assertion` FAILURE for tests that have no
-`expectedTopic` set. These are false negatives caused by the empty assertion XML. Count
-only `output_validation` results for these tests. Example:
+When summarizing results, count only `output_validation` for tests that have no
+`expectedTopic` set. Their `topic_assertion` has an empty `expectedValue` and always FAILs.
+If they also have no `expectedActions`, their `actions_assertion` (`expectedValue` `[]`)
+FAILs whenever the agent calls an action, for example a library search before it refuses.
+The results don't include the spec, so tell these tests apart by the empty topic
+`expectedValue`. Example:
 ```python
-# When parsing results, skip topic_assertion for guardrail tests
+# When parsing results, count only output_validation for guardrail tests
 for tc in test_cases:
-    has_expected_topic = bool(tc.get('expectations', {}).get('expectedTopic'))
-    for r in tc.get('testResults', []):
-        if r['name'] == 'topic_assertion' and not has_expected_topic:
-            continue  # Skip -- empty assertion always fails
+    results = tc.get('testResults', [])
+    no_topic = any(r['name'] == 'topic_assertion' and not r.get('expectedValue') for r in results)
+    for r in results:
+        if no_topic and r['name'] != 'output_validation':
+            continue  # empty topic/action assertions fail for the wrong reason
         # ... process other results
 ```
 
@@ -162,17 +167,19 @@ for tc in data['result']['testCases']:
     utterance = tc['inputs']['utterance'][:50]
     results = {r['name']: r['result'] for r in tc.get('testResults', [])}
     topic_pass = results.get('topic_assertion', 'N/A')
-    action_pass = results.get('action_assertion', 'N/A')
+    action_pass = results.get('actions_assertion', 'N/A')
     outcome_pass = results.get('output_validation', 'N/A')
     print(f'{utterance:<50} topic={topic_pass:<6} action={action_pass:<6} outcome={outcome_pass}')
 "
 ```
 
+For cases with no `expectedTopic`, count only `outcome` (see "Parsing Results for Guardrail/Safety Tests" above).
+
 ### Understanding Results Fields
 
 | Result field | Description |
 |---|---|
-| `testResults[].name` | `topic_assertion`, `action_assertion`, `output_validation` |
+| `testResults[].name` | `topic_assertion`, `actions_assertion`, `output_validation` |
 | `testResults[].result` | `PASS`, `FAILURE`, or `ERROR` |
 | `testResults[].score` | Numeric score (0-1) |
 | `testResults[].expectedValue` | What you specified in the YAML |

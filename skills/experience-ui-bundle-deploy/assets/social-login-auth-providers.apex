@@ -9,6 +9,11 @@
  * the all-or-nothing failure check must run BEFORE any junction is created. These
  * are easy to get wrong by hand.
  *
+ * NOTE: Step 1 deviates from the reference — the AuthConfig match is path-exact,
+ * uses the site's Network.UrlPathPrefix (what AuthConfig.Url is built from), escapes
+ * LIKE wildcards and binds the patterns, and aborts on 0 or >1 matches
+ * (ERROR_NO_AUTHCONFIG / ERROR_AMBIGUOUS_AUTHCONFIG).
+ *
  * This is sub-step 2 of SKILL.md step 6b. It runs as a SINGLE `sf apex run`
  * invocation. See references/social-login.md for how to read the |DEBUG| output
  * lines this emits (AUTHCONFIG_FOUND / MISSING_PROVIDERS / INSERTED / etc.).
@@ -19,9 +24,13 @@
  * junctions are inserted — no separate update needed.
  *
  * PLACEHOLDERS — substitute before running:
- *   <siteName>            = the derived site name (base name of the single
- *                          networks/<siteName>.network-meta.xml). Used in the
- *                          AuthConfig.Url LIKE match and the log header.
+ *   <siteName>            = the site's URL path prefix: `scripts/derive-site-name.sh
+ *                          --prefix` (the <urlPathPrefix> of the single
+ *                          *.network-meta.xml, e.g. "shopvforcesite"; falls back to
+ *                          the base name). Already validated against
+ *                          ^[A-Za-z0-9_-]+$ by the script. Used in the AuthConfig.Url
+ *                          path-exact match and the log header. Do NOT escape it by
+ *                          hand: the Apex below escapes LIKE wildcards and binds it.
  *   <ProviderNamesList>   = the socialLogin.authProviderNames values as a
  *                          comma-separated Apex string-literal list, e.g.
  *                          'Google', 'My_SAML_Provider'. Each name MUST be
@@ -39,15 +48,27 @@ Http http = new Http();
 String baseUrl = Url.getOrgDomainUrl().toExternalForm();
 String token = UserInfo.getSessionId();
 
-// Step 1: Find the AuthConfig for this site
+// Step 1: Find the AuthConfig for this site. Match is path-exact: the Url must end
+// in /<prefix> or contain /<prefix>/ — a bare substring match could pick a
+// different site (e.g. "shop" vs "shop2" or "myshop"). The prefix is escaped for
+// LIKE (\\, _ and %) and passed as bind variables. LIMIT 2 so ambiguity is
+// detectable. Abort BEFORE any insert/callout if there is not exactly one match.
+String esc = '<siteName>'.replace('\\', '\\\\').replace('_', '\\_').replace('%', '\\%');
+String p1 = '%/' + esc;
+String p2 = '%/' + esc + '/%';
+String p3 = '%/' + esc + '?%';
 List<AuthConfig> authConfigs = [
     SELECT Id, Url
     FROM AuthConfig
-    WHERE Url LIKE '%<siteName>%'
-    LIMIT 1
+    WHERE Url LIKE :p1 OR Url LIKE :p2 OR Url LIKE :p3
+    LIMIT 2
 ];
 if (authConfigs.isEmpty()) {
     System.debug('ERROR_NO_AUTHCONFIG');
+    return;
+}
+if (authConfigs.size() > 1) {
+    System.debug('ERROR_AMBIGUOUS_AUTHCONFIG:' + authConfigs[0].Url + ',' + authConfigs[1].Url);
     return;
 }
 AuthConfig ac = authConfigs[0];

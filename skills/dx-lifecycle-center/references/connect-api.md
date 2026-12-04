@@ -1,8 +1,8 @@
 # DX Inspector Named Credential Connect API
 
-All calls target the **development org** (where DX Inspector runs). This skill requires API v67.0 or later. The caller needs DevOps common API access (`USER_HAS_DEVOPS_COMMON_API_ACCESS`). Portal users are rejected.
+All calls target the **development org** (where DX Inspector runs). Paths use `v$API_VERSION`: the API version of the development org, read once with `sf org display --json -o "<dev-org-alias>" | jq -r .result.apiVersion`. The org must be at or above `minApiVersion` in the SKILL.md front matter. The caller needs DevOps common API access (`USER_HAS_DEVOPS_COMMON_API_ACCESS`). Portal users are rejected.
 
-Both calls are part of the DevOps Center Connect API (v67.0).
+Both calls are part of the DevOps Center Connect API.
 
 ---
 
@@ -10,7 +10,7 @@ Both calls are part of the DevOps Center Connect API (v67.0).
 
 Creates the NC, the EC, **and the `DevopsEnvironment` row** that simple-deploy requires. `setupNamedCredential` never creates the row.
 
-Part of the DevOps Center Connect API (v67.0).
+Part of the DevOps Center Connect API.
 
 | Method | Path | Body | Result |
 |---|---|---|---|
@@ -89,7 +89,7 @@ Two logins can go stale, and they are fixed differently:
 | Login | Held by | Stale shows as | Fix |
 |---|---|---|---|
 | Workspace alias token | The workspace auth-service (`~/.sfdx`) | `sf` says `Session expired or invalid`; `resolve-environment.sh --check-sessions` reports `needs-refresh` | Repeat the PATCH once (no browser) |
-| DX Inspector credential | The Named Credential and External Credential in the source org | Only at deploy time (`Bad_OAuth_Token`, `TARGET_ORG_SESSION_EXPIRED`), or the PATCH itself fails on auth | Repair path: sign-in button, login, PATCH |
+| DX Inspector credential | The Named Credential and External Credential in the source org | Only at deploy time (`Bad_OAuth_Token`, `TARGET_ORG_SESSION_EXPIRED`), or the PATCH itself fails on auth | Repair path: sign-in link, login, PATCH |
 
 The PATCH reads its token from the Named Credential, so a stale DX Inspector credential can never be fixed by repeating it; that is why a PATCH that fails on auth moves to the repair path.
 

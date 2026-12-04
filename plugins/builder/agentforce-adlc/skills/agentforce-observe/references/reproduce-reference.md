@@ -129,4 +129,4 @@ Verdict:  [CONFIRMED] / [INTERMITTENT] / [NOT REPRODUCED]
 
 Only `[CONFIRMED]` and `[INTERMITTENT]` issues proceed to Phase 3.
 
-For `[NOT REPRODUCED]` issues: re-examine the Phase 1 STDM evidence. The session data may be stale (issue was already fixed), the utterance may not match the original user input closely enough, or the issue may be environment-dependent. Report these to the user as "not reproducible" and move on -- do not attempt fixes for issues that cannot be confirmed.
+For `[NOT REPRODUCED]` issues: re-examine the Phase 1 evidence (SDM or STDM). The session data may be stale (issue was already fixed), the utterance may not match the original user input closely enough, or the issue may be environment-dependent. Report these to the user as "not reproducible" and move on -- do not attempt fixes for issues that cannot be confirmed.

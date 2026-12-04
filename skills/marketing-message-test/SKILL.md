@@ -53,7 +53,7 @@ Delegate elsewhere when the user is:
 
 ```bash
 # GET (default method); path is instance-relative
-sf api request rest 'services/data/v63.0/ssot/data-spaces' --target-org <org>
+sf api request rest 'services/data/v68.0/ssot/data-spaces' --target-org <org>
 
 # POST with a flat JSON body from a file (content-type: application/json is sent by default)
 # path = the target operation's **Call** line (e.g. the `preview-sms-unpersonalized` step)
@@ -145,15 +145,15 @@ Operations this skill uses — routing and dependency reference.
 
 | Operation | Purpose | Status | Call | Depends on |
 |-----------|---------|--------|------|------------|
-| `cms-content-fetch` | read | — | `GET /services/data/v63.0/connect/cms/contents/{contentKeyOrId}` | — |
+| `cms-content-fetch` | read | — | `GET /services/data/v68.0/connect/cms/contents/{contentKeyOrId}` | — |
 | `messaging-selected-uma-dmo` | read | — | `POST lwr/apex/v68.0/interaction__MessagingController/getSelectedUnifiedIndividualDmoForUma` | `data-spaces-list` |
-| `data-graph-primary-object` | read | — | `GET /services/data/v63.0/ssot/data-graphs/{dataGraphApiName}` | — |
-| `data-spaces-list` | read | — | `GET /services/data/v63.0/ssot/data-spaces` | — |
-| `dmo-describe` | read | — | `GET /services/data/v63.0/ssot/data-model-objects/{dmoName}` | — |
-| `segments-list` | read | — | `GET /services/data/v63.0/ssot/segments` | `data-spaces-list` |
-| `segment-members-list` | read | — | `GET /services/data/v63.0/ssot/segments/{segmentApiName}/members` | `segments-list` |
-| `profile-fetch-by-id` | verify | — | `GET /services/data/v63.0/ssot/profile/{dmoName}/{profileId}` | — |
-| `cms-spaces-list` | read | — | `GET /services/data/v63.0/connect/cms/spaces` | — |
+| `data-graph-primary-object` | read | — | `GET /services/data/v68.0/ssot/data-graphs/{dataGraphApiName}` | — |
+| `data-spaces-list` | read | — | `GET /services/data/v68.0/ssot/data-spaces` | — |
+| `dmo-describe` | read | — | `GET /services/data/v68.0/ssot/data-model-objects/{dmoName}` | — |
+| `segments-list` | read | — | `GET /services/data/v68.0/ssot/segments` | `data-spaces-list` |
+| `segment-members-list` | read | — | `GET /services/data/v68.0/ssot/segments/{segmentApiName}/members` | `segments-list` |
+| `profile-fetch-by-id` | verify | — | `GET /services/data/v68.0/ssot/profile/{dmoName}/{profileId}` | — |
+| `cms-spaces-list` | read | — | `GET /services/data/v68.0/connect/cms/spaces` | — |
 | `preview-email-unpersonalized` | read | — | `POST lwr/apex/v68.0/interaction__JourneyController/getEmailUnpersonalizedPreviewContent` | `cms-content-fetch` |
 | `preview-email-unpersonalized-by-locale` | read | — | `POST lwr/apex/v68.0/interaction__JourneyController/getEmailUnpersonalizedPreviewContentByLocale` | `cms-content-fetch` |
 | `preview-email-personalized` | read | — | `POST lwr/apex/v68.0/interaction__JourneyController/getEmailPersonalizedPreviewContent` | `cms-content-fetch`, `segments-list` |

@@ -66,10 +66,11 @@ BEGIN DISCLAIMER
 >
 > ### 🔵 How your bot's design is translated
 > - **Menus become intent-based routing.** The agent doesn't reproduce menus and option-driven navigation. It identifies what the customer wants and routes to the right subagent. Each menu option's outcome is kept, but the step-by-step menu flow is not.
+> - **Custom feedback on knowledge answers is kept.** If your bot logs feedback on knowledge answers with its own flow or Apex class, the agent asks for and logs feedback after every knowledge answer.
 >
 > ### 🔴 Not converted
 > - **Bot goals.** Agents don't need them.
-> - **Some action steps:** steps that produce no output, exist only to move between dialogs, or write feedback logs.
+> - **Some action steps:** steps that produce no output, exist only to move between dialogs, or write feedback logs with the standard feedback capture.
 > - **Actions other than Apex classes and flows**, such as object search. You can add these to the agent as custom actions.
 > - **Menus in welcome messages.** Use pre-chat configuration to collect routing information up front.
 > - **Option buttons for questions with more than 11 options.** The options aren't shown as buttons.
@@ -231,9 +232,10 @@ After Step 3 completes, for each generated `.agent` artifact:
    - `agentscript_file=<generated-agent-file-path>`
    - `mode=<online|offline>` (the effective orchestrator run mode resolved in Step 1)
    - online mode only: `org_alias=<org-alias>` (required so the enhanced Agent Script can be redeployed)
+   - online mode only: `source_type_supported=<true|false>` (from the sf CLI version check in [SF CLI Bot Reference](references/sf-cli-bot-reference.md))
 3. Require in-place enhancement:
    - optimized/enhanced output must be written to the same `.agent` file location.
-4. Online mode: the workflow compiles the enhanced Agent Script and, only when compilation succeeds, commits it as a new inactive agent version (`sf agent publish authoring-bundle`). Offline mode skips compile and commit.
+4. Online mode: the workflow compiles the enhanced Agent Script and, only when compilation succeeds, commits it as a new inactive agent version (`sf agent publish authoring-bundle`). Pass `--source-type Bot` when `source_type_supported=true`; otherwise omit it and show and record the warning. Offline mode skips compile and commit.
 5. Online mode: for every publish attempt, including each retry, success, denial, or failure, append a structured audit record (actor, action, target, timestamp, outcome) to `publish-audit.jsonl` in the orchestrator working directory, as specified in the [Post-Conversion Enhancements Reference](references/post-conversion-enhancements-reference.md).
 6. Capture per-file enhancement status, compile status, commit status, `agent_id`, `agent_version`, the publish audit records, and any partial failures.
 7. The enhancement workflow ends with a color-coded summary. That summary is an input to Step 5, not the run's final message. Do not end the turn after it; continue directly to Step 5.
@@ -245,7 +247,7 @@ Parallelization rule:
 
 After Step 4 completes for every bot in the workload:
 
-1. Write a single consolidated, human-readable run report as a non-empty Markdown file named `report.md` (unless the caller names a different path) in the orchestrator working directory. Per bot, the report must state: the effective run mode, the bot id, the bot version, the generated Agent Spec path and generated `.agent` path, the commit status, agent ID, and agent version (online mode; state that the version is committed but not activated), the publish audit outcome with its timestamp and the path to `publish-audit.jsonl` (online mode), and — when `--interactive=false` — the auto-applied decisions.
+1. Write a single consolidated, human-readable run report as a non-empty Markdown file named `report.md` (unless the caller names a different path) in the orchestrator working directory. Per bot, the report must state: the effective run mode, the bot id, the bot version, the generated Agent Spec path and generated `.agent` path, the commit status, agent ID, and agent version (online mode; state that the version is committed but not activated), the publish audit outcome with its timestamp and the path to `publish-audit.jsonl` (online mode), whether the commit used `--source-type Bot` (online mode; set by the sf CLI version check in [SF CLI Bot Reference](references/sf-cli-bot-reference.md); if not used, the recorded CLI warning), and — when `--interactive=false` — the auto-applied decisions.
 2. Treat the run report as the FINAL artifact: write it only after all other artifacts (Agent Spec(s), handoff JSON, open questions, and generated `.agent` file(s)) are already written.
 3. The run concludes only after `report.md` is written. Emit the final summary message then, and not before.
 4. Before emitting the final message, confirm for each bot:

@@ -38,7 +38,7 @@ Source of truth: `ISimpleDeployResource` / `SimpleDeployInputRepresentation` (Co
 | validate | **required** | ignored (stripped, remembered for quick deploy) | optional | `isCheckDeploy: true`. |
 | quickDeploy | **forbidden** | forbidden | **forbidden** | `isQuickDeploy: true` + `checkDeployIdentifier`. |
 
-Test level default: Production targets need tests to complete a deploy, so use `RunLocalTests`; sandbox and scratch-like targets use `NoTestRun`. An explicit user choice always wins.
+Test level: leave `testOptions` out so the default applies (the preview shows `Tests: Default`). Send a level only when the user chooses one.
 
 ## Examples
 
@@ -52,8 +52,7 @@ Metadata deploy:
     "changes": [
       {"fullName": "AccountService", "type": "ApexClass", "operation": "modify"},
       {"fullName": "Account.Tier__c", "type": "CustomField", "operation": "add"}
-    ],
-    "testOptions": {"level": "NoTestRun", "tests": []}
+    ]
   }
 }
 ```
@@ -63,8 +62,7 @@ Validate only:
 ```json
 { "namedCredential": "Prod", "targetEnvironmentId": "1Qe...",
   "requestBody": { "isCheckDeploy": true,
-    "changes": [{"fullName": "AccountService", "type": "ApexClass", "operation": "modify"}],
-    "testOptions": {"level": "RunLocalTests", "tests": []} } }
+    "changes": [{"fullName": "AccountService", "type": "ApexClass", "operation": "modify"}] } }
 ```
 
 Quick deploy:

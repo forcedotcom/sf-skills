@@ -8,6 +8,7 @@ metadata:
   - dx-pkg-post-install-configure
   - experience-ui-bundle-2gp-deploy
   version: "1.2.0"
+  minApiVersion: "69.0"
   accessCheck: "UserPermissions.CreatePackaging"
   cliTools:
   - tool:

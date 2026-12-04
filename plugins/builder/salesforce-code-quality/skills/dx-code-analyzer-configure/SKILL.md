@@ -53,7 +53,7 @@ This skill manages the `code-analyzer.yml` configuration file — the single sou
 ## Tool Usage Rules
 
 **Allowed:** Bash (sf, java, node, python3, npm), Read, Write, Edit
-**Forbidden:** MCP tools, Agent tool, Web tools, other skills, `which`, `find`, `locate`, searching for binaries
+**Forbidden:** MCP tools, Agent tool, Web tools, `which`, `find`, `locate`, searching for binaries
 
 ---
 
@@ -73,7 +73,7 @@ Code Analyzer works out of the box with NO config file — all defaults are buil
 2. Check if `code-analyzer.yml` exists at project root
 3. If NO → create it at project root with ONLY the requested override
 4. If YES → read it, then edit in the requested change
-5. Validate with `sf code-analyzer config`
+5. Validate with `validate-config.sh`
 
 ---
 
@@ -88,7 +88,7 @@ The user can request ANY combination of configuration changes in natural languag
 ### The `code-analyzer.yml` Structure (what you can write/edit)
 
 ```yaml
-config_root: .                    # Root for relative path resolution
+config_root: <absolute path>      # Optional; must be absolute (default: config file's folder)
 log_folder: <path>                # Where logs are written
 log_level: <1-5>                  # 1=Error, 2=Warn, 3=Info, 4=Debug, 5=Fine
 
@@ -132,6 +132,7 @@ Any user request maps to one or more sections above. Parse the intent and edit t
 | Suppressions | `suppressions` section | "suppress X in folder Y", "allow N violations" |
 | CI/CD | Generate pipeline file (separate from config) | "github actions", "CI", "quality gate" |
 | View/inspect | Read file + `sf code-analyzer config` | "show config", "what's configured", "current settings" |
+| Run-time rule filter | `--rule-selector` on the scan, not the config | "only security rules" → hand off to run skill |
 
 ### File Existence Decision
 
@@ -144,18 +145,9 @@ ls code-analyzer.yml code-analyzer.yaml 2>/dev/null
 - **File does NOT exist** → Create it at project root with ONLY the user's requested override(s)
 - **File exists** → Read it, then Edit to add/modify the requested section(s)
 
-The CLI auto-discovers `code-analyzer.yml` in the current directory. Since scans run from project root, the file must live there.
-
 ### Rule Name Resolution — ALWAYS Before Writing YAML
 
 When a user references rules by partial, descriptive, or approximate names (e.g., "the doc rule", "CRUD violation", "console rule", "hardcoded values"), you MUST resolve to exact rule names using the lookup in **Step 6.1** BEFORE writing any YAML. The `code-analyzer.yml` file silently ignores rule names that don't exactly match — there is no error, the override just won't apply.
-
-**Examples of fuzzy → exact resolution needed:**
-- "Disable the ApexDoc rule" → lookup confirms `ApexDoc` (engine: `pmd`)
-- "Demote no-console to low" → lookup confirms `no-console` (engine: `eslint`)
-- "Make CRUD violations critical" → lookup confirms `ApexCRUDViolation` (engine: `pmd`)
-- "Turn off the hardcoded values check" → lookup finds `@salesforce-ux/slds/no-hardcoded-values-slds2` (engine: `eslint`)
-- "Disable the injection rule" → multiple matches possible → ask user which one
 
 **Only skip the lookup** when the user provides an unambiguous, exact, well-known name (e.g., "ApexDoc", "no-console", "no-unused-vars").
 
@@ -176,13 +168,12 @@ Users will often combine multiple changes in one request. Handle ALL of them in 
 | "configure code analyzer" | Ask user what to customize — don't create file until there's an actual override |
 | "disable the ApexDoc rule" | `rules: pmd: ApexDoc: disabled: true` |
 | "only scan Apex, no JavaScript" | `engines: eslint: disable_engine: true` + `engines: retire-js: disable_engine: true` |
-| "ignore all test files" | `ignores: files: ["**/test/**", "**/__tests__/**", "**/*.test.js"]` |
+| "ignore all test files" | `ignores: files: ["**/*Test.cls*", "**/test/**", "**/__tests__/**", "**/*.test.js"]` |
 | "make security rules critical" | Look up rules, then `rules: <engine>: <rule>: severity: 1` for each |
 | "increase SFGE memory to 8g" | `engines: sfge: java_max_heap_size: "8g"` |
 | "use my project's ESLint config" | `engines: eslint: auto_discover_eslint_config: true` |
 | "suppress CRUD violations in legacy folder" | `suppressions: "force-app/legacy/": [{rule_selector: "pmd:ApexCRUDViolation", reason: "..."}]` |
 
-**The AI must understand the YAML schema and write valid config for ANY request, not just the examples above.**
 
 ---
 
@@ -201,7 +192,7 @@ python3 --version 2>&1                               # Python 3 (Flow engine)
 If anything is missing, install it (**always ask user first**):
 
 ```bash
-npm install -g @salesforce/cli                       # sf CLI
+npm install -g @salesforce/cli@latest                # sf CLI (latest; min 2.67.7)
 sf plugins install @salesforce/plugin-code-analyzer  # Code Analyzer plugin
 ```
 
@@ -221,7 +212,7 @@ If install fails, read `<skill_dir>/references/troubleshooting.md`.
 - Never use `sfdx` as a workaround — only `sf`
 - Fix layer by layer: CLI → Plugin → Engine deps → verify scan
 - Give user ONE command at a time, wait for confirmation before continuing
-- After fix succeeds, proceed to run the full scan automatically
+- After fix succeeds, ask the user before running the full scan
 
 ---
 
@@ -237,7 +228,7 @@ Choose **one** of the two approaches below — do not run both:
 
 Run `bash "<skill_dir>/scripts/generate-config.sh"`. This detects Apex, LWC, and Flow markers and produces a minimal `code-analyzer.yml` suited to the project. Skip to the "After any create/edit, validate" section.
 
-> Note: The script exits with an error if `code-analyzer.yml` already exists. Delete the existing file first if you need to regenerate.
+> Note: The script exits with an error if `code-analyzer.yml` already exists. Ask before deleting it if you need to regenerate.
 
 **Option B — Write manually (when the user has specific customizations in mind):**
 
@@ -272,13 +263,7 @@ Read the file, then use the Edit tool to add/modify only the relevant section. P
 
 ### After any create/edit, validate:
 
-Run `bash "<skill_dir>/scripts/validate-config.sh"` to validate YAML syntax and schema correctness, or use the CLI directly:
-
-```bash
-sf code-analyzer config
-```
-
-(No `--config-file` needed — the CLI auto-discovers `code-analyzer.yml` in CWD.)
+Run `bash "<skill_dir>/scripts/validate-config.sh"` (YAML, schema, and engine start-up). Bare `sf code-analyzer config` exits 0 even when an engine fails, so do not treat it as validation.
 
 ### If user says "configure code analyzer" with no specifics
 
@@ -298,12 +283,9 @@ engines:
     disable_engine: false      # Enable ESLint (default)
 ```
 
-Valid engine names: `pmd`, `cpd`, `eslint`, `regex`, `retire-js`, `flow`, `sfge`, `apexguru`
+Valid engine names: `pmd`, `cpd`, `eslint`, `regex`, `retire-js`, `flow`, `sfge`, `apexguru`, `uibundle`
 
-**Always validate after editing:**
-```bash
-sf code-analyzer config --config-file code-analyzer.yml
-```
+**Always validate after editing:** `bash "<skill_dir>/scripts/validate-config.sh" code-analyzer.yml`
 
 ---
 
@@ -327,7 +309,7 @@ Common patterns:
 |---------|----------|
 | `**/node_modules/**` | npm dependencies |
 | `**/.sfdx/**`, `**/.sf/**` | SF CLI internals |
-| `**/test/**`, `**/__tests__/**` | Test directories |
+| `**/test/**`, `**/__tests__/**`, `**/*Test.cls*` | Test dirs, Apex test classes (`*` also covers `-meta.xml`) |
 | `**/*.test.js`, `**/*.spec.js` | Test files |
 | `**/jest-mocks/**` | Jest mocks |
 | `**/vendor/**`, `**/*.min.js` | Third-party/minified |
@@ -365,7 +347,7 @@ rules:
 **When users reference rules by approximate names** (e.g., "the doc rule", "CRUD violation", "hardcoded values"), resolve to exact names BEFORE writing YAML:
 
 ```bash
-sf code-analyzer rules --rule-selector all 2>&1 | grep -i "<USER_KEYWORD>"
+sf code-analyzer rules --rule-selector all 2>&1 | grep -iF -- '<USER_KEYWORD>'
 ```
 
 - **1 match** → use that exact name + its engine for the YAML path
@@ -382,10 +364,12 @@ sf code-analyzer rules --rule-selector all 2>&1 | grep -i "<USER_KEYWORD>"
 
 Edit the `engines` section. Most common overrides:
 
+> **Warning:** `auto_discover_eslint_config: true` runs the project's ESLint config as code. Enable only after reviewing `eslint.config.js` and its plugins.
+
 ```yaml
 engines:
   sfge:
-    java_max_heap_size: "4g"      # <200 classes→"2g", 200-500→"4g", 500+→"6g"/"8g"
+    java_max_heap_size: "4g"      # <200 classes→"2g", 200-500→"4g", 500-1000→"6g", 1000+→"8g"
     java_thread_count: 4
     java_thread_timeout: 900000
   eslint:
@@ -435,7 +419,7 @@ This skill works together with `dx-code-analyzer-run`. The AI agent should seaml
 If a user says "scan my code" / "run code analyzer" but it fails (CLI missing, plugin not installed, or scan errors out), `dx-code-analyzer-run` delegates to this skill. In that case:
 
 1. Run the **diagnose and fix** flow (Step 2A) — find what's broken, fix it
-2. After everything works, **automatically proceed to run the scan** — do not stop and ask. The user's original intent was to scan.
+2. After everything works, **ask the user**: "Configuration is fixed. Shall I proceed to run the scan?" Do not auto-proceed.
 3. Hand execution back to `dx-code-analyzer-run` behavior (build command, execute, parse results).
 
 ### When THIS skill hands off to `dx-code-analyzer-run`:
@@ -444,11 +428,11 @@ After any successful configuration action, offer to run a scan (e.g., "Setup com
 
 ### When THIS skill hands off to `dx-code-analyzer-custom-rule-create`:
 
-If the user asks to create a custom rule while you are working on configuration (e.g., "also add a rule that bans System.debug", "set up a PMD XPath rule"), delegate to `dx-code-analyzer-custom-rule-create`. When that skill finishes, the `custom_rulesets` or `eslint_config_file` pointer in `code-analyzer.yml` may need to be set — that edit belongs here, in this skill.
+If the user asks to create a custom rule while you are working on configuration (e.g., "also add a rule that bans System.debug"), tell the user to invoke `dx-code-analyzer-custom-rule-create` after configuration is complete; do not auto-delegate. When that skill finishes, the `custom_rulesets` or `eslint_config_file` pointer in `code-analyzer.yml` may need to be set — that edit belongs here, in this skill.
 
 ### When user intent spans BOTH skills:
 
-Handle end-to-end: "not working" → Diagnose → Fix → Scan. "Set up and scan" → Install → Scan. "Disable ESLint and scan Apex" → Edit config → Run with `--rule-selector pmd`. "Configure custom rules and scan" → dx-code-analyzer-custom-rule-create → wire config → dx-code-analyzer-run. Always follow through to the user's final intent.
+Handle end-to-end: "not working" → Diagnose → Fix → Scan. "Set up and scan" → Install → Scan. "Disable ESLint and scan Apex" → Edit config → Run with `--rule-selector pmd`. "Configure custom rules and scan" → dx-code-analyzer-custom-rule-create → wire config → dx-code-analyzer-run. Follow through to the user's final intent, confirming before each hand-off.
 
 ---
 
@@ -460,9 +444,10 @@ Handle end-to-end: "not working" → Diagnose → Fix → Scan. "Set up and scan
 | Place YAML at project root only | CLI auto-discovers `code-analyzer.yml` from CWD |
 | Write only overrides, never duplicate defaults | Keep file minimal and intentional |
 | Use Write tool to create, Edit tool to modify | Preserves existing settings |
-| Validate after every change | `sf code-analyzer config` catches YAML errors |
+| Validate after every change | `validate-config.sh` (the bare CLI exits 0 on engine errors) |
 | Ask before installing prerequisites | Never auto-install without consent |
 | Never delete existing config without asking | User may have custom settings |
+| User values are untrusted | Only use a `<USER_KEYWORD>` matching `[A-Za-z0-9_ .-]+`; otherwise ask for a plain one. Flag paths outside the project (`..`, absolute) in `custom_rulesets`, `java_classpath_entries`, `eslint_config_file`; warn on `ignores` that match everything |
 | After setup, offer to scan | Close the loop — config without scan is incomplete |
 
 ---

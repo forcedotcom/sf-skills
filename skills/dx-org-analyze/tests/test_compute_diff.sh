@@ -10,8 +10,8 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMPUTE="$SCRIPT_DIR/../scripts/compute_diff.py"
 FIXTURES="$SCRIPT_DIR/fixtures"
-TMPDIR=$(mktemp -d)
-trap "rm -rf $TMPDIR" EXIT
+TEST_TMPDIR=$(mktemp -d)
+trap 'rm -rf "$TEST_TMPDIR"' EXIT
 
 PASS=0
 FAIL=0
@@ -26,18 +26,18 @@ echo "=== Test 1: Produces JSON and markdown output ==="
 python3 "$COMPUTE" \
   --org-a "$FIXTURES/org_a.json" \
   --org-b "$FIXTURES/org_b.json" \
-  --output "$TMPDIR/diff" \
+  --output "$TEST_TMPDIR/diff" \
   --format both \
   --org-a-label "OrgA" \
   --org-b-label "OrgB" >/dev/null 2>&1
 
-if [[ -f "$TMPDIR/diff.json" ]]; then
+if [[ -f "$TEST_TMPDIR/diff.json" ]]; then
   pass "JSON output created"
 else
   fail "JSON output not created"
 fi
 
-if [[ -f "$TMPDIR/diff.md" ]]; then
+if [[ -f "$TEST_TMPDIR/diff.md" ]]; then
   pass "Markdown output created"
 else
   fail "Markdown output not created"
@@ -48,9 +48,9 @@ echo ""
 echo "=== Test 2: JSON structure has required keys ==="
 # ============================================================
 
-if [[ -f "$TMPDIR/diff.json" ]]; then
+if [[ -f "$TEST_TMPDIR/diff.json" ]]; then
   for key in "metadata_stats" "permissions" "org_values" "drift"; do
-    if python3 -c "import json; d=json.load(open('$TMPDIR/diff.json')); assert '$key' in d" 2>/dev/null; then
+    if python3 -c "import json; d=json.load(open('$TEST_TMPDIR/diff.json')); assert '$key' in d" 2>/dev/null; then
       pass "JSON has key '$key'"
     else
       fail "JSON missing key '$key'"
@@ -63,10 +63,10 @@ echo ""
 echo "=== Test 3: Drift score is computed correctly ==="
 # ============================================================
 
-if [[ -f "$TMPDIR/diff.json" ]]; then
+if [[ -f "$TEST_TMPDIR/diff.json" ]]; then
   python3 -c "
 import json
-d = json.load(open('$TMPDIR/diff.json'))['drift']
+d = json.load(open('$TEST_TMPDIR/diff.json'))['drift']
 assert 0 <= d['overall'] <= 100, f'overall out of range: {d[\"overall\"]}'
 assert 0 <= d['metadata'] <= 100
 assert 0 <= d['permission'] <= 100
@@ -81,10 +81,10 @@ echo ""
 echo "=== Test 4: Metadata diff detects known differences ==="
 # ============================================================
 
-if [[ -f "$TMPDIR/diff.json" ]]; then
+if [[ -f "$TEST_TMPDIR/diff.json" ]]; then
   python3 -c "
 import json
-stats = json.load(open('$TMPDIR/diff.json'))['metadata_stats']
+stats = json.load(open('$TEST_TMPDIR/diff.json'))['metadata_stats']
 apex = [s for s in stats if s['type'] == 'ApexClass'][0]
 assert apex['a_only'] == 1, f'Expected 1 a_only ApexClass, got {apex[\"a_only\"]}'
 assert apex['b_only'] == 1, f'Expected 1 b_only ApexClass, got {apex[\"b_only\"]}'
@@ -102,10 +102,10 @@ echo ""
 echo "=== Test 5: Permission diff detects known differences ==="
 # ============================================================
 
-if [[ -f "$TMPDIR/diff.json" ]]; then
+if [[ -f "$TEST_TMPDIR/diff.json" ]]; then
   python3 -c "
 import json
-p = json.load(open('$TMPDIR/diff.json'))['permissions']
+p = json.load(open('$TEST_TMPDIR/diff.json'))['permissions']
 assert 'ApiEnabled' in p['a_only'], f'ApiEnabled should be a_only'
 assert 'ApexRest' in p['a_only'], f'ApexRest should be a_only'
 assert 'DisabledInA' in p['b_only'], f'DisabledInA should be b_only'
@@ -119,10 +119,10 @@ echo ""
 echo "=== Test 6: Org values diff detects known differences ==="
 # ============================================================
 
-if [[ -f "$TMPDIR/diff.json" ]]; then
+if [[ -f "$TEST_TMPDIR/diff.json" ]]; then
   python3 -c "
 import json
-v = json.load(open('$TMPDIR/diff.json'))['org_values']
+v = json.load(open('$TEST_TMPDIR/diff.json'))['org_values']
 names = [d['name'] for d in v['diffs']]
 assert 'OrgEdition' in names, 'OrgEdition should differ'
 assert 'MaxCustomObjects' in names, 'MaxCustomObjects should differ'
@@ -138,10 +138,10 @@ echo ""
 echo "=== Test 7: Managed packages excluded from diff ==="
 # ============================================================
 
-if [[ -f "$TMPDIR/diff.json" ]]; then
+if [[ -f "$TEST_TMPDIR/diff.json" ]]; then
   python3 -c "
 import json
-stats = json.load(open('$TMPDIR/diff.json'))['metadata_stats']
+stats = json.load(open('$TEST_TMPDIR/diff.json'))['metadata_stats']
 apex = [s for s in stats if s['type'] == 'ApexClass'][0]
 assert 'ManagedPkg' not in apex['a_only_names'], 'ManagedPkg should be excluded'
 assert apex['a_count'] == 2, f'Expected 2 custom ApexClass in A (excl managed), got {apex[\"a_count\"]}'
@@ -153,9 +153,9 @@ echo ""
 echo "=== Test 8: Markdown report has required sections ==="
 # ============================================================
 
-if [[ -f "$TMPDIR/diff.md" ]]; then
+if [[ -f "$TEST_TMPDIR/diff.md" ]]; then
   for section in "Drift Score" "Summary Statistics" "Detailed Differences" "Org Permissions" "Org Values"; do
-    if grep -qF "$section" "$TMPDIR/diff.md"; then
+    if grep -qF "$section" "$TEST_TMPDIR/diff.md"; then
       pass "Markdown has section: $section"
     else
       fail "Markdown missing section: $section"
@@ -168,8 +168,8 @@ echo ""
 echo "=== Test 9: Markdown uses provided labels ==="
 # ============================================================
 
-if [[ -f "$TMPDIR/diff.md" ]]; then
-  if grep -qF "OrgA" "$TMPDIR/diff.md" && grep -qF "OrgB" "$TMPDIR/diff.md"; then
+if [[ -f "$TEST_TMPDIR/diff.md" ]]; then
+  if grep -qF "OrgA" "$TEST_TMPDIR/diff.md" && grep -qF "OrgB" "$TEST_TMPDIR/diff.md"; then
     pass "Markdown uses custom labels OrgA/OrgB"
   else
     fail "Markdown not using custom labels"
@@ -181,10 +181,10 @@ echo ""
 echo "=== Test 10: Installed package diff ==="
 # ============================================================
 
-if [[ -f "$TMPDIR/diff.json" ]]; then
+if [[ -f "$TEST_TMPDIR/diff.json" ]]; then
   python3 -c "
 import json
-p = json.load(open('$TMPDIR/diff.json'))['installed_packages']
+p = json.load(open('$TEST_TMPDIR/diff.json'))['installed_packages']
 assert p['a_total'] == 3, f'Expected 3 packages in A, got {p[\"a_total\"]}'
 assert p['b_total'] == 3, f'Expected 3 packages in B, got {p[\"b_total\"]}'
 assert len(p['a_only']) == 1, f'Expected 1 a_only package, got {len(p[\"a_only\"])}'
@@ -205,13 +205,13 @@ echo ""
 echo "=== Test 11: Markdown has installed packages section ==="
 # ============================================================
 
-if [[ -f "$TMPDIR/diff.md" ]]; then
-  if grep -qF "Installed Packages" "$TMPDIR/diff.md"; then
+if [[ -f "$TEST_TMPDIR/diff.md" ]]; then
+  if grep -qF "Installed Packages" "$TEST_TMPDIR/diff.md"; then
     pass "Markdown has Installed Packages section"
   else
     fail "Markdown missing Installed Packages section"
   fi
-  if grep -qF "Version Mismatch" "$TMPDIR/diff.md" && grep -qF "vmpkg" "$TMPDIR/diff.md"; then
+  if grep -qF "Version Mismatch" "$TEST_TMPDIR/diff.md" && grep -qF "vmpkg" "$TEST_TMPDIR/diff.md"; then
     pass "Markdown shows version mismatch details"
   else
     fail "Markdown missing version mismatch details"
@@ -223,10 +223,10 @@ echo ""
 echo "=== Test 12: License diff ==="
 # ============================================================
 
-if [[ -f "$TMPDIR/diff.json" ]]; then
+if [[ -f "$TEST_TMPDIR/diff.json" ]]; then
   python3 -c "
 import json
-lic = json.load(open('$TMPDIR/diff.json'))['licenses']
+lic = json.load(open('$TEST_TMPDIR/diff.json'))['licenses']
 u = lic['user']
 assert u['a_count'] == 3 and u['b_count'] == 3
 assert len(u['a_only']) == 1, f'Expected 1 a_only user license, got {len(u[\"a_only\"])}'
@@ -248,8 +248,8 @@ echo ""
 echo "=== Test 13: Markdown has licenses section ==="
 # ============================================================
 
-if [[ -f "$TMPDIR/diff.md" ]]; then
-  if grep -qF "Licenses" "$TMPDIR/diff.md"; then
+if [[ -f "$TEST_TMPDIR/diff.md" ]]; then
+  if grep -qF "Licenses" "$TEST_TMPDIR/diff.md"; then
     pass "Markdown has Licenses section"
   else
     fail "Markdown missing Licenses section"
@@ -264,12 +264,121 @@ echo "=== Test 14: Exits 1 on missing input file ==="
 python3 "$COMPUTE" \
   --org-a "/nonexistent/file.json" \
   --org-b "$FIXTURES/org_b.json" \
-  --output "$TMPDIR/fail" 2>/dev/null
+  --output "$TEST_TMPDIR/fail" 2>/dev/null
 
 if [[ $? -eq 1 ]]; then
   pass "Exits 1 on missing input"
 else
   fail "Should exit 1 on missing input"
+fi
+
+# ============================================================
+echo ""
+echo "=== Test 14: Manifest path escape / symlink rejected ==="
+# ============================================================
+
+mkdir -p "$TEST_TMPDIR/esc/in"
+echo '{"x": 1}' > "$TEST_TMPDIR/esc/outside.json"
+echo '{"files": {"a": "../outside.json"}}' > "$TEST_TMPDIR/esc/in/manifest.json"
+if python3 "$COMPUTE" --org-a "$TEST_TMPDIR/esc/in" --org-b "$FIXTURES/org_b.json" \
+     --output "$TEST_TMPDIR/esc/o" 2>&1 | grep -q "escapes input directory"; then
+  pass "Rejects '../' manifest path"
+else
+  fail "Should reject '../' manifest path"
+fi
+
+mkdir -p "$TEST_TMPDIR/sym/in"
+echo '{"x": 1}' > "$TEST_TMPDIR/sym/outside.json"
+ln -s "$TEST_TMPDIR/sym/outside.json" "$TEST_TMPDIR/sym/in/link.json"
+echo '{"files": {"a": "link.json"}}' > "$TEST_TMPDIR/sym/in/manifest.json"
+if python3 "$COMPUTE" --org-a "$TEST_TMPDIR/sym/in" --org-b "$FIXTURES/org_b.json" \
+     --output "$TEST_TMPDIR/sym/o" 2>&1 | grep -q "Symlink not allowed"; then
+  pass "Rejects symlink manifest entry"
+else
+  fail "Should reject symlink manifest entry"
+fi
+
+# ============================================================
+echo ""
+echo "=== Test 15: Missing data is not reported as zero drift ==="
+# ============================================================
+
+echo '{}' > "$TEST_TMPDIR/empty.json"
+python3 "$COMPUTE" --org-a "$TEST_TMPDIR/empty.json" --org-b "$TEST_TMPDIR/empty.json" \
+  --output "$TEST_TMPDIR/emptydiff" --format both >/dev/null 2>&1
+rc=$?
+if [[ $rc -eq 0 ]] && python3 -c "
+import json
+d = json.load(open('$TEST_TMPDIR/emptydiff.json'))['drift']
+assert d['overall'] is None and d['level'] == 'UNKNOWN', d
+assert set(d['incomplete_dimensions']) == {'metadata', 'permission', 'profile'}, d
+" 2>/dev/null && grep -qF "Incomplete data" "$TEST_TMPDIR/emptydiff.md"; then
+  pass "Empty input yields overall=None/UNKNOWN (no crash, not 0%)"
+else
+  fail "Empty input should yield overall=None/UNKNOWN (rc=$rc)"
+fi
+
+# ============================================================
+echo ""
+echo "=== Test 16: Split dir accepted as '.' and as a relative path ==="
+# ============================================================
+
+mkdir -p "$TEST_TMPDIR/rel/sub/dir"
+python3 - "$FIXTURES/org_a.json" "$TEST_TMPDIR/rel/sub/dir" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+json.dump(d, open(sys.argv[2] + "/identity.json", "w"))
+json.dump({"files": {"identity": "identity.json"}}, open(sys.argv[2] + "/manifest.json", "w"))
+PY
+if (cd "$TEST_TMPDIR/rel/sub/dir" && python3 "$COMPUTE" --org-a . --org-b "$FIXTURES/org_b.json" \
+      --output "$TEST_TMPDIR/rel/o1" >/dev/null 2>&1) && [[ -f "$TEST_TMPDIR/rel/o1.json" ]]; then
+  pass "Accepts --org-a ."
+else
+  fail "Should accept --org-a ."
+fi
+if (cd "$TEST_TMPDIR/rel" && python3 "$COMPUTE" --org-a sub/dir --org-b "$FIXTURES/org_b.json" \
+      --output "$TEST_TMPDIR/rel/o2" >/dev/null 2>&1) && [[ -f "$TEST_TMPDIR/rel/o2.json" ]]; then
+  pass "Accepts --org-a sub/dir (relative)"
+else
+  fail "Should accept --org-a sub/dir"
+fi
+# introspect_org shares the helper; exercise it with '.'
+INTRO="$SCRIPT_DIR/../scripts/introspect_org.py"
+if (cd "$TEST_TMPDIR/rel/sub/dir" && python3 -c "
+import importlib.util, sys
+sp = importlib.util.spec_from_file_location('io_', '$INTRO'); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+assert m.load_org_data('.')['org_id']
+try:
+    m._safe_manifest_path('.', '../x'); sys.exit(1)
+except ValueError: pass
+" >/dev/null 2>&1); then
+  pass "introspect_org helper accepts '.' and rejects '../'"
+else
+  fail "introspect_org helper path containment"
+fi
+
+# ============================================================
+echo ""
+echo "=== Test 17: Report weights/contributions match renormalized overall ==="
+# ============================================================
+
+python3 - "$TEST_TMPDIR/only_meta.json" <<'PY'
+import json, sys
+json.dump({"org_id": "x", "metadata_components": {"ApexClass": [{"fullName": "A"}, {"fullName": "B"}]}}, open(sys.argv[1], "w"))
+json.dump({"org_id": "y", "metadata_components": {"ApexClass": [{"fullName": "C"}, {"fullName": "D"}]}}, open(sys.argv[1] + ".b", "w"))
+PY
+python3 "$COMPUTE" --org-a "$TEST_TMPDIR/only_meta.json" --org-b "$TEST_TMPDIR/only_meta.json.b" \
+  --output "$TEST_TMPDIR/onlymeta" --format both >/dev/null 2>&1
+if python3 -c "
+import json
+d = json.load(open('$TEST_TMPDIR/onlymeta.json'))['drift']
+assert d['overall'] == 100.0 and d['effective_weights'] == {'metadata': 1.0, 'permission': None, 'profile': None}, d
+" 2>/dev/null \
+   && grep -qF "| Metadata Components | 100% | 100% | 100% |" "$TEST_TMPDIR/onlymeta.md" \
+   && grep -qF "| Org Permissions | n/a | n/a | n/a |" "$TEST_TMPDIR/onlymeta.md"; then
+  pass "Single measurable dimension: weight 100%, contribution == overall"
+else
+  fail "Report should show renormalized weight/contribution"
 fi
 
 # ============================================================

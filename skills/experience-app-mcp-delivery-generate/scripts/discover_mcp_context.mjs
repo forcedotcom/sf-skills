@@ -95,7 +95,6 @@ function main() {
     ...site,
     DeveloperName: siteDeveloperNames.get(normalizeSalesforceId(site.Id)) ?? null,
   }));
-  const ecas = query("ECA", "SELECT Id, DeveloperName FROM ExternalClientApplication", false, ["Id", "DeveloperName"]);
   console.log(JSON.stringify({
     status: errors.length ? "incomplete" : "discovered",
     targetOrg, apiVersion,
@@ -104,7 +103,7 @@ function main() {
     domainCandidate: domain ? { ...domain, source: "selected org instance hostname", routingVerified: false } : null,
     servers, serverAccess, sites: sitesWithDeveloperNames,
     networkMetadataFullNames: networkMetadata?.map((record) => record.fullName) ?? null,
-    ecas, errors,
+    errors,
   }, null, 2));
 }
 

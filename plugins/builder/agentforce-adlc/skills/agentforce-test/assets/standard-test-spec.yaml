@@ -6,7 +6,7 @@
 #   2. Create: sf agent test create --spec this-file.yaml --api-name <Test_Name> --target-org <alias>
 #   3. Run:    sf agent test run --api-name <Test_Name> --wait 10 --result-format json --target-org <alias>
 #
-# IMPORTANT: This YAML is parsed by @salesforce/agents — NOT a generic AiEvaluationDefinition format.
+# IMPORTANT: This YAML is parsed by `sf agent test create` — NOT a generic AiEvaluationDefinition format.
 # Only use the fields documented below.
 #
 # NOTE: The Testing Center API uses "topic" terminology. In Agent Script, topics are called

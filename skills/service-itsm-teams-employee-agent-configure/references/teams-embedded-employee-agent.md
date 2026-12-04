@@ -341,7 +341,14 @@ joins then immediately leaves with zero `ConversationEntry`.
 - Create a dedicated permission set (label e.g. "Agent Access").
 - Enable the **IT Service Employee Agent** under its **Agent Access** section. By API, this is a
   `SetupEntityAccess` row keyed on the agent's `BotDefinition` Id (no `SetupEntityType` needed — it
-  auto-resolves). See the project memory note on granting embedded-agent access.
+  auto-resolves):
+  ```text
+  POST /services/data/v67.0/sobjects/SetupEntityAccess
+  { "ParentId": "<Agent Access permset Id>", "SetupEntityId": "<BotDefinition Id>" }
+  ```
+  Verify with `SELECT Id FROM SetupEntityAccess WHERE ParentId = '<permsetId>' AND SetupEntityId =
+  '<BotDefinition Id>'` (one row). Reuse an existing permset only if it already carries exactly this
+  grant; **never** use the broad `Access_Agents` permset (it fails on an employee license).
 - **Assign the permission set to the portal user** (the user who signs in through Teams).
 
 > **RBAC note.** Creating/assigning a permission set is a permission grant — get explicit user
@@ -477,4 +484,5 @@ kept here as a troubleshooting reference so the Gotchas index stays focused on t
 For the Teams app to resolve the Microsoft user to a Salesforce user, the MS `email` claim must
 exactly equal a Salesforce `User.Username` (custom Apex handler `MsTeamsItsmSSOHandler`), and the
 Azure redirect URI must be registered under the **"Web"** platform, not "Single-page application."
-See `service-itsm-teams-configure` and the project memory note on SSO user mapping.
+See `service-itsm-teams-configure`'s Azure credential population reference, section "Making a portal
+user resolvable to the signed-in Microsoft user", for the verified mapping steps.

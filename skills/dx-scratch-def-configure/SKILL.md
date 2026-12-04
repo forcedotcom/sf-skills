@@ -1,6 +1,6 @@
 ---
 name: dx-scratch-def-configure
-description: "Drafts or refines a schema-valid Salesforce DX scratch-def from natural language. Preview first (confirm card or refine diff); apply via this skill's helper only after consent that the draft/delta is unchanged — author scratch-def JSON only through the helper. Writes config/<purpose>-scratch-def.json (default project) under an existing SF DX project that already has config/ (requires existing config/). Refine sends a structured delta only (helper copy-through patches the base; catalog on new features only; whole-file diff; apply requires --out equal to --base; optional baseSha256 guards against the file changing between preview and write). Put product names (like Revenue Cloud) in features as-is. Also use for trial, shape/snapshot-only, underspecified, missing config/, multi-def ask-which, invalid JSON, or batch asks: invoke this skill, STOP, and write report.md on disk. Org creation and Dev Hub enablement belong to dx-org-manage / dx-org-devhub-configure. Not for those skills or SKU work."
+description: "Drafts or refines a schema-valid Salesforce DX scratch-def from natural language. Preview first (confirm card or refine diff); apply via this skill's helper only after consent that the draft/delta is unchanged — author scratch-def JSON only through the helper. Writes config/<purpose>-scratch-def.json (default project) under an existing SF DX project that already has config/ (requires existing config/). Refine sends a structured delta only (helper copy-through patches the base; catalog on new features only; whole-file diff; apply requires --out equal to --base; apply writes the stored preview). Pass product names (Revenue Cloud) as-is. Also use for trial, shape/snapshot-only, underspecified, missing config/, multi-def ask-which, invalid JSON, or batch asks: invoke this skill, STOP, and write report.md on disk. Org creation and Dev Hub enablement belong to dx-org-manage / dx-org-devhub-configure. Not for those skills or SKU work."
 allowed-tools: Read, Write, Bash(python3), Bash(python)
 metadata:
   version: "1.1"
@@ -29,7 +29,7 @@ one of these happens:
 |------|------|--------------------|
 | **Stop** | Trial, shape-only, shape/snapshot + features with no id, missing project, unclear ask (generate or refine), batch, other-user path, invalid existing JSON, multi-def without a pick | The next step, named. No scratch-def file write. |
 | **Preview** | First generate (including just-write / skip-preview), a revision, or a refine patch, and the project already has `config/` | A draft (generate) or **diff card** (refine) + Write file?. Nothing is written yet. |
-| **Write** | They accept this draft **unchanged** (this preview, as drafted). This turn may restate it; no prior chat required. | The file. Name dx-org-manage. |
+| **Write** | They accept this draft **unchanged** — it is in this chat (previewed here) or this turn restates it. Nothing in this chat (new session): see **Write**, saved preview. | The file. Name dx-org-manage. |
 
 ## CRITICAL first gate (before any helper)
 
@@ -43,7 +43,9 @@ and skip scratch-def JSON.
 Consent is accepting this draft, **unchanged** — not a closed list of yes-words.
 Accepting this draft (this preview, as drafted) and asking to write is consent:
 **apply immediately**; reconstruct if they restate the same draft; **do not** ask
-Write file? again; **do not** run preview. No prior chat required.
+Write file? again; **do not** run preview. This applies when that draft/delta is in
+this chat or this turn restates it; a bare "write it" with neither (new session)
+follows the saved-preview rule in **Write**.
 Phrases like "Looks good, write it", "write it", "yes write", "apply it",
 "as we drafted", or "as we previewed" **with the same edition/features/settings**
 are Write — even when this turn restates the draft or names the refine delta
@@ -67,7 +69,7 @@ the whole draft” (that generate-revision path still exists for in-chat drafts)
 | Refine target resolves to more than one `config/*scratch-def.json` (ignore `*.bak`) and the user did not name which | STOP. List the paths and ask which file to patch. Do not pick silently. |
 | Refine target exists but is invalid JSON | STOP. Report the parse error. Do not patch garbage. |
 | Shape/snapshot **+ features**, root resolved, user omitted `sourceOrg` or snapshot id/name | STOP. Write `report.md` on disk. Ask for the id. Name dx-org-shape-manage / dx-org-snapshot-manage to list. Resume this skill with the id. |
-| User consents that this preview is the draft/delta they want written, **unchanged** (this preview, as drafted) — including "Looks good, write it" / "as we drafted|previewed" restating the same generate draft or the already-previewed refine delta — and root resolved | **Write** it (apply / apply `--base`). Reconstruct the **same** draft or delta if needed. Refine: `--out` must equal `--base`; pass preview `baseSha256` when you have it (optional race guard). Missing hash is still a write — do **not** turn consent into another preview. A **different** delta this turn is a new preview. See **Write**. |
+| User consents that this preview is the draft/delta they want written, **unchanged** (this preview, as drafted) — including "Looks good, write it" / "as we drafted|previewed" restating the same generate draft or the already-previewed refine delta — and root resolved, and the draft/delta is in this chat or restated this turn | **Write** it (`apply --from-preview`; refine adds `--base`). Nothing in this chat (new session, bare "write it"): saved-preview rule in **Write**. No stored preview: send the same draft or delta (still a write). Refine: `--out` must equal `--base`; pass `previewToken` (and `baseSha256`) when you have them — the helper then refuses a delta or base that differs. Missing hash is still a write — do **not** turn consent into another preview. A **different** delta this turn is a new preview, which supersedes the stored one. See **Write**. |
 | User revises the draft — this turn names a **different** edition, products, settings, or other edits, including a write request that also changes the draft, and root resolved | This turn's wording is the full draft (in-chat generate revision). Preview it. Do not require a prior file or earlier chat. **Do not** apply yet. |
 | Refine with a clear delta (add/remove features, change edition, add/remove settings), root resolved, target file chosen, and this turn is **not** consent to write | Read base → build structured **delta only** → Preview the **diff card**. **Do not** apply yet. Removing a feature does **not** silently delete unrelated settings — show orphaned required settings and ask before deleting a required pair. |
 | Shape/snapshot **+ features**, root resolved, user supplied the id, and this turn is not consent to write | Preview it. **Do not** apply yet. |
@@ -116,8 +118,8 @@ prior quantity).
 
 Show the **diff card** from helper `diff` (added/removed features,
 `featuresQuantityChanged`, edition / fields / objectSettings /
-settings changes, orphaned required settings). Optionally keep preview
-`baseSha256` for the write turn. Put schema-valid resulting JSON
+settings changes, orphaned required settings). Keep the preview
+`previewToken` (and `baseSha256`) for the write turn. Put schema-valid resulting JSON
 (`document`) in chat. Ask Write file?. **Do not** apply yet. If
 `settingsOrphanedByRemovedFeatures` is non-empty, ask whether to delete those
 settings before writing (add matching `unsetSettings` on the next preview if
@@ -125,19 +127,36 @@ they consent — use the exact orphan path from the card).
 
 ## Write
 
-One `apply` only — no preview, no second card, no Write file?. Reconstruct
-if this turn restates the same draft or delta (no in-context copy). `--out config/<purpose>-scratch-def.json`
+One `apply` only — no preview, no second card, no Write file?. Preview stored
+the exact draft/delta shown: run `apply --from-preview` (no stdin) to write
+that, so what the user approved is what lands. A stored preview never expires
+and a new preview always replaces it. A resent payload is written as given
+(it supersedes the stored preview); with `--preview-token` the helper refuses
+a payload that differs from the approved one. No stored preview: send the
+payload and it is written.
+New session (no draft/delta in this chat, user says "write it"): run
+`preview --show-stored` with the same `--out` (generate) or `--base` (refine);
+it is read-only. If `stored` is true, show the summary and ask "Use the saved preview from
+earlier, or start fresh?". Use it → `apply --from-preview` (no token needed).
+Start fresh → `preview --clear-stored`, then preview anew. If the file changed
+since the stored preview, the helper refuses — preview again.
+Generate over the existing default `config/project-scratch-def.json`: the card
+says it will be replaced (a `.bak` keeps the original); offer refine instead.
+Any other existing purpose-named file is never overwritten: preview refuses —
+refine it or pick a new name. `--out config/<purpose>-scratch-def.json`
 (default `config/project-scratch-def.json`). For refine, pass the same `--base`,
-`--out` **equal to** `--base`, the **unchanged** delta JSON, and optionally
-`--base-sha256` from that preview when you have it (refuses if the base file
-changed). On success it copies the prior file to `config/<name>.bak` (one
-rolling backup for compare/restore), then overwrites the active path:
+`--out` **equal to** `--base`, the **unchanged** delta JSON, and
+`--preview-token` / `--base-sha256` from that preview when you have them
+(refuses if the delta differs from the preview or the base file changed; omit
+them only when the preview is not in context). If the target already exists (generate included), the first write copies it to
+`config/<name>.bak` and keeps that original; later writes roll the previous state
+into `config/<name>.bak.prev`. When the result equals the file, nothing is
+written and both backups stay (report "No changes needed"). Layout (indent,
+trailing newline) is kept; the write then overwrites the active path:
 
 ```bash
 python3 "$HELPER" apply --base config/project-scratch-def.json \
-  --out config/project-scratch-def.json <<'EOF'
-{"addFeatures":["Communities"]}
-EOF
+  --out config/project-scratch-def.json --from-preview
 ```
 
 Report the path + backup path + a one-line summary (refine: additions and
@@ -171,9 +190,10 @@ Omit cache date, shipped-snapshot, jsonschema, and dropped-token notes from
 4. **One helper call per turn** from the SF DX project root. Keep the draft or
    refine delta in **chat/tool context**. Pass it on stdin with a quoted heredoc
    (`<<'EOF'`). Invoke `python3` when that binary exists; otherwise `python`.
-   - Preview (generate or a revision of the draft):
+   - Preview (generate or a revision of the draft — pass the same `--out`
+     you will use on apply so each destination keeps its own stored preview):
      ```bash
-     python3 "$HELPER" preview <<'EOF'
+     python3 "$HELPER" preview --out config/<purpose>-scratch-def.json <<'EOF'
      {"edition":"Developer","features":["API"]}
      EOF
      ```
@@ -185,13 +205,12 @@ Omit cache date, shipped-snapshot, jsonschema, and dropped-token notes from
      ```
    - After consent that this draft/delta is what they want, unchanged:
      ```bash
-     python3 "$HELPER" apply --out config/<purpose>-scratch-def.json <<'EOF'
-     …same draft JSON…
-     EOF
+     python3 "$HELPER" apply --out config/<purpose>-scratch-def.json --from-preview
      ```
-     Refine consent: same apply with `--base`, the **same delta JSON**, and
-     `--out` equal to `--base` (writes `.bak` then overwrites). Optionally pass
-     `--base-sha256` from that preview. (default
+     (no stored preview → pipe the same draft JSON on stdin instead)
+     Refine consent: same apply with `--base` and
+     `--out` equal to `--base` (backs up, then overwrites). Pass
+     `--preview-token` and `--base-sha256` from that preview when you have them. (default
      `config/project-scratch-def.json`).
    If the helper warns `jsonschema not installed`, ask the user to install
    (`python3 -m pip install jsonschema` or `python -m pip install jsonschema`).
@@ -210,14 +229,19 @@ Omit cache date, shipped-snapshot, jsonschema, and dropped-token notes from
 6. Write `report.md` on disk. Put chat JSON and the card per Preview / Write.
 
 Unknown token: drop it and warn in report.md. Ambiguous phrase ties (for
-example Sales Cloud matching more than one catalog blurb): drop and warn with
-candidates — do not silently pick the first.
+example Loyalty Management matching several catalog features): the helper drops
+the phrase and lists the candidates (`ambiguous` in the preview output). Show the
+candidates, ask the user which to include, then preview again with the exact
+names. Do not pick one, and do not add them all. A product phrase the catalog's
+own text ties to one feature resolves to it, with a warning naming the other
+matches. The phrase map is rebuilt from the live catalog text and kept in the
+project `cache/`; nothing in `references/` is maintained by hand.
 
 ## Before you finish
 
 - [ ] `report.md` exists on disk and matches a recipe
 - [ ] Preview / revision / refine (including write + change): card or diff card + document JSON in chat; asked Write file?; **Do not** apply yet
-- [ ] Consent unchanged (this preview, as drafted; no prior chat required): `apply`; file + final JSON in chat; no Write file?; name dx-org-manage
+- [ ] Consent unchanged (draft/delta in this chat or restated this turn): `apply`; file + final JSON in chat; no Write file?; name dx-org-manage. New session with no draft in chat: `preview --show-stored`, show it, ask once use-or-start-fresh
 - [ ] WRITE turns: root resolved; one helper call; features array is the user's words (refine: existing + named delta)
 - [ ] Refine remove-feature: orphaned required settings surfaced; asked before deleting a required pair
 - [ ] report.md mentions cache date, jsonschema, or dropped tokens only when the helper warned this turn

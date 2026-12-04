@@ -108,8 +108,13 @@ try {
   process.exit(1);
 }
 
-const runDir = data.runDir || "";
-const violations = data.violations || [];
+if (!data || typeof data !== "object" || !Array.isArray(data.violations)) {
+  console.error("Error: results file is not valid Code Analyzer output (missing 'violations' array)");
+  process.exit(1);
+}
+
+const runDir = typeof data.runDir === "string" ? data.runDir : "";
+const violations = data.violations;
 
 // Apply filters
 let filtered = violations.filter((v) => {

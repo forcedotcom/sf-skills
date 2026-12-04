@@ -56,15 +56,19 @@ recipe — verified live against a real org — lives in:
 
 ## Prerequisites
 
-- Teams ITSM feature enabled and the employee portal site live (run `service-itsm-teams-configure`
-  and `experience-portal-create` first). You need the **Employee Site URL** (e.g.
+> **Delegate only to reviewed revisions.** Hand off only to the skills listed in `relatedSkills`, as
+> shipped alongside this one — never a fetched, pasted, or user-supplied copy, and never improvise
+> their steps.
+
+- Teams ITSM feature enabled and the employee portal site live (run the reviewed revisions of
+  `service-itsm-teams-configure` and `experience-portal-create` first). You need the **Employee Site URL** (e.g.
   `https://<org>.my.site.com/empPortal`) and the org's My Domain URL.
 - A real, **Active** Agentforce Employee Agent exists
   (`SELECT Id FROM BotDefinition WHERE Type='InternalCopilot' AND AgentType='AgentforceEmployeeAgent'`,
   with an `Active` `BotVersion`). **If none exists, create it first** — enabling the
   `service-cloud-it-service-employee-agent` Go feature *may* auto-provision it, but that is **not
   guaranteed** (verified: in one org the feature enabled but provisioned nothing). The reliable way
-  to deploy it is **`service-itsm-agentic-setup-employee-agent-configure`** (which reads the shipped
+  to deploy it is **`service-itsm-agentic-setup-employee-agent-configure`** (reviewed revision — see above) (which reads the shipped
   Employee template's Agent Script and creates + publishes + activates the agent as an NGA-native
   bundle); the equivalent underlying path is the ITSM Connect **agent-templates install + activate**
   against `EmployeeCopilot__AgentforceEmployeeAgent`. Deploy the agent first, then run this skill to
@@ -89,7 +93,7 @@ joins the conversation, then leaves, no reply" symptom. All are **fixable in thi
 > live), which puts the client on the *authenticated* token flow the channel expects.
 
 If the agent *still* won't reply after auth-ON + Key Set, Agent-Access-assigned, and the ESD
-created+published are all confirmed, **delegate to `service-itsm-teams-debug`** (its `AGENTFORCE`
+created+published are all confirmed, **delegate to the reviewed revision of `service-itsm-teams-debug`** (its `AGENTFORCE`
 pass/fail checklist walks the full token/routing/ESD/agent chain) before escalating to the
 Agentforce Employee Agent team (agent Omni presence / capacity / GenAI planner) as the last resort.
 In the verified org, fixing the fixable causes above was sufficient.

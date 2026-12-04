@@ -95,7 +95,7 @@ Use this when user provides Einstein Bot artifacts and asks to migrate/upgrade i
      It is followed by a "Remaining orchestrator steps" checklist. Fill in this bot's concrete paths, org alias, and agent API name:
      1. **Step 4 — Post-conversion enhancements.** Run the [Post-Conversion Enhancements Reference](post-conversion-enhancements-reference.md) workflow on the generated `.agent` file, editing it in place.
      2. **Step 4 — Compile** (online mode only). Redeploy the bundle and run `sf agent validate authoring-bundle --api-name <AgentApiName> --target-org <org-alias> --json`.
-     3. **Step 4 — Commit** (online mode only, and only when compile succeeds). Run `sf agent publish authoring-bundle --api-name <AgentApiName> --target-org <org-alias> --json`.
+     3. **Step 4 — Commit** (online mode only, and only when compile succeeds). Run `sf agent publish authoring-bundle --api-name <AgentApiName> --source-type Bot --target-org <org-alias> --json`. Drop `--source-type Bot` only when the sf CLI is older than 2.159.7 (`source_type_supported=false`).
         - This commit is pre-authorized by the orchestrator. Do not ask for publish approval, and do not require live preview.
         - Never activate.
         - If publish fails, fix the cause and retry, or record the failure and continue.

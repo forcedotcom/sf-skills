@@ -23,7 +23,7 @@ Real-world custom PMD rules targeting Salesforce metadata XML files for org gove
 2. Write XPath using `local-name()` for element matching and `@Text` for text content (NOT `text()`)
 3. Navigate from text nodes to parent elements using `../..`
 4. Scope to the correct metadata type by checking the root element or using `ancestor::`
-5. Configure `file_extensions: { xml: [".xml"] }` in `code-analyzer.yml` (just `.xml` covers all compound metadata extensions)
+5. `.xml` is scanned by default and covers all compound metadata extensions; `file_extensions` is optional
 6. Add the rule to a ruleset XML file with `language="xml"`
 7. Reference the ruleset in `code-analyzer.yml` under `engines.pmd.custom_rulesets`
 8. Validate: `sf code-analyzer rules --rule-selector pmd:RuleName`

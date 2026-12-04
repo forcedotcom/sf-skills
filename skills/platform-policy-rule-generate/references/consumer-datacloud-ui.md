@@ -8,7 +8,7 @@ Explicit evidence-recreation mode is the narrow exception. When the request name
 
 The UI reconstructs policy sections through a custom-conjunction API/UI projection. `whenClauseConjunction=Custom` and `whenClauseCustomConjunction` are API/UI concepts, not XML elements or MDAPI enum values. The generated package still emits ordinary MDAPI XML: serialize the typed plan into a nested `<conjunctionExpression>` using `AND`/`OR` groups. Do not invent a `CUSTOM` XML wrapper or put condition indexes directly in the top-level expression.
 
-- `DATA_SPACE`: `DATASPACE` or `SESSION_DATASPACE`.
+- `DATA_SPACE`: `SESSION_DATASPACE` with `OBJECT_DATASPACE` (builder-saved, grouped `(OR (AND n m))`), or `DATASPACE`.
 - `TAG_CLASSIFICATION`: `TAG` or `CLASSIFICATION`.
 - `PERMISSION`: `ASSIGNED_PERMISSIONS_PATH` for permission membership, and `SCALAR_ATTRIBUTE` (with a `SOQLTARGETLISTEXPR` `principalExpression`) for a supported principal-attribute comparison. Both are confirmed deployable; `SCALAR_ATTRIBUTE` is UI-renderable per DG UI source (this is how the builder itself authors the condition), not by a per-shape round-trip. Group them together in the `PERMISSION` section.
 - `ENTITY_TYPE`: `ENTITYTYPE`.
@@ -51,14 +51,14 @@ For a field-level (FLS) deny with alternative tags and a permission exemption, t
 (AND 1 (OR 2 3 4) (AND 5))
 ```
 
-Here `1` is `ENTITYTYPE IS FIELD` (the only condition that may stay bare, as in `examples/FieldReadDeny`), `(OR 2 3 4)` is `TAG_CLASSIFICATION`, and `(AND 5)` is `PERMISSION`. A bare `5` is the common mistake: it persists but Policy Builder cannot open the rule.
+Here `1` is `ENTITYTYPE IS FIELD` (a lone entity-type condition is the only one that may stay bare, as in `examples/FieldReadDeny`; a lone `ENTITYTYPE IS OBJECT` in objects-only OLS is the other case, e.g. `(AND 1 (AND 2))`), `(OR 2 3 4)` is `TAG_CLASSIFICATION`, and `(AND 5)` is `PERMISSION`. A bare `5` is the common mistake: it persists but Policy Builder cannot open the rule.
 
 In the OLS example above, `(OR 1 2)` is the `ENTITY_TYPE` group, `(OR 3 4)` is the `TAG_CLASSIFICATION` group, and `(AND 5)` is the `PERMISSION` group. If the policy is RLS, its direct field or `EXPRESSION` conditions form the `RECORD_FIELD` group instead of being mixed into the tag or permission group. The numbers are assigned only after final condition ordering.
 
 ## Shape Restrictions
 
 - One rule per set.
-- One action only; use only UI-supported `Read` or `TupleRead` combinations.
+- One action only; use only UI-supported `Read` or `TupleRead` combinations. At `ANY` scope, GOVERNANCE `Permit` uses `TupleRead` and `Forbid` uses `Read`; at `FIELD` scope, a GOVERNANCE `Permit` uses `Read`. Transform and RLS use `Read`. An existing rule's action cannot be changed by an update (it appends) — delete the whole policy and recreate it with the new action, then verify the full read-back. See `headless-transport.md`.
 - At most one resource domain; the UI consumes only the first domain.
 - Use only UI-supported categories, effects, scopes, and transforms.
 - Do not emit `UNLESS` conditions or an `UNLESS` conjunction.

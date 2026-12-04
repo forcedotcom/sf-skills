@@ -30,9 +30,9 @@ Deploy the Salesforce-hosted component at `<default-package>/main/default/mcpSer
 
 ## Existing-stack review
 
-Run preflight and recover the confirmed site, server, ECA/client callbacks, intended bindings/widgets, and prior approvals. Ask only for missing or ambiguous choices. Use `check_setup_progress.mjs` for observations, not proof of setup completion. Read-only review stops with findings and unresolved checks; creation, retrieval, repairs, deployment, activation, and permission audits are outside that path.
+Run preflight and recover the confirmed site, server, intended bindings/widgets, and prior approvals. Ask only for missing or ambiguous choices. Use `check_setup_progress.mjs` for observations, not proof of setup completion. Read-only review stops with findings and unresolved checks; creation, retrieval, repairs, deployment, activation, and permission audits are outside that path.
 
-- Compare local ECA files with `render_eca.mjs --check` using confirmed inputs and policy choice; read `eca-fields.md` for scopes, callbacks, policies, and cross-component ownership. Verify deployed settings separately through read-only org queries where available; inaccessible settings remain unknown.
+- The OAuth client is the Agentic Identity agent's managed ECA; its scopes and callbacks are managed there, not by this skill. Ask the user to check the agent's configuration.
 - Inspect the actual local server XML against the bundled asset and confirmed intent, preserving intentional overrides. Compare with deployed state through read-only queries where available. Local files and activation alone do not establish deployed configuration or client readiness.
 - Compare every intended tool/prompt with the authoritative available metadata and action/template contracts. Read `tool-bindings.md` to review existing behavior flags as well as new ones. Follow `widget-resources.md` for applicable dependencies/links. Report missing, contradictory, stale, or unverifiable settings; permission setup remains an admin reminder.
 - For deployment requests, show the exact stack files and unresolved dependencies before Phase 5. Reuse prior approvals only for the same target, files, and actions. Keep client testing pending until verified.

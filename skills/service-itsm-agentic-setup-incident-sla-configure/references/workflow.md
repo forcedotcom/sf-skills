@@ -21,24 +21,21 @@ none.) **When in doubt, re-check.**
 **Resolve this gate first. The Incident Management gate (Phase 1b) is resolved immediately after it and before Phase 1c.**
 "IT Service Management" (`service-cloud-itsm-setup`) is a higher-level org gate — it sits above every per-feature ITSM master toggle, including Master
 Incident Management. Read via the Setup Discovery Connect API
-(`GET /services/data/v{version}/connect/setup/discovery/features`, using the org's full API version with its
-minor such as v68.0; if the read fails, stop and do not retry other version strings), filtered client-side to the **exact** apiName
+(`GET /services/data/v{version}/connect/setup/discovery/feature/service-cloud-itsm-setup/status`, using the org's full API version with its
+minor such as v68.0; if the read fails, stop and do not retry other version strings). Use this single-feature route, never the
+all-features list `.../discovery/features`, which can report features as `ENABLED` when they are not. Use the **exact** apiName
 `service-cloud-itsm-setup` — never a look-alike. Exact `ENABLED` passes immediately. Only exact
-`NOT_ENABLED` with no blocked reasons is eligible for confirmed enablement.
+`NOT_ENABLED` with no blocked reasons is eligible for the delegated enable.
 
 - `ENABLED` → continue to Phase 1b (Incident Management gate), then Phase 1c.
-- Exact `NOT_ENABLED` with no blocked reasons → ask every time, never as plain text, with a single
-  `AskUserQuestion` (single-select, exactly two options: Yes and No): **“IT Service Enablement is off —
-  enable it now?”** The options are exactly “Yes” and “No”, with no other text in the question
-  or options. Do not preview later steps before it is answered.
-  - **Yes** → delegate to the `IncidentMgmt` SOR, explicitly stating that the user already
-    confirmed this exact change in this conversation so it does not ask again. Run its
-    `read-itsm-setup-feature-status`, `enable-itsm-setup-feature`, and
-    `verify-itsm-setup-feature-status` steps. Halt on blocked reasons, an error, a missing entry, or
-    any verify result other than exact `ENABLED`.
-    Delegating means the MCP tools, not a Claude Code skill: `describe` the `IncidentMgmt` SOR, read
-    its steps by `id`, and `dispatch` each step exactly as the SOR defines it. Never call `Skill` for
-    it and never invent an enable URL.
+- Exact `NOT_ENABLED` with no blocked reasons → delegate to the `IncidentMgmt` SOR. Its
+  `confirm-itsm-enable` step asks the user its own fixed Yes/No question (`AskUserQuestion`, never plain text), which starts with "In the org" and names only the features that are off. Do not ask it yourself or add anything to its question, do not say the user already confirmed, and do
+  not preview later steps before it is answered.
+  - **Yes** → IncidentMgmt's own enable and verify steps run inside `confirm-itsm-enable`. Do not
+    dispatch IncidentMgmt's enable step or POST its enable route yourself. Continue only when the feature
+    then reads exactly `ENABLED`; halt on blocked reasons, an error, a missing entry, or any other status.
+    Delegating means the MCP tools, not a Claude Code skill: `discover` and `describe` the `IncidentMgmt` SOR; if discover misses it, describe fails, or it has no `confirm-itsm-enable` step, halt with a plain explanation, then run its
+    `confirm-itsm-enable` step. Never call `Skill` for it and never invent an enable URL.
   - **No** → halt, point to Setup for manual enablement.
 - Missing entry, error, blocked reasons, or any other status → halt and point to Setup; do not ask
   to enable and do not delegate.
@@ -56,14 +53,13 @@ is generic Case-based Incident Management, not our target). Skip the read only w
 
 - `ENABLED` → continue to Phase 1c.
 - `NOT_AVAILABLE` (license missing) → **halt and surface it** — cannot be enabled here, no delegate/ack.
-- `NOT_ENABLED` (empty blocked reasons) → ask “Incident Management is off — enable it now?” every time with a single
-  `AskUserQuestion` (single-select, exactly two options: Yes and No), never as plain text, and never auto-enable as an
-  implied SLA dependency.
-  - **Yes** → delegate to the `IncidentMgmt` SOR, stating that the user already confirmed this exact change so it must
-    not ask again. Run its `read-itsm-incident-feature-status`, `enable-itsm-incident-feature` and
-    `verify-itsm-incident-feature-status` steps; require exact `ENABLED`. Delegating means the MCP tools, not a Claude
-    Code skill: `describe` the `IncidentMgmt` SOR, read its steps by `id`, and `dispatch` each step exactly as the SOR
-    defines it. Never call `Skill` for it and never invent an enable URL.
+- `NOT_ENABLED` (empty blocked reasons) → delegate to the `IncidentMgmt` SOR; its `confirm-itsm-enable` step asks the
+  user one Yes/No question (`AskUserQuestion`, never plain text). Do not ask it yourself or add anything to its question, do not say the user already
+  confirmed, and never auto-enable as an implied SLA dependency.
+  - **Yes** → the delegate enables and verifies. IncidentMgmt's own enable and verify steps run inside
+    `confirm-itsm-enable`; do not dispatch its enable step or POST its enable route yourself. Continue only when
+    Incident Management then reads exactly `ENABLED`. Delegating means the MCP tools, not a Claude Code skill:
+    `discover` and `describe` the `IncidentMgmt` SOR; if discover misses it, describe fails, or it has no `confirm-itsm-enable` step, halt with a plain explanation, then run its `confirm-itsm-enable` step. Never call `Skill` for it and never invent an enable URL.
   - **No** → halt and point to Setup; every SLA artifact depends on the master being on.
 - Blocked reasons, error, missing entry or any other status → halt with a plain explanation and no question.
 
@@ -99,7 +95,7 @@ Shapes / preconditions / `enableBlockedReasons` / ack wording: `references/mcp-i
 Once the gate passes, offer the OOB policy **before** any custom-flow questions. **Incident only.**
 
 1. **Prerequisite + detect.** Confirm master Incident Mgmt pref `ENABLED` (Phase 1b). Then
-   `dispatch_readonly` `GET /headless/invoke/platform/slasettings` (get-existing-checkbox-states) —
+   `dispatch_readonly` `setup.platform.slasettings.getExistingCheckboxStates_DefaultSlaPolicyController` (get-existing-checkbox-states) —
    its lowercase-keyed map's `incident` value is the authoritative "is the OOB default seeded?"
    answer (this is the seeder's own dedup read; it maps to display name **"Standard Support for
    Incidents"**). An empty map `{}` or a missing `incident` key means not seeded.
@@ -317,16 +313,16 @@ The detect + seed are **delegated to `itsm-shakti/SLASettings`** (contract owner
 
 Follow the seed recipe in `references/mcp-invocation.md` (**Predefined Incident Policy**):
 
-1. **Detect (dedup).** `dispatch_readonly` `GET /headless/invoke/platform/slasettings`
+1. **Detect (dedup).** `dispatch_readonly` `setup.platform.slasettings.getExistingCheckboxStates_DefaultSlaPolicyController`
    (get-existing-checkbox-states) — its lowercase-keyed map's `incident` value is the authoritative
    "is the OOB default already seeded?" answer. **`incident: true`** → **no re-seed** (the seeder is
    NOT idempotent — re-running duplicates), no custom upsell; report it seeded and skip to Phase 5/6.
-2. **Seed.** `dispatch` `PATCH /headless/invoke/platform/slasettings/save-selected-options` with body
+2. **Seed.** `dispatch` `setup.platform.slasettings.saveSelectedOptions` with body
    `{"selectedOptions": ["incident"]}` — **the value MUST be lowercase `incident`**; the capitalized
    `Incident` returns a server-side `500`. A `200` with body `true` is success. This provisions the
    full **active** bundle + auto-entitlement in one shot — no manual Entitlement, and no Connect
    activate PATCH, so the 500 that path could throw never arises.
-3. **Verify.** Re-read `GET /headless/invoke/platform/slasettings` and confirm `incident: true`, then
+3. **Verify.** Re-read `setup.platform.slasettings.getExistingCheckboxStates_DefaultSlaPolicyController` and confirm `incident: true`, then
    SOQL `SlaProcess` for **"Standard Support for Incidents"** `IsActive = true` (do not trust the write
    body), selecting `BusinessHours.Name` too. Narrate the policy by name, never its Id, and report
    which Business Hours it uses by name — or plainly that it has none (no active default existed).
