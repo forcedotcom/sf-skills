@@ -1,3 +1,12 @@
+# [1.73.0](https://github.com/forcedotcom/sf-skills/compare/1.72.0...1.73.0) (2026-12-04)
+
+
+### Features
+
+* Release 912 skills (30 new, 882 updated, 0 demoted, 0 removed) - sf-skills or headless360Mcp public @W-25126658@ ([0f3d1a4](https://github.com/forcedotcom/sf-skills/commit/0f3d1a4e4e25464ddfec6e0efbcccc1798de69c3))
+
+
+
 # [1.72.0](https://github.com/forcedotcom/sf-skills/compare/1.71.0...1.72.0) (2026-11-27)
 
 
