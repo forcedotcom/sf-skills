@@ -1,7 +1,7 @@
 {
   "name": "dx-org-lifecycle",
   "displayName": "Salesforce Org Lifecycle",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Administer Salesforce environments, Dev Hubs, and sandbox lifecycle: manage or inspect Dev Hub status and scratch allocation, configure and refresh sandboxes, run post-copy automation, provision trials, inspect expiration, assign permission sets, and set the default target. Use for environment setup and maintenance, especially Dev Hub administration, sandbox refresh, post-copy configuration, time-limited provisioning, access assignment, or target selection.",
   "author": { "name": "Salesforce" },
   "license": "Apache-2.0",

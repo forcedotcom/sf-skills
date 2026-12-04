@@ -7,6 +7,12 @@ and this plugin adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-04
+
+### Changed
+
+- Updated skills: `experience-ui-bundle-app-coordinate`, `experience-ui-bundle-custom-app-generate`, `experience-ui-bundle-deploy`, `experience-ui-bundle-features-generate`, `experience-ui-bundle-frontend-generate`, `experience-ui-bundle-metadata-generate`, `experience-ui-bundle-project-generate`.
+
 ## [0.4.0] — 2026-11-20
 
 ### Changed

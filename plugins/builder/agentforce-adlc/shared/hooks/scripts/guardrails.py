@@ -89,6 +89,79 @@ CRITICAL_PATTERNS = [
     },
 ]
 
+# Warn only when a Bash command runs sfdx, not when sfdx is part of a path
+# (~/.sfdx), a file name (sfdx-project.json), or an argument (grep -r sfdx .).
+#
+# invokes_sfdx() splits the command at command separators (; & | ( ) ` and
+# newlines), so each piece is one simple command. In each piece it skips the
+# words that may come before the command name: env assignments, shell keywords,
+# redirections (an operator such as > or 2>&1 and its target), bare wrappers
+# (command, exec, nohup), and wrappers with options (env, sudo, time, timeout,
+# npx, xargs). An option listed in _SFDX_WRAPPER_VALUE_OPTIONS
+# also consumes the next word as its value. The first remaining word is the
+# command name. Each word is read once, so the check is linear in the command
+# length. A regex over these prefixes backtracked exponentially, so the hook
+# ran past its timeout on input such as "env -u env -u env ... grep".
+#
+# Quotes and comments are not parsed: `git commit -m 'fix sfdx'` does not warn,
+# but `git commit -m 'fix; sfdx'` does, because the `;` starts a new piece.
+_SFDX_SEGMENT_SPLIT = re.compile(r"[;&|\n()`]")
+# A redirect operator is one token, so "sfdx>out.json" splits into "sfdx" and
+# ">". Quoted text is one token, so a "<" or ">" inside quotes stays in a word.
+_SFDX_TOKEN = re.compile(r"""\d*[<>]+&?|(?:'[^']*'|"[^"]*"|[^\s'"<>]|['"])+""")
+_REDIRECT = re.compile(r"\d*[<>]+&?")
+_ASSIGNMENT = re.compile(r"\w+=")
+_SFDX_KEYWORDS = frozenset({"if", "then", "do", "else", "elif", "while", "until", "!", "{"})
+_SFDX_BARE_WRAPPERS = frozenset({"command", "exec", "nohup"})
+_SFDX_WRAPPER_VALUE_OPTIONS = {
+    "env": frozenset({"-u", "-C", "-S"}),
+    "sudo": frozenset({"-C", "-D", "-g", "-h", "-p", "-r", "-t", "-u", "-U"}),
+    "time": frozenset({"-f", "-o"}),
+    "timeout": frozenset({"-k", "-s"}),
+    "npx": frozenset({"-c", "--package", "-p"}),
+    "xargs": frozenset({"-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s"}),
+}
+
+
+def _is_sfdx_simple_command(words) -> bool:
+    """True if the first word after any prefixes is sfdx."""
+    i, n = 0, len(words)
+    while i < n:
+        word = words[i]
+        if _REDIRECT.fullmatch(word):
+            i += 2  # the operator and its target
+            continue
+        if _ASSIGNMENT.match(word) or word in _SFDX_KEYWORDS or word in _SFDX_BARE_WRAPPERS:
+            i += 1
+            continue
+        options = _SFDX_WRAPPER_VALUE_OPTIONS.get(word)
+        if options is not None:
+            i += 1
+            while i < n:
+                if words[i] in options or _REDIRECT.fullmatch(words[i]):
+                    i += 2
+                elif words[i][:1] == "-" or words[i][:1].isdigit() or _ASSIGNMENT.match(words[i]):
+                    i += 1
+                else:
+                    break
+            continue
+        return word.rsplit("/", 1)[-1].lower() == "sfdx"
+    return False
+
+
+def invokes_sfdx(command: str) -> bool:
+    """True if any simple command in the Bash command line runs sfdx."""
+    return any(
+        _is_sfdx_simple_command(_SFDX_TOKEN.findall(piece))
+        for piece in _SFDX_SEGMENT_SPLIT.split(command)
+    )
+
+
+def _rule_matches(rule, command: str) -> bool:
+    if "matches" in rule:
+        return rule["matches"](command)
+    return re.search(rule["pattern"], command, re.IGNORECASE) is not None
+
 MEDIUM_PATTERNS = [
     {
         "pattern": r"['\"](?:001|003|005|006|00D|00e|500|a0[0-9A-Z])[a-zA-Z0-9]{12,15}['\"]",
@@ -96,7 +169,7 @@ MEDIUM_PATTERNS = [
         "suggestion": "Use dynamic queries or Named Credentials",
     },
     {
-        "pattern": r"\bsfdx\b",
+        "matches": invokes_sfdx,
         "message": "Deprecated SFDX command detected",
         "suggestion": "Use 'sf' commands instead of 'sfdx'",
     },
@@ -171,7 +244,7 @@ def main():
     # Check MEDIUM patterns (WARN)
     warnings = []
     for rule in MEDIUM_PATTERNS:
-        if re.search(rule["pattern"], command, re.IGNORECASE):
+        if _rule_matches(rule, command):
             warnings.append(f"Warning: {rule['message']} — {rule['suggestion']}")
 
     if warnings:

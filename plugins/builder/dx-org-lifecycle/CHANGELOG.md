@@ -7,6 +7,12 @@ and this plugin adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [1.1.0] — 2026-12-04
+
+### Changed
+
+- Updated skills: `dx-org-devhub-configure`, `dx-org-trial-expiration-check`, `platform-trial-org-create`.
+
 ## [1.0.0] — 2026-09-28
 
 ### Removed

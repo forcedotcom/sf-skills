@@ -8,7 +8,7 @@ from pathlib import Path
 import shlex
 import sf_context as context
 import sf_telemetry as telemetry
-from sf_shim import literal_sf_commands
+from sf_shim import executed_sf_commands
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -165,8 +165,8 @@ def pre_shell_advice(payload: dict) -> dict:
     if not telemetry._in_sf_project():
         return {'continue': True}
     matches = []
-    for argv in literal_sf_commands(context._hook_command(payload)):
-        match = context._skills_first_match('Bash', {'command': shlex.join(argv[:4])})
+    for argv in executed_sf_commands(context._hook_command(payload)):
+        match = context._skills_first_match('Bash', {'command': shlex.join(argv)})
         if match:
             matches.append(match)
     return advice(matches)

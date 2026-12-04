@@ -27,20 +27,55 @@ advisories/gates, failures, and install guidance remain available in every mode.
 
 ## Skills-first enforcement
 
-Four raw `sf` operations (`sf data query`, `sf project retrieve`, `sf apex run test`,
-`sf project generate manifest`) are blocked until their owning skill runs. Set
+These raw `sf` operations are blocked until a skill that owns them runs:
+
+| Raw command | Satisfied by dispatching |
+|---|---|
+| `sf data create`, `update`, `delete`, `upsert`, `import` (including `sf data import tree`) | `platform-data-manage`, `platform-apex-logs-debug` or `platform-custom-setting-generate`; `sf data import tree` alone is also satisfied by `platform-metadata-deploy` |
+| `sf apex run` (anonymous Apex; not `sf apex run test`) | `platform-apex-anonymous-run` or `platform-data-manage` |
+| `sf apex run test` | `platform-apex-test-run` |
+| `sf project retrieve` | `platform-metadata-retrieve` |
+| `sf project generate manifest` | `platform-manifest-generate` or `platform-destructive-deploy` |
+
+The set gates org writes and arbitrary code, not reads. Anonymous Apex is included because it
+can run any DML. A read-only `sf data query` gets an advisory naming `platform-soql-query` and
+runs. Legacy spellings (`sfdx force:data:record:delete`, `force:data:tree:import`,
+`force:apex:execute`, also run as `sf force:...`) count. A `resume` sub-command (`sf data import
+resume`) only reports on a job already started and is not checked.
+
+Only the command being run counts: the same text in quotes, a commit message, a heredoc or
+`echo` does not. A call inside `$(...)`, `<(...)` or backticks counts, because the shell runs it,
+unless it is single-quoted or escaped. Commands passed to `bash -c`, `eval` or an interpreter are
+not checked. Each `sf` call in a compound command (`a; b`, `a && b`, a pipeline) is checked on its
+own, so a dispatch that satisfies one call does not let another call in the same command through.
+The block message names the skills that satisfy it and says every matching call stays blocked, on
+every prompt, until one is dispatched.
+Once the `salesforce-development:` skill is dispatched in the main session, raw calls run for
+the rest of the session; a dispatch by a bare name or in a subagent covers only that prompt. Set
 `SF_PLUGIN_SKILLS_FIRST` or the **Skills-first enforcement** plugin option to change that.
+
+The same check runs for Claude Code's PowerShell tool. PowerShell commands are read on a
+best-effort basis: statements split on `;`, `|`, `&&`, `||`, newlines and braces, the call
+operator `&` (also with a quoted path such as `& "C:\...\sf.cmd"`) and `$x = ` assignments are
+followed, and `$(...)` runs, including inside double quotes. Single-quoted text, double-quoted
+text outside `$(...)`, here-string bodies (`@'...'@`; a `$(...)` inside `@"..."@` still counts),
+comments and backtick-escaped characters (including an escaped `` `$( ``) are data. After the
+stop-parsing token (`sf --% data delete ...`), the rest of the line up to a newline or `|` is
+read as plain arguments, as PowerShell does; a `;` there does not end the call. Not checked:
+`Invoke-Expression`/`iex`, `Start-Process`, `pwsh -c` or `powershell -Command`, a command name
+held in a variable (`& $cmd data delete`), sub-commands held in a variable or splatted
+(`sf @args`), and aliases or functions that wrap the CLI.
 
 | Mode | Effect |
 |---|---|
-| `enforce` (default) | Blocks the four raw operations until the owning skill is dispatched; other raw edits get an advisory. |
+| `enforce` (default) | Blocks the operations above until an owning skill is dispatched; other raw calls and edits, including `sf data query`, get an advisory. |
 | `advisory` | Warns instead of blocking; the raw call runs. Other advisories are unchanged. |
 | `off` | Silent: no block and no advisory for installed-skill matches. |
 
 Precedence: the environment variable, then the plugin option, then `enforce`. An invalid
 value resolves to `enforce`, and an invalid environment value does not fall through to the
-option. A skill dispatch is forgotten at every session start, including `/clear`, compaction
-and resume, so the next raw call is checked again. `advisory` is the recommended downgrade.
+option. A skill dispatch is forgotten at session start, including `/clear` and compaction but not
+resume, which keeps it, so the next raw call is checked again. `advisory` is the recommended downgrade.
 `off` gives up the nudges. The standalone plugin install guard, the tier-2 catalog deny and the
 deploy/delete gates are unchanged in every mode.
 When the mode is not `enforce`, session start shows a one-line notice naming what set it

@@ -7,6 +7,11 @@ import re
 
 import sf_context
 
+try:
+    import codex_sandbox
+except Exception:  # fail open: the row is advisory
+    codex_sandbox = None
+
 
 def startup_surface(root: Path) -> str:
     """The session-start banner from local facts only.
@@ -57,6 +62,10 @@ def main():
             surface += '\n\nCurrent shell/local launch preflight (offline)\n'
             surface += '\n'.join(row['name'] + ': ' + row['message'] for row in rows)
             surface += '\nLocal readiness and endpoint health do not prove native startup or exposed tools; check the host MCP UI.'
+    if args.command in ('startup', 'status') and codex_sandbox is not None:
+        row = codex_sandbox.readiness_row()
+        if row:
+            surface += '\n' + row
     surface = surface.replace('/salesforce-development:setup to scaffold one',
                               'ask to create an SFDX project')
     surface = re.sub(r'/salesforce-development:([a-z][a-z-]*)',

@@ -30,6 +30,11 @@ try:
 except Exception:
     _RUNTIME_UNAVAILABLE = True
 
+try:
+    import codex_sandbox
+except Exception:  # fail open: the note is advisory
+    codex_sandbox = None
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -232,6 +237,25 @@ def post_shell(payload: dict) -> dict:
     return {"continue": True}
 
 
+def with_sandbox_note(payload: dict, result: dict) -> dict:
+    """Add a model-visible note when an `sf` call was blocked by the Codex sandbox.
+
+    Silent off Codex and for unrelated output; never raises.
+    """
+    if codex_sandbox is None:
+        return result
+    try:
+        note = codex_sandbox.failure_note(
+            context._hook_command(payload), payload.get('tool_response'),
+            entry=shlex.quote(str(ROOT / 'scripts/sf-context')))
+        if not note:
+            return result
+        return merge([result, {'hookSpecificOutput': {
+            'hookEventName': 'PostToolUse', 'additionalContext': note}}], 'PostToolUse')
+    except Exception:
+        return result
+
+
 def shell_outcome(response) -> str | None:
     """Classify host result metadata, never arbitrary command stdout."""
     if isinstance(response, dict):
@@ -271,7 +295,9 @@ def recover_stale_buffers(session_id: str) -> None:
         cutoff = time.time() - _RECOVERY_AGE_SECONDS
         sent = 0
         generation = telemetry._consent_generation()
-        cursor = telemetry._STATE_DIR / 'codex-telemetry-recovery-cursor'
+        # Project root `.sf`, never a package subfolder the hook cwd sits in.
+        state = telemetry._state_dir()
+        cursor = state / 'codex-telemetry-recovery-cursor'
         try:
             after = cursor.read_text()[:255]
         except (OSError, UnicodeDecodeError):
@@ -279,7 +305,7 @@ def recover_stale_buffers(session_id: str) -> None:
         # The cursor is the last name examined in sorted order. Claiming a buffer
         # removes it from the directory, which would shift a positional offset past
         # entries that were never examined.
-        names = sorted(name for name in os.listdir(telemetry._STATE_DIR) if name > after)
+        names = sorted(name for name in os.listdir(state) if name > after)
         examined = ''
         for scanned, name in enumerate(names):
             # Name order seeks the persisted batch; metadata reads and detached
@@ -290,7 +316,7 @@ def recover_stale_buffers(session_id: str) -> None:
             examined = name
             if not (name.startswith(telemetry._BUFFER_PREFIX + '-') and name.endswith('.jsonl')):
                 continue
-            buffer = telemetry._STATE_DIR / name
+            buffer = state / name
             if buffer == current:
                 continue
             try:
@@ -302,7 +328,7 @@ def recover_stale_buffers(session_id: str) -> None:
                 continue
             # A unique snapshot and atomic rename give concurrent sweepers
             # exclusive ownership of the original records.
-            fd, snapshot_name = tempfile.mkstemp(dir=telemetry._STATE_DIR,
+            fd, snapshot_name = tempfile.mkstemp(dir=state,
                                                  prefix='telemetry-snapshot-', suffix='.jsonl')
             os.close(fd)
             snapshot = Path(snapshot_name)
@@ -362,7 +388,7 @@ def dispatch(event: str, payload: dict) -> dict:
             failed = response.get('isError') is True
             telemetry.capture_event('mcp_tool_used', 'failure' if failed else 'success', payload)
             return {"continue": True}
-        return post_shell(payload)
+        return with_sandbox_note(payload, post_shell(payload))
     if event == 'SessionStart':
         recover_stale_buffers(payload['session_id'])
         record_plugin_root()

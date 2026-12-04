@@ -2696,8 +2696,9 @@ def _record_update_decision(version: str, reason: str) -> bool:
     """Persist legacy per-version decision state for command compatibility.
     `reason` is 'user_declined' or 'update_failed'. Returns True on success."""
     try:
-        _UPDATE_STATE.parent.mkdir(parents=True, exist_ok=True)
-        _UPDATE_STATE.write_text(
+        path = _project_state_path(_UPDATE_STATE)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
             json.dumps(
                 {"declined_version": version, "reason": reason},
                 indent=2,
@@ -3099,7 +3100,7 @@ def _feedback_enabled() -> bool:
 
 def _load_feedback_state() -> dict:
     try:
-        return json.loads(_FEEDBACK_STATE.read_text())
+        return json.loads(_project_state_path(_FEEDBACK_STATE).read_text())
     except (OSError, json.JSONDecodeError):
         return {}
 
@@ -3114,10 +3115,11 @@ def _feedback_already_nudged(session_id: str) -> bool:
 
 def _record_feedback_nudge(session_id: str) -> bool:
     try:
-        _FEEDBACK_STATE.parent.mkdir(parents=True, exist_ok=True)
+        path = _project_state_path(_FEEDBACK_STATE)
+        path.parent.mkdir(parents=True, exist_ok=True)
         state = _load_feedback_state()
         state["nudged_session"] = session_id
-        _FEEDBACK_STATE.write_text(json.dumps(state, indent=2))
+        path.write_text(json.dumps(state, indent=2))
         return True
     except OSError:
         return False
@@ -3188,10 +3190,11 @@ def cmd_record_feedback_decision() -> int:
         print(json.dumps({"ok": False, "error": "usage: record-feedback-decision <on|off>"}))
         return 1
     try:
-        _FEEDBACK_STATE.parent.mkdir(parents=True, exist_ok=True)
+        path = _project_state_path(_FEEDBACK_STATE)
+        path.parent.mkdir(parents=True, exist_ok=True)
         state = _load_feedback_state()
         state["opt_in"] = (choice == "on")
-        _FEEDBACK_STATE.write_text(json.dumps(state, indent=2))
+        path.write_text(json.dumps(state, indent=2))
         ok = True
     except OSError:
         ok = False
@@ -3953,13 +3956,88 @@ def _phase_fallback_unchanged(directory: PhaseDirectory) -> bool:
         return False
 
 
+_PROJECT_ROOT_MAX_DEPTH = 64
+
+
+def _open_project_root_fd(flags: int) -> int:
+    """Open the project root as a directory fd: the nearest ancestor of cwd
+    (inclusive) holding `sfdx-project.json`, else cwd itself.
+
+    The walk starts from the process's actual cwd inode and climbs with
+    `os.open("..", dir_fd=...)`, so every step is pinned to the inode just opened
+    and no pathname is ever re-resolved. A hook's cwd can be a package subfolder
+    (a Bash `cd` persists across tool calls), and the state belongs to the project,
+    not to that subfolder. Raises OSError when cwd itself can't be opened.
+    """
+    cwd_fd = os.open(".", flags)
+    current = cwd_fd
+    try:
+        for _ in range(_PROJECT_ROOT_MAX_DEPTH):
+            try:
+                if stat.S_ISREG(os.stat(
+                        "sfdx-project.json", dir_fd=current).st_mode):
+                    if current != cwd_fd:
+                        os.close(cwd_fd)
+                    return current
+            except OSError:
+                pass
+            try:
+                parent = os.open("..", flags, dir_fd=current)
+            except OSError:
+                break
+            if _phase_identity(os.fstat(parent)) == _phase_identity(os.fstat(current)):
+                os.close(parent)
+                break  # filesystem root
+            if current != cwd_fd:
+                os.close(current)
+            current = parent
+    except OSError:
+        pass
+    if current != cwd_fd:
+        os.close(current)
+    return cwd_fd  # no project above cwd: keep the established cwd fallback
+
+
+def _project_root_path(start: Optional[Path] = None) -> Path:
+    """Pathname form of the project root for runtimes without `dir_fd`: the
+    nearest lexical ancestor of `start` (default cwd) holding sfdx-project.json,
+    else `start`. Checks the same _PROJECT_ROOT_MAX_DEPTH levels as the fd walk
+    (and sf_telemetry._project_root). Not resolved, so the caller's own
+    identity checks still apply. A deleted cwd yields the relative `.`, which
+    fails later inside the caller's own OSError handling instead of here."""
+    if start is None:
+        try:
+            start = Path(os.getcwd())
+        except OSError:
+            return Path(".")
+    for candidate in (start, *start.parents)[:_PROJECT_ROOT_MAX_DEPTH]:
+        try:
+            if candidate.joinpath("sfdx-project.json").is_file():
+                return candidate
+        except OSError:
+            continue
+    return start
+
+
+def _project_state_path(relative: Path) -> Path:
+    """Anchor a cwd-relative `.sf/...` path at the project root (cwd fallback),
+    so state is never read from or written under a package subfolder. A `.sf`
+    an older build left in a subfolder is ignored, never read or deleted."""
+    if relative.is_absolute():
+        return relative
+    return _project_root_path() / relative
+
+
 def _open_phase_directory(create: bool) -> Optional[PhaseDirectory]:
     """Open and pin the real project `.sf` directory before child operations.
 
-    On platforms supporting `dir_fd`, both creation and the no-follow directory
-    open are relative to a pinned cwd descriptor, eliminating pathname parent
-    swaps. The fallback pins and identity-checks the directory for platforms whose
-    Python runtime lacks openat-style APIs.
+    The project is the nearest ancestor of cwd holding `sfdx-project.json` (cwd
+    when there is none), so a hook running in a package subfolder still uses the
+    root's `.sf` and never creates one in the subfolder. On platforms supporting
+    `dir_fd`, the root walk, creation, and the no-follow directory open are all
+    relative to pinned descriptors, eliminating pathname parent swaps. The
+    fallback pins and identity-checks the directory for platforms whose Python
+    runtime lacks openat-style APIs.
     """
     if _phase_file_names() is None:
         return None
@@ -3971,9 +4049,10 @@ def _open_phase_directory(create: bool) -> Optional[PhaseDirectory]:
     if relative:
         root_fd = None
         try:
-            # Pin the process's actual cwd inode directly. Never resolve getcwd() and
-            # reopen that pathname: an attacker can replace it between those calls.
-            root_fd = os.open(".", root_flags)
+            # Pin the process's actual cwd inode directly, then climb to the project
+            # root by descriptor. Never resolve getcwd() and reopen that pathname: an
+            # attacker can replace it between those calls.
+            root_fd = _open_project_root_fd(root_flags)
             if create:
                 try:
                     os.mkdir(".sf", 0o700, dir_fd=root_fd)
@@ -3999,7 +4078,7 @@ def _open_phase_directory(create: bool) -> Optional[PhaseDirectory]:
         # canonical root pathname, reject reparse/symlink directories, and retain
         # root + parent identities for checks immediately before and after every
         # child open. Stable normal paths work; any observed race fails closed.
-        reported_root = Path(os.getcwd())
+        reported_root = _project_root_path()
         reported_info = reported_root.lstat()
         root = Path(os.path.realpath(reported_root))
         parent = root / ".sf"
@@ -4926,6 +5005,25 @@ def cmd_verify_org(*, command_verified: bool = False) -> int:
         )
         return 0
 
+    # A command that names its org on every deploy/delete clause is checked
+    # against those orgs, not the session default: the default may be unset or
+    # expired while the named org is fine, or reachable while the named org is
+    # not. Anything less certain falls through to the default-org check below.
+    explicit = _explicit_deploy_targets(_hook_command(payload))
+    if explicit:
+        for org in explicit:
+            if not get_org_display(org):
+                emit(
+                    "PreToolUse",
+                    "",
+                    decision="deny",
+                    reason=tag + f"Cannot reach the target org '{_sanitize_dynamic_text(org)}'. "
+                    "Your session may have expired. Run 'sf org login web' to re-authenticate.",
+                )
+                return 0
+        print(json.dumps({"continue": True}))
+        return 0
+
     target, err = get_target_org_detailed()
     if err:
         # CLI present but the query failed — fail closed, but say WHY (not a false
@@ -4947,7 +5045,8 @@ def cmd_verify_org(*, command_verified: bool = False) -> int:
             "PreToolUse",
             "",
             decision="deny",
-            reason=tag + "No target org is configured. Run 'sf config set target-org <alias>' before deploying.",
+            reason=tag + "No target org is configured. Run 'sf config set target-org <alias>' before deploying, "
+            "or pass --target-org <alias> on the command.",
         )
         return 0
 
@@ -4956,12 +5055,81 @@ def cmd_verify_org(*, command_verified: bool = False) -> int:
             "PreToolUse",
             "",
             decision="deny",
-            reason=tag + "Cannot reach the target org. Your session may have expired. Run 'sf org login web' to re-authenticate.",
+            reason=tag + f"Cannot reach the target org '{_sanitize_dynamic_text(target)}'. "
+            "Your session may have expired. Run 'sf org login web' to re-authenticate.",
         )
         return 0
 
     print(json.dumps({"continue": True}))
     return 0
+
+
+# Control operators that end a deploy/delete clause. Unlike `_SHELL_SEGMENT_OPERATOR`,
+# a `&` that belongs to a redirection (`2>&1`, `>&file`, `&>file`) is not one, so the
+# redirection stays in its clause for the lexer to drop.
+_DEPLOY_CLAUSE_OPERATOR = re.compile(r"&&|\|\||;|\||\n|(?<![<>])&(?!>)")
+
+
+def _strip_shell_comment(text: str) -> str:
+    """`text` up to a bash comment, which starts at an unquoted, unescaped `#` that
+    begins a word. A `#` inside quotes or in the middle of a word is literal. An
+    unterminated quote leaves the text whole, for the lexer to reject."""
+    quote, escaped, at_word_start = "", False, True
+    for index, char in enumerate(text):
+        if escaped:
+            escaped, at_word_start = False, False
+        elif char == "\\" and quote != "'":
+            escaped, at_word_start = True, False
+        elif quote:
+            if char == quote:
+                quote = ""
+        elif char in "'\"":
+            quote, at_word_start = char, False
+        elif char == "#" and at_word_start:
+            return text[:index]
+        else:
+            at_word_start = char.isspace()
+    return text
+
+
+def _explicit_deploy_targets(command: object) -> Optional[list]:
+    """The literal `--target-org`/`-o` of every `sf project deploy|delete` clause, or None.
+
+    A clause runs from its `sf project deploy|delete` to the next shell control
+    operator, minus any trailing comment. The shared `sf_shim` lexer reads the clause,
+    so redirections (`>log`, `2>&1`), a closing `)`, and quoting do not leak into the
+    org name; a backslash-newline line continuation is joined first, as bash does.
+    Returns the de-duplicated orgs in command order. Returns None, which keeps
+    verify-org on the default-org check, when any clause has no explicit target, a
+    malformed one, a bare `--` (what follows is not a flag), shell expansion (`$`,
+    backtick), syntax the lexer cannot follow, or unparseable quoting, or when there
+    is no clause at all.
+    """
+    if not isinstance(command, str):
+        return None
+    command = command.replace("\\\n", "")
+    targets: list = []
+    for match in _DEPLOY_OR_DELETE_COMMAND.finditer(command):
+        tail = command[match.start():]
+        operator = _DEPLOY_CLAUSE_OPERATOR.search(tail)
+        clause = tail[:operator.start()] if operator else tail
+        clause = _strip_shell_comment(clause)
+        if "$" in clause or "`" in clause:
+            return None
+        scan = _shim.scan_sf(clause)
+        if scan.unparsed or scan.opaque or scan.untraced or len(scan.calls) != 1:
+            return None
+        argv = scan.calls[0].argv
+        if "--" in argv:
+            return None
+        if not any(arg in ("--target-org", "-o") or arg.startswith("--target-org=") for arg in argv):
+            return None
+        target = _effective_phase_target(argv)
+        if target is None:
+            return None
+        if target not in targets:
+            targets.append(target)
+    return targets or None
 
 
 def cmd_cli_update_notice() -> int:
@@ -5292,6 +5460,138 @@ def _standalone_sf_argv(command: object) -> Optional[list[str]]:
     """Parse one simple literal `sf` command, rejecting every shell expansion seam."""
     argv = _standalone_argv(command)
     return argv if argv and argv[0] == "sf" else None
+
+
+# An unquoted heredoc delimiter (`<<EOF`, `<<-EOF`). Not a here-string (`<<<`) and not a
+# quoted or escaped delimiter (`<<'EOF'`, `<<"EOF"`, `<<\EOF`), whose body bash never expands.
+_UNQUOTED_HEREDOC = re.compile(r"(?<!<)<<(?!<)-?[ \t]*[^\s'\"\\<]")
+# A `#` that begins a word, where bash would start a comment outside a heredoc body.
+_WORD_START_HASH = re.compile(r"(?<!\S)#")
+
+
+def _strip_shell_comments(command: str) -> str:
+    """`command` without its bash comments, each up to the end of its line.
+
+    A comment starts at an unquoted, unescaped `#` that begins a word; a `#` in quotes
+    or in the middle of a word is literal. The shared scanner reads comment text as
+    words, so `echo ready # example; sf org list` would look like a call to `sf`.
+
+    A `$(...)` or backtick pair inside double quotes opens its own command context, where
+    quotes nest independently of the outer ones, so in `echo "$(printf "a #")"; sf x` the
+    inner quotes do not close the outer pair and the `#` stays literal. So does a `#` in
+    `${...}` (`${x/ #/a}`) or in `$'...'`, where a backslash escapes the closing quote
+    (`$'it\\'s #'`). An unterminated quote keeps the rest of the text whole, the
+    over-matching side.
+    """
+    out: list[str] = []
+    # One frame per open context, innermost last: [kind, at_word_start, open_parens].
+    # "cmd" (top level), "sub" (`$(...)`) and "bt" (backticks) are command contexts, where
+    # a comment can start. The rest are quoting contexts: "dq" and "sq" are double and
+    # single quotes, "ansi" is `$'...'`, and "param" is `${...}`, where quotes nest as in
+    # `$(...)`; "dqparam" is a `${...}` inside double quotes, where `'` is literal.
+    frames: list[list] = [["cmd", True, 0]]
+    escaped = in_comment = dollar = False
+    for char in command:
+        if in_comment:
+            # A comment runs to the end of the line, except in backticks: bash cuts the
+            # backtick text out first, so the closing backtick ends the comment.
+            if char != "\n" and not (char == "`" and frames[-1][0] == "bt"):
+                continue
+            in_comment = False
+        frame = frames[-1]
+        kind = frame[0]
+        was_escaped, escaped = escaped, False
+        after_dollar, dollar = dollar, char == "$" and not was_escaped
+        if was_escaped:
+            frame[1] = False
+        elif kind == "sq":
+            if char == "'":
+                frames.pop()
+        elif char == "\\":
+            escaped, frame[1] = True, False
+        elif kind == "ansi":
+            if char == "'":
+                frames.pop()
+        elif kind in ("dq", "param", "dqparam"):
+            if char == ('"' if kind == "dq" else "}"):
+                frames.pop()
+            elif char == "`":
+                frames.append(["bt", True, 0])
+            elif char == "(" and after_dollar:
+                frames.append(["sub", True, 0])
+            elif char == "{" and after_dollar:
+                frames.append(["param" if kind == "param" else "dqparam", False, 0])
+            elif char == '"' and kind != "dq":
+                frames.append(["dq", False, 0])
+            elif char == "'" and kind == "param":
+                frames.append(["sq", False, 0])
+        elif char in "'\"":
+            frame[1] = False
+            frames.append(["dq" if char == '"' else "ansi" if after_dollar else "sq", False, 0])
+        elif char == "`":
+            if kind == "bt":
+                frames.pop()
+            else:
+                frame[1] = False
+                frames.append(["bt", True, 0])
+        elif char == "#" and frame[1]:
+            in_comment = True
+            continue
+        elif char == "(" and after_dollar:
+            frame[1] = False
+            frames.append(["sub", True, 0])
+        elif char == "{" and after_dollar:
+            frame[1] = False
+            frames.append(["param", False, 0])
+        elif char == "(":
+            frame[1] = True
+            frame[2] += 1
+        elif char == ")" and kind == "sub" and frame[2] == 0:
+            frames.pop()
+        else:
+            frame[1] = char.isspace() or char in ";&|"
+            if char == ")":
+                frame[2] = max(0, frame[2] - 1)
+        out.append(char)
+    return "".join(out)
+
+
+def _invokes_sf_cli(command: object) -> bool:
+    """Whether a Bash command runs the `sf`/`sfdx` CLI as a command word.
+
+    The hooks' `if: "Bash(sf ...)"` filters are best-effort on the host side
+    (sf-skills#441), so a call that never runs the CLI can still reach the gate.
+    This reads the command, minus its comments, with the same scanner as the
+    skills-first match (`sf_shim.executed_sf_commands`), so both tiers agree on
+    what is an `sf` call: env assignments and wrappers (`env -u X`, `sudo -u u`,
+    `timeout`, `watch`, `npx`) are followed, `$(...)` and backticks run, and a
+    mention in quotes, a comment or a heredoc body does not count. A command that
+    cannot be split is read per line, as there.
+
+    An unquoted heredoc could hide a call from that scan, because bash runs `$(...)`
+    and backticks in its body. Where one is present, each line after it is read on
+    its own, with its comments kept: a `#` in a body is data, and `# $(sf org list)`
+    still runs the CLI. That can over-match (a literal `sf ...` line in an unquoted
+    body, or a comment after it that holds `; sf ...`), which only restores the
+    catalog check this guard would skip.
+    """
+    if not isinstance(command, str) or not command.strip():
+        return False
+    stripped = _strip_shell_comments(command)
+    if _shim.executed_sf_commands(stripped):
+        return True
+    heredoc = _UNQUOTED_HEREDOC.search(stripped)
+    if not heredoc:
+        return False
+    # Stripping keeps every newline, so a line number in `stripped` is the same line in
+    # `command`. The marker is found in `stripped`, so one inside a comment opens nothing.
+    # Each line goes to the scanner with a word-start `#` escaped, as it is data here and
+    # the scanner would otherwise drop the rest of the line as a comment.
+    body_start = stripped.count("\n", 0, heredoc.start()) + 1
+    return any(
+        _shim.executed_sf_commands(_WORD_START_HASH.sub(r"\\#", line))
+        for line in command.split("\n")[body_start:]
+    )
 
 
 def _is_connect_command(command: object) -> bool:
@@ -5916,8 +6216,8 @@ def _read_health_sidecar(slug: str) -> Optional[dict]:
     Returns the parsed dict on success, or None when the sidecar is absent,
     unreadable, or not valid JSON — callers must treat None as "no observation
     yet", never invent a state. Never raises."""
-    path = _MCP_HEALTH_DIR / f"{slug}.json"
     try:
+        path = _project_state_path(_MCP_HEALTH_DIR) / f"{slug}.json"
         if not path.exists():
             return None
         data = json.loads(path.read_text())
@@ -7114,7 +7414,7 @@ def cmd_post_bash() -> int:
 # showed a fluent agent routes straight to raw `sf`/metadata edits and the
 # directive has ~0 behavioral effect. This PreToolUse advisory re-surfaces the
 # owning skill at the point of bypass. Most matches are
-# warn-only (`additionalContext`, then the tool runs). The four
+# warn-only (`additionalContext`, then the tool runs). The
 # `_ENFORCEABLE_SKILLS` owners deny by default; `SF_PLUGIN_SKILLS_FIRST` /
 # userConfig `skills_first` downgrade that to `advisory` or silence it (`off`).
 
@@ -7156,27 +7456,163 @@ def _has_no_owning_skill(path: str) -> bool:
 # clear it). Everything else `_skills_first_match` returns stays warn-only, so a
 # hard deny can never name a nonexistent skill or block a step with no single
 # owner.
+#
+# The set gates org writes and arbitrary code, not reads (sf-skills#379): the
+# six `sf data` write commands (platform-data-manage) and raw anonymous Apex,
+# which can run any DML. A read-only `sf data query` is advisory only: its
+# owner, platform-soql-query, is deliberately absent.
 _ENFORCEABLE_SKILLS = frozenset({
-    "platform-soql-query",
     "platform-metadata-retrieve",
     "platform-apex-test-run",
     "platform-manifest-generate",
+    "platform-apex-anonymous-run",
+    "platform-data-manage",
 })
 
-# Map an enforced skill to sibling skills whose dispatch (this prompt or, once
-# loaded, this session) ALSO satisfies its deny. The owning skill always satisfies
-# it too. Delegates apply to every operation matched to the owning skill.
+# Map a matched skill to sibling skills whose dispatch ALSO satisfies its check
+# (this prompt or, for an enforced owner's delegate, this session). The owning
+# skill always satisfies it too. Delegates apply to every operation matched to
+# the owning skill, and an enforced owner's deny names them.
 _DISPATCH_DELEGATES = {
     # Query execution is delegated to platform-data-manage, so its sf data query
-    # calls must flow through after dispatch.
+    # calls stay quiet after dispatch. The query check is advisory only, so this
+    # entry silences that advisory; it never unblocks a write.
     "platform-soql-query": frozenset({"platform-data-manage"}),
     # The destructive skill writes destructiveChangesPre/Post.xml (Step 1c) and
     # an empty package.xml (Phase 2). This also allows raw manifest CLI generation
     # because both operations match platform-manifest-generate (sf-skills#359).
     "platform-manifest-generate": frozenset({"platform-destructive-deploy"}),
+    # platform-data-manage seeds and cleans records with anonymous Apex
+    # (`sf apex run --file`), so its own calls flow through after dispatch.
+    "platform-apex-anonymous-run": frozenset({"platform-data-manage"}),
+    # Skills whose own workflows run raw `sf data` writes, so their calls flow
+    # through after dispatch: platform-custom-setting-generate loads setting rows
+    # (`sf data create record`), and platform-apex-logs-debug manages TraceFlag,
+    # DebugLevel and ApexLog records (`sf data create/delete record`).
+    "platform-data-manage": frozenset({
+        "platform-apex-logs-debug",
+        "platform-custom-setting-generate",
+    }),
+}
+# Delegates for one operation of an owner, not all of it: the call's normalized
+# sub-command words map to more skills whose dispatch also satisfies that call.
+# platform-metadata-deploy seeds sample data with `sf data import tree` and runs
+# no other raw `sf data` write, so its dispatch allows only the tree import, not
+# every write the platform-data-manage deny covers.
+_OPERATION_DELEGATES = {
+    ("data", "import", "tree"): frozenset({"platform-metadata-deploy"}),
 }
 # The only skills the session-scoped ledger (sf-skills#355) records or honors.
-_SESSION_DISPATCH_SKILLS = _ENFORCEABLE_SKILLS.union(*_DISPATCH_DELEGATES.values())
+_SESSION_DISPATCH_SKILLS = _ENFORCEABLE_SKILLS.union(
+    *_DISPATCH_DELEGATES.values(), *_OPERATION_DELEGATES.values())
+
+
+def _bypass_gate_unsurfaced_candidates(candidates: list) -> list:
+    """Keep only bypass-gate catalog candidates not yet proposed this session.
+
+    `_plugin_catalog_match` marks a plugin `first_occurrence` False once any
+    surface (SessionStart, UserPromptSubmit, discovery, or an earlier bypass
+    call) has recorded it in the session ledger. The user has already been
+    offered that plugin, so the reactive gate neither re-denies nor re-advises
+    it (sf-skills#389). Both bands are kept on first occurrence: a medium match
+    is shown once as lower-confidence advice, then joins the ledger like any
+    other. A candidate without an explicit True flag is treated as a repeat,
+    the quieter direction.
+    """
+    return [
+        candidate for candidate in candidates
+        if isinstance(candidate, dict) and candidate.get("first_occurrence") is True
+    ]
+
+
+def _skills_first_command_words(argv: list) -> tuple:
+    """The lowercased sub-command words of one scanned `sf` call, normalized.
+
+    `argv` comes from `sf_shim.literal_sf_commands`, which already maps `sfdx` to
+    `sf` and splits colon topics (`force:data:soql:query`, `data:query`). Drop a
+    leading legacy `force` topic and fold old topic verbs onto the modern form
+    (`data soql query` -> `data query`, `apex test run` -> `apex run test`,
+    `apex execute` -> `apex run`, `data record create` -> `data create record`,
+    `data tree import` -> `data import tree`, `data bulk upsert` -> `data upsert bulk`).
+    """
+    words = []
+    for token in argv[1:]:
+        if token.startswith("-"):
+            break
+        words.append(token.lower())
+    if words[:1] == ["force"]:
+        words = words[1:]
+    if words[:3] == ["data", "soql", "query"]:
+        words = ["data", "query", *words[3:]]
+    elif words[:3] == ["apex", "test", "run"]:
+        words = ["apex", "run", "test", *words[3:]]
+    elif words[:2] == ["apex", "execute"]:
+        words = ["apex", "run", *words[2:]]
+    elif words[:2] in (["data", "record"], ["data", "tree"], ["data", "bulk"]) and len(words) > 2:
+        words = ["data", words[2], words[1], *words[3:]]
+    return tuple(words)
+
+
+# The six `sf data` write commands (sf-skills#379): create, update, delete, upsert,
+# import, and the tree import (`sf data import tree`, legacy `force:data:tree:import`).
+# Each is checked as `data <verb>`, so every sub-command (`record`, `bulk`, `file`,
+# `tree`) counts, except `resume`, which only reports on a job already started.
+_SKILLS_FIRST_DATA_WRITE_VERBS = ("create", "update", "delete", "upsert", "import")
+
+
+def _skills_first_shell_commands(tool_name: str, raw: str) -> list:
+    """The normalized sub-command words of each `sf` call a shell tool would run."""
+    scan = _shim.powershell_sf_commands if tool_name == "PowerShell" else _shim.executed_sf_commands
+    return [_skills_first_command_words(argv) for argv in scan(raw)]
+
+
+# (sub-command prefix, owning skill, reason) for raw shell `sf` calls. Order
+# matters: each call takes its first matching rule, so the most specific comes
+# first, and the enforced writes and code come before the advisory-only read.
+_SKILLS_FIRST_SHELL_RULES = (
+    (("apex", "run", "test"), "platform-apex-test-run", "running Apex tests via raw CLI"),
+    (("apex", "run"), "platform-apex-anonymous-run", "running anonymous Apex via raw CLI"),
+    (("project", "retrieve"), "platform-metadata-retrieve",
+     "retrieving org metadata via raw CLI"),
+    (("project", "generate", "manifest"), "platform-manifest-generate",
+     "generating a package.xml manifest via raw CLI"),
+    *(
+        (("data", verb), "platform-data-manage", "writing org records via raw CLI")
+        for verb in _SKILLS_FIRST_DATA_WRITE_VERBS
+    ),
+    (("data", "query"), "platform-soql-query", "querying org data via raw CLI"),
+)
+
+
+def _skills_first_shell_matches(tool_name: str, raw: str) -> list:
+    """(skill, why, delegates) for each distinct owned `sf` call a shell command runs.
+
+    Sorted by rule, so any enforced write or code run comes before the
+    advisory-only query. `delegates` are the other skills whose dispatch also
+    satisfies that call: the owner's `_DISPATCH_DELEGATES` plus the
+    `_OPERATION_DELEGATES` of the call's own sub-command.
+    """
+    found = []
+    for words in _skills_first_shell_commands(tool_name, raw):
+        if words[:1] == ("data",) and words[2:3] == ("resume",):
+            continue  # reports on a job already started; runs nothing new
+        for rank, (needle, skill, why) in enumerate(_SKILLS_FIRST_SHELL_RULES):
+            if words[:len(needle)] == needle:
+                delegates = _DISPATCH_DELEGATES.get(skill, frozenset()).union(*(
+                    extra for operation, extra in _OPERATION_DELEGATES.items()
+                    if words[:len(operation)] == operation
+                ))
+                if (rank, skill, why, delegates) not in found:
+                    found.append((rank, skill, why, delegates))
+                break
+    found.sort(key=lambda match: match[0])
+    return [match[1:] for match in found]
+
+
+# Shell tools whose `tool_input.command` the skills-first match reads. Claude Code's
+# PowerShell tool runs the same `sf` calls as Bash, so gating only Bash left an
+# unchecked path (sf-skills#379).
+_SKILLS_FIRST_SHELL_TOOLS = frozenset({"Bash", "PowerShell"})
 
 
 def _skills_first_match(tool_name: str, tool_input: dict) -> Optional[tuple[str, str]]:
@@ -7284,32 +7720,45 @@ def _skills_first_match(tool_name: str, tool_input: dict) -> Optional[tuple[str,
             return ("the matching platform metadata skill", "editing metadata XML directly")
         return None
 
-    if tool_name == "Bash":
+    if tool_name in _SKILLS_FIRST_SHELL_TOOLS:
         raw = tool_input.get("command", "") or ""
-        # Normalize surface variants onto the modern space-separated `sf` form the
-        # rules below expect: collapse whitespace runs, and fold the legacy `sfdx`
-        # binary and colon-style topics (`sfdx force:data:soql:query`, `sf data:query`).
-        norm = re.sub(r"\s+", " ", raw.lower())
-        norm = re.sub(r"\bsfdx\b", "sf", norm)
-        norm = norm.replace("force:", "").replace(":", " ")
-        # Fold old topic verbs onto modern nouns (`sf data soql query` → `sf data query`).
-        norm = norm.replace("sf data soql query", "sf data query")
-        norm = norm.replace("sf apex test run", "sf apex run test")
-        # Order matters: most specific sub-commands first.
-        rules = [
-            ("sf apex run test", "platform-apex-test-run", "running Apex tests via raw CLI"),
-            ("sf apex run", "platform-apex-anonymous-run", "running anonymous Apex via raw CLI"),
-            ("sf project retrieve", "platform-metadata-retrieve", "retrieving org metadata via raw CLI"),
-            ("sf project generate manifest", "platform-manifest-generate",
-             "generating a package.xml manifest via raw CLI"),
-            ("sf data query", "platform-soql-query", "querying org data via raw CLI"),
-        ]
-        for needle, skill, why in rules:
-            if needle in norm:
-                return (skill, why)
-        return None
+        if not isinstance(raw, str):
+            return None
+        # PowerShell goes through `sf_shim.powershell_sf_commands`, a best-effort
+        # scanner with the same aim; its limits are listed there.
+        # Match the CLI calls the shell would actually run, never text that only
+        # mentions one (sf-skills#379): a commit message, an `echo`, a `gh issue
+        # create --body`, or a heredoc body. The shared lexical scanner finds each
+        # segment whose command word is `sf`/`sfdx`/`npx [@salesforce/cli] sf`,
+        # after env assignments and wrappers (`env`, `timeout`, `sudo`, ...), and
+        # treats heredoc bodies as data. Substitutions bash runs are followed
+        # too: `$(...)` and backticks, also inside double quotes, and `<(...)`,
+        # but not single-quoted or escaped ones. Unbalanced quotes fall back to
+        # per-line whitespace words, so the command word of each line decides: a
+        # real call still matches, prose after `git`/`echo` on the same line does
+        # not, and a later line of an unclosed quote is read as its own command
+        # (bash rejects such a command anyway). Commands handed to `bash -c`,
+        # `eval` or an interpreter are not followed and stay unmatched. A compound
+        # command can run several owned calls; this returns the first by rule
+        # order, and `_skills_first_matches` returns them all.
+        matches = _skills_first_shell_matches(tool_name, raw)
+        return matches[0][:2] if matches else None
 
     return None
+
+
+def _skills_first_matches(tool_name: str, tool_input: dict) -> list:
+    """Every (skill, why, delegates) the tool call matches, enforced owners first.
+
+    A shell command can run several owned `sf` calls, and each needs its own
+    dispatch check, so `sf apex run test; sf data delete ...` does not pass on a
+    test-run dispatch alone. Other tools match at most once.
+    """
+    if tool_name in _SKILLS_FIRST_SHELL_TOOLS:
+        raw = tool_input.get("command", "") or ""
+        return _skills_first_shell_matches(tool_name, raw) if isinstance(raw, str) else []
+    match = _skills_first_match(tool_name, tool_input)
+    return [(*match, _DISPATCH_DELEGATES.get(match[0], frozenset()))] if match else []
 
 
 def _plugin_install_control_args(tool_name: str, tool_input: dict) -> Optional[dict]:
@@ -7386,6 +7835,12 @@ def _plugin_prompt_source_permits_autoallow(payload: object) -> bool:
     if not isinstance(source, str):
         return True
     return source not in _PLUGIN_AUTOALLOW_BLOCKED_SOURCES
+
+
+# File-edit tools the tier-2 plugin-catalog bypass gate never scores. The gate
+# covers raw tool calls (Bash `sf ...`), not file edits; path-owned edits still
+# get their installed-skill nudge or deny from `_skills_first_match`.
+_CATALOG_GATE_SKIPPED_EDIT_TOOLS = frozenset({"Edit", "Write", "MultiEdit", "apply_patch"})
 
 
 def cmd_skills_first_advisory() -> int:
@@ -7485,8 +7940,27 @@ def cmd_skills_first_advisory() -> int:
         print(json.dumps({"continue": True}))
         return 0
 
-    match = _skills_first_match(tool_name, tool_input)
-    if not match:
+    matches = _skills_first_matches(tool_name, tool_input)
+    if not matches and tool_name in _CATALOG_GATE_SKIPPED_EDIT_TOOLS:
+        # A file edit no installed skill owns (a `.md` note, a config file) is not
+        # a raw bypass: skip the catalog check entirely. Scoring the earlier prompt
+        # here would deny an unrelated edit, and even an advisory would write the
+        # first-occurrence ledger and open a flow, spending the one real stop a
+        # later raw `sf` call should get. UserPromptSubmit already scored the prompt.
+        print(json.dumps({"continue": True}))
+        return 0
+    # A Bash call that never runs the CLI is not a bypass: no catalog proposal,
+    # whatever the host's best-effort `if:` filter let through (sf-skills#441).
+    if not matches and tool_name == "Bash" and not _invokes_sf_cli(tool_input.get("command")):
+        print(json.dumps({"continue": True}))
+        return 0
+    # The PowerShell hook has no `if:` filter, so it sees every PowerShell call; only
+    # one that runs the CLI may reach the catalog check.
+    if not matches and tool_name == "PowerShell" and not _shim.powershell_sf_commands(
+            tool_input.get("command")):
+        print(json.dumps({"continue": True}))
+        return 0
+    if not matches:
         # No installed skill owns this op — the tier-2 check: does an uninstalled
         # plugin's catalog entry match the user's actual prompt (not the bypass
         # command itself)? Composes a SINGLE emit reflecting every surfaced match.
@@ -7502,50 +7976,49 @@ def cmd_skills_first_advisory() -> int:
         candidates = (
             _plugin_catalog_match(
                 captured_prompt, session_id, surface="bypass-gate",
+                task_backed=True,
             )
             if (Path("sfdx-project.json").exists()
                 and _load_plugin_flow(session_id) is None
                 and _recorded_catalog_prompt_eligible(prompt_context))
             else []
         )
+        # Show each proposal once per session (sf-skills#389): a plugin already in
+        # the session ledger was relayed earlier, so later raw calls stay quiet
+        # about it rather than re-listing it on every tool call.
+        candidates = _bypass_gate_unsurfaced_candidates(candidates)
         if not candidates:
             # Nothing to advise — stay quiet so the hook adds no noise to normal ops.
             print(json.dumps({"continue": True}))
             return 0
 
-        # `candidates` (below) stays the full high+medium list for the deny/warn
-        # message split -- that's informational. The flow itself narrows to
-        # high-band only when at least one exists, so a bare "yes" answering the
-        # single high match this message tells Claude to relay is never declared
-        # ambiguous merely because lower-confidence alternatives were also
-        # surfaced. Mirrors the same fix in cmd_plugin_match.
-        high_candidates = [candidate for candidate in candidates if candidate.get("band") == "high"]
-        _open_plugin_flow(
-            session_id,
-            [candidate.get("name") for candidate in (high_candidates or candidates)],
-            "bypass-gate",
-            task_backed=True,
-        )
         deny_lines = []
         warn_lines = []
         for candidate in candidates:
             install = (candidate['install_command'] if _plugin_client() == "codex"
                        else f"run `{candidate['install_command']}`")
             line = f"- `{candidate['name']}`: {install} (confirm with the user first)"
-            if candidate["band"] == "high" and candidate["first_occurrence"]:
+            if candidate["band"] == "high":
                 deny_lines.append(line)
             else:
                 warn_lines.append(line)
 
         if deny_lines:
+            # `permissionDecisionReason` is shown to the model only; emit() sets
+            # no systemMessage on deny, so the person never sees this offer. It
+            # therefore opens NO flow a bare "yes" could answer. The proposal is
+            # still ledgered by _plugin_catalog_match, so a named
+            # `install <name>` from the person still routes.
             reason = (
-                "Plugin-catalog match: no installed skill covers this, but an "
-                "uninstalled plugin might. Stop this bypass and relay the "
-                "proposal(s) to the user before proceeding — do not install "
-                "anything without explicit confirmation:\n" + "\n".join(deny_lines)
+                "Plugin-catalog match: no salesforce-development skill owns this "
+                "call (project and user skills were not checked), but an "
+                "uninstalled plugin might. Stop this bypass and tell the user "
+                "about the proposal(s). Ask them to reply `install <name>` with "
+                "the plugin name: a bare yes will not install anything. Do not "
+                "install anything without that named confirmation:\n" + "\n".join(deny_lines)
             )
             if warn_lines:
-                reason += "\nAlso possibly relevant (already proposed earlier this session):\n" + "\n".join(warn_lines)
+                reason += "\nAlso possibly relevant (lower confidence):\n" + "\n".join(warn_lines)
             emit("PreToolUse", "", decision="deny", reason=reason)
             return 0
 
@@ -7562,7 +8035,6 @@ def cmd_skills_first_advisory() -> int:
         print(json.dumps({"continue": True}))
         return 0
 
-    skill, why = match
     # Dispatch-aware suppression (#415): if the owning skill has already dispatched in
     # this prompt, the developer/model is already in the validated workflow — don't
     # re-nudge on every subsequent owned Edit/Write/raw-`sf`. Per-skill scope: a
@@ -7577,14 +8049,19 @@ def cmd_skills_first_advisory() -> int:
     # subagents never read it. Lasts until the next SessionStart other than a resume.
     if not _hook_from_subagent(payload):
         dispatched |= _session_dispatched_skills(session_id)
-    # The deny is satisfied by the owning skill OR any delegate it hands the call
-    # to (platform-soql-query → platform-data-manage, platform-manifest-generate →
-    # platform-destructive-deploy), so the delegate's own call flows through
-    # instead of re-denying.
-    satisfying = {skill} | _DISPATCH_DELEGATES.get(skill, frozenset())
-    if dispatched & satisfying:
+    # Each owned call is satisfied by its owning skill OR any delegate it hands the
+    # call to (platform-soql-query → platform-data-manage, platform-manifest-generate
+    # → platform-destructive-deploy, `sf data import tree` → platform-metadata-deploy),
+    # so the delegate's own call flows through instead of re-denying. Every call in
+    # a compound command is checked, so one satisfied owner never carries another's
+    # unsatisfied call; an enforced one is reported first.
+    pending = [(skill, why, delegates) for skill, why, delegates in matches
+               if not dispatched & ({skill} | delegates)]
+    if not pending:
         print(json.dumps({"continue": True}))
         return 0
+    skill, why, delegates = next(
+        (match for match in pending if match[0] in _ENFORCEABLE_SKILLS), pending[0])
 
     # Enforced owners require dispatch unless this subagent has no host prompt
     # ids or fallback in an otherwise healthy runtime (sf-skills#362). Its dispatch
@@ -7592,13 +8069,19 @@ def cmd_skills_first_advisory() -> int:
     # failures and invalid or corrupt ids still deny; they must not disable the gate.
     if mode == "enforce" and skill in _ENFORCEABLE_SKILLS and not (
             prompt_context is None and _subagent_missing_prompt_context(payload)):
+        owners = f"`{_qualified_skill(skill)}`" + "".join(
+            f" or `{_qualified_skill(delegate)}`"
+            for delegate in sorted(delegates)
+        )
         reason = (
-            f"Skills-first enforcement: this looks like {why}. Dispatch the "
-            f"`{_qualified_skill(skill)}` skill instead — it owns this operation and encodes the "
-            f"validated workflow, governor-limit/FLS guardrails, and error "
-            f"recovery a raw call skips. Once that skill runs, its own underlying "
-            f"calls are allowed through. A skill dispatch resets after /clear "
-            f"or compaction."
+            f"Skills-first enforcement: this looks like {why}. Dispatch {owners} "
+            f"instead — it owns this operation and encodes the validated workflow, "
+            f"governor-limit/FLS guardrails, and error recovery a raw call skips. "
+            f"Every matching raw call stays blocked, on every prompt, until that "
+            f"skill is dispatched. A dispatch by that exact `{_PLUGIN_SKILL_PREFIX}:` name in "
+            f"the main session unblocks them for the rest of the session; any other "
+            f"dispatch, or one in a subagent, covers only the current prompt. "
+            f"A skill dispatch resets after /clear or compaction."
         )
         emit("PreToolUse", "", decision="deny", reason=reason)
         return 0
@@ -10841,6 +11324,12 @@ def _save_plugin_proposals(session_id: str, proposals: dict) -> bool:
     return _atomic_private_text(_plugin_proposal_path(session_id), encoded)
 
 
+def _plugin_proposal_task_backed(proposal: object) -> bool:
+    """Whether a ledger entry was raised while a task was interrupted. Absent or
+    non-bool (old or corrupt entries) means False."""
+    return isinstance(proposal, dict) and proposal.get("taskBacked") is True
+
+
 def _plugin_proposal_match_reason(proposal: object) -> dict:
     """The recorded match-reason keys of one proposal ledger entry, shaped as
     `_fire_plugin_telemetry_event` keyword arguments ({} when absent/malformed).
@@ -11651,6 +12140,7 @@ def _select_plugin_flow(session_id: str, name: str, state: str) -> bool:
         return _save_plugin_flow(
             session_id, [name], selected=name, state=state,
             surface=proposals[name].get("surface", "user-prompt"),
+            task_backed=_plugin_proposal_task_backed(proposals[name]),
         )
     if name not in current["candidates"]:
         proposals = _load_plugin_proposals(session_id)
@@ -11660,6 +12150,7 @@ def _select_plugin_flow(session_id: str, name: str, state: str) -> bool:
         return _save_plugin_flow(
             session_id, [name], selected=name, state=state,
             surface=proposal.get("surface", "user-prompt"),
+            task_backed=_plugin_proposal_task_backed(proposal),
         )
     return _save_plugin_flow(
         session_id,
@@ -12488,6 +12979,7 @@ def _plugin_catalog_match(
     surface: str,
     match_signal: str = "",
     client: object = None,
+    task_backed: bool = False,
 ) -> list:
     """Score `text` against the uninstalled-plugin catalog for a proposal
     surface, reconciling first-occurrence state in the session-scoped marker.
@@ -12520,6 +13012,12 @@ def _plugin_catalog_match(
     when it is a known code. With `match_keywords` it is recorded on the ledger
     entry and the `plugin_recommended` event of a first occurrence, so a plugin
     surfaced by several signals carries the first one only.
+
+    `task_backed` marks a proposal raised while the person's task is interrupted
+    (bypass gate, model-only prompt recommendation). It is recorded on the ledger
+    entry as `taskBacked` so a later named `install <name>` can resume the task.
+    It is task context only: it opens no flow and grants no consent. Once true it
+    is never downgraded by a re-proposal from a non-task surface.
     """
     # Shared by all proposal surfaces, including explicit discovery whose ledger
     # can affect later gates. Abstention creates neither a proposal nor a flow.
@@ -12620,6 +13118,8 @@ def _plugin_catalog_match(
                 "surface": recorded_surface if isinstance(recorded_surface, str) else surface,
                 **reason,
             }
+            if task_backed is True or _plugin_proposal_task_backed(previous):
+                proposals[name]["taskBacked"] = True
             results.append({
                 "name": name,
                 "description": description,
@@ -12728,7 +13228,9 @@ def _prompt_plugin_recommendation_surface(
             "NOT been shown — nothing was painted on the visible channel. Only if the user's message "
             "reflects genuine intent to build on Salesforce (not an incidental mention), relay the "
             "proposal and ask whether to install one candidate; when you relay, name the plugin, say "
-            "briefly what it does, and give its install command. "
+            "briefly what it does, and give its install command. Ask the user to reply "
+            "`install <name>` with the plugin name: the user has not seen this offer, so a bare "
+            "yes will not install it. "
         )
     model = [
         lead +
@@ -12910,8 +13412,9 @@ def _session_start_plugin_slot(session_id: str, source: str, project: Path) -> t
                 f"Install: {_sanitize_dynamic_text(cand.get('install_command') or '')}"
             )
         # Open the recommendation workflow so the reactive select/decline flow can
-        # act on it later — the same flow `cmd_plugin_match` opened for the old
-        # subprocess path. No-op on the blank resume/compact id.
+        # act on it later. This is the only SessionStart path that opens a flow;
+        # `cmd_plugin_match` opens one only for `--from-discover`. No-op on the
+        # blank resume/compact id.
         _open_plugin_flow(proposal_session_id, list(found), "session-start", task_backed=False)
         return "\n".join(model), "\n".join(visible)
     except Exception:
@@ -13108,6 +13611,71 @@ def _record_welcomed(session_id: str) -> None:
     _record_session_marker(session_id, "welcome")
 
 
+# --- Person-typed /discover plugins marker -----------------------------------
+# The model can invoke plugin commands as skills, so `plugin-match --from-discover`
+# does not prove the person ran /discover. A plugin-match flow (a bare "yes"
+# answerable offer) therefore opens only when this marker is present. It is
+# written ONLY by the prompt-dispatch hook (never by any CLI flag), when the
+# person's own prompt is the discover plugins command, and:
+#   - it is cleared by the next prompt-dispatch that is not that command, so it
+#     is valid only for the turn it was written in;
+#   - it is consumed (deleted) when a plugin-match opens its flow;
+#   - it expires after _DISCOVER_MARKER_MAX_AGE_SECONDS as a backstop.
+_DISCOVER_MARKER_MAX_AGE_SECONDS = 300
+_DISCOVER_PLUGINS_PROMPT_RE = re.compile(
+    r"^\s*[/$](?:salesforce-development[:/])?discover\s+plugins(?:\s|$)",
+    re.IGNORECASE,
+)
+
+
+def _discover_plugins_typed(prompt: object = "", command_name: object = "",
+                            command_args: object = "") -> bool:
+    """True when the person's own input is the discover `plugins <text>` command:
+    either the structured UserPromptExpansion fields or the typed prompt text."""
+    if command_name:
+        args = str(command_args or "").split()
+        return (command_name in (_DISCOVERY_COMMAND, "discover")
+                and bool(args) and args[0].lower() == "plugins")
+    return isinstance(prompt, str) and bool(_DISCOVER_PLUGINS_PROMPT_RE.match(prompt))
+
+
+def _sync_discover_marker(session_id: str, typed: bool) -> None:
+    """Hook-only: record the marker for this turn, or clear any earlier one."""
+    if not session_id:
+        return
+    marker = _session_marker(session_id, "discover")
+    try:
+        if typed:
+            if _ensure_private_runtime_dir(marker.parent):
+                _atomic_private_text(marker, str(int(time.time())))
+        else:
+            marker.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+def _discover_marker_valid(session_id: str) -> bool:
+    if not session_id:
+        return False
+    marker = _session_marker(session_id, "discover")
+    if not _ensure_private_runtime_dir(marker.parent):
+        return False
+    text = _private_text(marker, max_bytes=32)
+    try:
+        age = time.time() - int((text or "").strip())
+    except ValueError:
+        return False
+    return 0 <= age <= _DISCOVER_MARKER_MAX_AGE_SECONDS
+
+
+def _consume_discover_marker(session_id: str) -> None:
+    if session_id:
+        try:
+            _session_marker(session_id, "discover").unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
 # The out-of-project "session has been greeted" trip flag (entered-project-splash
 # plan, Change 2). It is deliberately SEPARATE from the visible-paint `welcome`
 # marker: `welcome` means "a visible banner has painted this session" and is what
@@ -13211,10 +13779,38 @@ def _release_create_flow_lock(lock: Optional[int]) -> None:
     _release_phase_history_lock(lock)
 
 
+# The connect/login verb alone is NOT org intent: "should I sign in?", "connect the
+# GitHub over to our organization", "I can't log in because it wants a passkey" are
+# about something else. So a verb must sit within a few words of an org noun (org,
+# sandbox, scratch org, Dev Hub, Salesforce) in the same clause and on the same line,
+# or the prompt must use `sf org login` or a set/choose/use/switch-org phrase.
+# "organization" is deliberately not an org noun (it usually means the user's company).
+#
+# The literal `sf org login` is the strongest org-connect signal a prompt can carry,
+# so it is matched on its own and the exclude list below never vetoes it ("sf org
+# login web opens the browser" is still the connect moment).
+_SF_ORG_LOGIN_PHRASE = re.compile(r"(?i)\bsf\s+org\s+login\b")
 _CONNECT_INTENT = re.compile(
-    r"(?ix)\b(?:connect|log\s?in|sign\s?in|authenticate|auth\b|"
-    r"set\s+(?:the\s+)?(?:default\s+)?(?:target[-\s]?)?org|set\s+default|"
-    r"(?:choose|pick|select|use)\s+(?:an?\s+|my\s+|the\s+)?org)\b"
+    r"(?ix)"
+    r"\b(?:connect(?:s|ed|ing)?|log(?:ging)?[\s-]?in(?:to)?|sign(?:ing)?[\s-]?in(?:to)?|"
+    r"authenticat(?:e|ed|es|ing)|authori[sz](?:e|ed|es|ing)|re-?auth(?:enticate)?|auth)\b"
+    r"(?:[^\S\n]+[^\s.?!;,]+){0,5}?[^\S\n]+"
+    r"(?:orgs?|sandbox(?:es)?|devhub|dev[\s-]hub|salesforce)\b"
+    r"|\bset\s+(?:the\s+|my\s+|a\s+)?(?:default|target)(?:[-\s]org)?\s+(?:to\s+)?(?:an?\s+|my\s+|the\s+)?org\b"
+    r"|\bset\s+(?:the\s+|my\s+)?(?:default\s+)?target[-\s]org\b"
+    r"|\bset\s+(?:the\s+|my\s+|a\s+)?default\s+org\b"
+    r"|\b(?:choose|pick|select|use|switch\s+(?:to|orgs?))\s+"
+    r"(?:(?:an?|my|the|our|another|different|other|new)\s+){0,2}"
+    r"(?:(?:scratch|sandbox|dev[\s-]?hub|production|prod|default|target|salesforce)\s+)?orgs?\b"
+)
+# Prompts about another system's connection or a website/login-page login are never
+# the org-connect moment, even when they also name an org ("connect GitHub to my org",
+# "the sandbox login page wants a passkey"): the model handles those unassisted.
+# "browser", "password", "MFA" and "2FA" are deliberately NOT here: an org login is
+# itself a browser flow that may ask for them ("sign in to my org via the browser").
+_CONNECT_INTENT_EXCLUDE = re.compile(
+    r"(?ix)\b(?:git\s?hub|git\s?lab|bitbucket|connectors?|mcp|passkeys?|"
+    r"login\s+page|sign[\s-]?in\s+page|setup\s+page|website|web\s?page)\b"
 )
 
 
@@ -13223,8 +13819,16 @@ def _is_connect_intent(prompt: str) -> bool:
     plugin NEVER runs `sf org login` itself, so on this intent it does a cheap
     `sf`-on-PATH check plus local target/auth reads and hands the model a
     re-orientation note (see _connect_flow_note). The post-login wayfinder still owns
-    re-orientation AFTER a real login runs, so the two never double up."""
-    return isinstance(prompt, str) and bool(_CONNECT_INTENT.search(prompt))
+    re-orientation AFTER a real login runs, so the two never double up.
+
+    Needs org context near the verb (see _CONNECT_INTENT); a bare "connect" / "sign
+    in" / "auth", or a GitHub, connector/MCP, passkey, or website/login-page prompt,
+    is not one. A literal `sf org login` always is, whatever else the prompt says."""
+    if not isinstance(prompt, str):
+        return False
+    if _SF_ORG_LOGIN_PHRASE.search(prompt):
+        return True
+    return bool(_CONNECT_INTENT.search(prompt)) and not _CONNECT_INTENT_EXCLUDE.search(prompt)
 
 
 _CREATE_PROJECT_INTENT = re.compile(
@@ -13398,7 +14002,8 @@ def _connect_flow_note(root: Path) -> str:
 
     Four honest outcomes:
       - `sf` absent          → route to environment setup (no login attempt).
-      - target already set   → nothing to connect; confirm and proceed.
+      - target already set   → nothing to connect; state the fact and proceed, without
+                               steering toward that default (it may be unrelated).
       - no target, has auth  → the D10 (a)/(b) ternary (existing org / scratch org).
       - no target, no auth   → D10 (c): the zero-org newcomer — a minimal pointer to a
                                free Developer Edition web signup, then return.
@@ -13413,10 +14018,12 @@ def _connect_flow_note(root: Path) -> str:
         )
     if _has_target_org(root):
         return (
-            "The user mentioned connecting an org, but one is ALREADY set as the target here (a local "
-            "or global default). There is nothing to connect — confirm the current target and continue "
-            "with their actual request; only run a login if they explicitly ask to switch to a "
-            "different org (the post-connect wayfinder re-orients if they do)."
+            "The user mentioned connecting an org, and one is ALREADY set as the target here (a local "
+            "or global default). That default may not be the org their task is about, so do not steer "
+            "them toward it or treat it as the org they meant; mention which org is the current target "
+            "only if they asked about it. Continue with their actual request, and only run a login if "
+            "they explicitly ask to connect or switch to a different org (the post-connect wayfinder "
+            "re-orients if they do)."
         )
     if _has_authed_org():
         return (
@@ -13861,9 +14468,10 @@ def cmd_prompt_dispatch() -> int:
     """Shared front door for UserPromptSubmit AND UserPromptExpansion: read the
     payload once, then route by event.
 
-    A typed slash command does NOT arrive on UserPromptSubmit — Claude Code routes
-    it through a dedicated `UserPromptExpansion` event that carries the command
-    identity structurally (`command_name` / `command_args`) rather than as prose.
+    Claude Code delivers a typed slash command on UserPromptSubmit as the line as
+    typed (before expansion), and then on `UserPromptExpansion`, which carries the
+    command identity structurally (`command_name` / `command_args`) rather than as
+    prose. Both events write the discover marker. Codex has UserPromptSubmit only.
     The plugin registers this one entry on BOTH events (plugin.json) and branches
     here, so the command path reaches the SAME deterministic paints as the natural-
     language path (one surface, two front doors) without dragging the prose-
@@ -13871,6 +14479,16 @@ def cmd_prompt_dispatch() -> int:
     or absent event falls through to the UserPromptSubmit path, matching the
     historical single-event behavior (and old hosts that don't emit the field)."""
     payload = _read_hook_payload()
+    try:
+        _sync_discover_marker(
+            _plugin_session_id(
+                payload.get("session_id") or payload.get("sessionId") or "", _plugin_client()),
+            _discover_plugins_typed(
+                payload.get("prompt", ""), payload.get("command_name"),
+                payload.get("command_args", "")),
+        )
+    except Exception:
+        pass
     if (payload.get("hook_event_name") or payload.get("hookEventName")) == "UserPromptExpansion":
         return cmd_command_paint(payload=payload)
     global _HOOK_DEADLINE
@@ -14614,8 +15232,8 @@ def cmd_orientation_paint(payload: Optional[dict] = None,
             # the plugin tier merely by avoiding a guarded Bash/Edit/Write call.
             # Only first-occurrence HIGH matches paint here; medium matches remain
             # available to explicit discovery and the reactive bypass gate. The
-            # shared proposal marker makes any later same-session bypass advisory
-            # warn instead of re-denying the task.
+            # shared proposal marker keeps any later same-session bypass gate
+            # from listing the same plugin again.
             if session_id and _plugin_prompt_requests_action(intent):
                 prompt_candidates = [
                     candidate for candidate in _plugin_catalog_match(
@@ -14840,28 +15458,23 @@ def cmd_orientation_paint(payload: Optional[dict] = None,
         # Welcome bridge, re-homed to the MODEL channel (owner direction): the visible
         # welcome is gone, but the deterministic install-recommendation scorer still runs
         # so a genuine out-of-project Salesforce task doesn't lose the plugin tier. Reuse
-        # the SAME high+anchor "user-prompt" scorer the in-project path uses; on a
-        # first-occurrence UNINSTALLED match, open the decision workflow (so a later "yes"
-        # installs through the accepted-proposal path) and fold the rec into the note
-        # model-only — shown_to_user=False keeps the framing honest that nothing was
-        # painted, and the model relays only if the mention reflects genuine build intent,
-        # matching the getting-started note's own gate. The test-drive pointer that also
-        # rode the old visible welcome stays dropped — it was a presentation surface.
+        # the SAME high+anchor "user-prompt" scorer the in-project path uses and fold a
+        # first-occurrence UNINSTALLED match into the note model-only --
+        # shown_to_user=False keeps the framing honest that nothing was painted, and the
+        # model relays only if the mention reflects genuine build intent, matching the
+        # getting-started note's own gate. No decision flow opens here: the person never
+        # saw the offer, so a bare "yes" must not install. The catalog match still writes
+        # the proposal ledger, so an explicit `install <name>` works. The test-drive
+        # pointer that also rode the old visible welcome stays dropped.
         note = _getting_started_model_note()
         if session_id:
             install_candidates = [
                 candidate for candidate in _plugin_catalog_match(
-                    intent, session_id, surface="user-prompt"
+                    intent, session_id, surface="user-prompt", task_backed=True,
                 )
                 if candidate.get("first_occurrence")
             ]
             if install_candidates:
-                _open_plugin_flow(
-                    session_id,
-                    [candidate.get("name") for candidate in install_candidates],
-                    "user-prompt",
-                    task_backed=_plugin_prompt_is_task_backed(intent),
-                )
                 rec_note, _ = _prompt_plugin_recommendation_surface(
                     install_candidates, shown_to_user=False
                 )
@@ -15097,7 +15710,7 @@ def cmd_plugin_match(args: list[str]) -> int:
     redundant later deny for the same plugin in the same session.
 
     Usage: sf-context plugin-match [--session-id <id>] [--client claude|codex] [--json]
-           [--surface discovery-command|session-start] <text>
+           [--from-discover] [--surface discovery-command|session-start] <text>
     `--session-id` is optional. When omitted, Claude Code Bash/PowerShell calls
     use the host-provided `CLAUDE_CODE_SESSION_ID`, so candidates actually shown
     by this command are eligible for a later same-session explicit decline. Other
@@ -15106,6 +15719,7 @@ def cmd_plugin_match(args: list[str]) -> int:
     client = None
     surface = "discovery-command"
     json_mode = False
+    from_discover = False
     remaining = []
     i = 0
     while i < len(args):
@@ -15116,6 +15730,10 @@ def cmd_plugin_match(args: list[str]) -> int:
         if args[i] == "--client" and i + 1 < len(args):
             client = args[i + 1]
             i += 2
+            continue
+        if args[i] == "--from-discover":
+            from_discover = True
+            i += 1
             continue
         if args[i] == "--surface" and i + 1 < len(args):
             surface = args[i + 1]
@@ -15156,7 +15774,17 @@ def cmd_plugin_match(args: list[str]) -> int:
     # The scorer returns only uninstalled plugins, so every match is an install
     # candidate -- an already-installed plugin has nothing to install, select, or
     # confirm and never surfaces here.
-    if matches:
+    # A bare "yes" may answer only an offer the person saw: a person-started
+    # /discover (commands/discover.md passes --from-discover). The SessionStart
+    # paint opens its flow directly via _open_plugin_flow, not through this
+    # command. The flag only selects render mode: the model can run plugin
+    # commands as skills, so it proves nothing. The flow opens only when the
+    # prompt-dispatch hook recorded that the PERSON typed `/discover plugins`
+    # this turn (_discover_marker_valid); no CLI path writes that marker. A
+    # model-initiated run (flag or not) opens no flow; its proposals stay in the
+    # ledger so a named `install <name>` still routes.
+    if matches and from_discover and _discover_marker_valid(session_id):
+        _consume_discover_marker(session_id)
         # `matches` is every catalog result worth telling the user about
         # (high+medium for this surface) -- informational. The live flow is the
         # narrower set actually up for a bare "yes": when at least one high-band
@@ -16334,6 +16962,10 @@ def main() -> int:
         return cmd_cli_update_notice()
     if cmd == "check-tools":
         return cmd_check_tools()
+    if cmd == "codex-sandbox":
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import codex_sandbox
+        return codex_sandbox.run(sys.argv[2:])
     if cmd == "readiness-paint":
         return cmd_readiness_paint()
     if cmd == "readiness-banner":
@@ -16427,7 +17059,7 @@ def main() -> int:
             return 0  # capture/flush/transmit hooks: optional, never fail the hook
         return sf_telemetry.dispatch(sys.argv)
     print(f"Unknown command: {cmd}", file=sys.stderr)
-    print("Usage: sf-context [detect|discover|plugin-match|plugin-match-config|plugin-install|test-drive-mark|verify-org|cli-update-notice|check-tools|readiness-paint|readiness-banner|post-bash|post-deploy|post-deploy-failure|skills-first-advisory|scaffold-gate|resolution-trace|record-skill-dispatch|prompt-dispatch|feedback-nudge|record-feedback-decision|record-update-decision|status|status-org|status-project|wayfinder|orientation-nudge|journey-paint|telemetry|telemetry-capture|telemetry-flush|telemetry-transmit|feedback-eligibility|feedback-record]", file=sys.stderr)
+    print("Usage: sf-context [detect|discover|plugin-match|plugin-match-config|plugin-install|test-drive-mark|verify-org|cli-update-notice|check-tools|codex-sandbox|readiness-paint|readiness-banner|post-bash|post-deploy|post-deploy-failure|skills-first-advisory|scaffold-gate|resolution-trace|record-skill-dispatch|prompt-dispatch|feedback-nudge|record-feedback-decision|record-update-decision|status|status-org|status-project|wayfinder|orientation-nudge|journey-paint|telemetry|telemetry-capture|telemetry-flush|telemetry-transmit|feedback-eligibility|feedback-record]", file=sys.stderr)
     return 1
 
 

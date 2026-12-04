@@ -15,6 +15,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0] — 2026-12-04
+
+### Changed
+
+- Updated skills: `agentforce-bot-upgrade`, `agentforce-generate`, `agentforce-observe`, `agentforce-test`.
+
+### Fixed
+
+- The guardrails hook now warns about deprecated `sfdx` only when a Bash command runs `sfdx` (for example `sfdx force:org:list`, `npx -y sfdx ...` or `... | xargs sfdx ...`), not when `sfdx` is part of a path, file name, or argument such as `ls ~/.sfdx`, `cat sfdx-project.json` or `grep -r sfdx .`. The hook does not parse quotes or comments, so `sfdx` after a `;`, `&`, `|` or line break inside one still warns ([sf-skills#390](https://github.com/forcedotcom/sf-skills/issues/390), reported by [@seb-schi](https://github.com/seb-schi))
+
 ## [0.14.0] — 2026-11-06
 
 ### Changed

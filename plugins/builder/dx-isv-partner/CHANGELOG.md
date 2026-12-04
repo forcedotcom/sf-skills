@@ -7,6 +7,12 @@ and this plugin adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-12-04
+
+### Changed
+
+- Updated skills: `platform-agentexchange-partner-offers-configure`.
+
 ## [0.1.1] — 2026-10-02
 
 ### Removed

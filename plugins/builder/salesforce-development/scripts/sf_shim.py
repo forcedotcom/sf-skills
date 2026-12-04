@@ -502,6 +502,440 @@ def literal_sf_commands(command: str) -> list:
     return [call.argv for call in scan_sf(command).calls]
 
 
+# A heredoc operator and its delimiter word (`<<EOF`, `<<-'EOF'`, `<< "EOF"`, `<<\EOF`).
+_HEREDOC_OPERATOR = re.compile(
+    r'<<(-?)[ \t]*(?:\'([^\'\n]*)\'|"([^"\n]*)"|\\?([^\s;&|<>()\'"`]+))')
+# Deeper nesting stops the walk (fail open) instead of recursing without bound.
+_MAX_SUBSTITUTION_DEPTH = 8
+# `case`, `in` and `esac` as whole words, so the walk can tell a case pattern's `)` from
+# the `)` that closes a `$(...)`.
+_CASE_WORD = re.compile(r'(case|in|esac)(?![\w./-])')
+_CASE_WORD_BOUNDARY = ' \t\n;&|({'
+# Reserved words after which the next word is still in command position.
+_COMMAND_KEYWORDS = ('then', 'do', 'else', 'elif', '!', '{')
+# `esac` in pattern position is a pattern only when another alternative follows (`esac|x)`).
+# A bare `esac)` is the end of the `case` inside a `$(...)`. `esac)` as a lone pattern is not
+# recognized, so for that contrived form the walk still ends at the pattern's `)`.
+_PATTERN_CONTINUES = re.compile(r'[ \t]*\|')
+
+
+def _skip_heredoc_bodies(text: str, index: int, pending: list) -> int:
+    """From the newline at `index`, skip each pending heredoc body; return the next index."""
+    index += 1
+    for delimiter, strip_tabs in pending:
+        while index < len(text):
+            end = text.find('\n', index)
+            end = len(text) if end < 0 else end
+            line = text[index:end]
+            index = end + 1
+            if (line.lstrip('\t') if strip_tabs else line) == delimiter:
+                break
+    pending.clear()
+    return min(index, len(text))
+
+
+def _at_command_start(text: str, index: int, pattern_close: int = -1) -> bool:
+    """Whether the word at `index` is in command position, where bash reads `case` and
+    `esac` as reserved words.
+
+    That is at the start of the text, after a separator or `(`, right after the case
+    pattern `)` at `pattern_close`, or after a `then`/`do`/`else`/`elif`/`!`/`{` that is
+    itself in command position. After any other word it is an argument (`echo then case`),
+    and text joined to it (`{case,x}`) makes it part of a longer word.
+    """
+    while True:
+        last = index - 1
+        while last >= 0 and text[last] in ' \t':
+            last -= 1
+        if last < 0 or text[last] in ';&|(\n' or last == pattern_close:
+            return True
+        if last == index - 1:
+            return False
+        keyword = next((
+            keyword for keyword in _COMMAND_KEYWORDS
+            if text.endswith(keyword, 0, last + 1)
+            and (last + 1 == len(keyword) or text[last - len(keyword)] in _CASE_WORD_BOUNDARY)),
+            None)
+        if keyword is None:
+            return False
+        index = last + 1 - len(keyword)  # that keyword must be in command position too
+
+
+def _backtick_walk(text: str, index: int, bodies: list, depth: int) -> Optional[int]:
+    """Record the backtick substitution opening at `index`; return the index past its close."""
+    end = index + 1
+    while end < len(text) and text[end] != '`':
+        end += 2 if text[end] == '\\' else 1
+    if end >= len(text):
+        return None
+    body = text[index + 1:end]
+    bodies.append(body)
+    if depth < _MAX_SUBSTITUTION_DEPTH:
+        _substitution_walk(body, 0, None, bodies, depth + 1)
+    return end + 1
+
+
+def _paren_walk(text: str, index: int, bodies: list, depth: int) -> Optional[int]:
+    """Record the `$(...)`, `<(...)` or `>(...)` opening at `index`; return the index past its `)`."""
+    if depth >= _MAX_SUBSTITUTION_DEPTH:
+        return None
+    end = _substitution_walk(text, index + 2, ')', bodies, depth + 1)
+    if end is not None:
+        bodies.append(text[index + 2:end - 1])
+    return end
+
+
+def _double_quoted_walk(text: str, index: int, bodies: list, depth: int) -> Optional[int]:
+    """Walk a double-quoted string from just past its `"`; return the index past its close."""
+    while index < len(text):
+        char = text[index]
+        if char == '\\':
+            index += 2
+        elif char == '"':
+            return index + 1
+        elif char == '`':
+            index = _backtick_walk(text, index, bodies, depth)
+        elif text.startswith('$(', index):
+            index = _paren_walk(text, index, bodies, depth)
+        else:
+            index += 1
+        if index is None:
+            return None
+    return None
+
+
+def _substitution_walk(text: str, index: int, closer: Optional[str], bodies: list,
+                       depth: int) -> Optional[int]:
+    """Walk shell text in command context, appending each command substitution body.
+
+    `closer` is `)` inside a `$(...)` body, whose index-past-the-close is returned, or
+    None at the top level. Returns None when a quote, substitution or the closer never
+    terminates. Heredoc bodies are skipped line by line, the way bash reads them, so an
+    apostrophe or `)` in one cannot unbalance the walk. A `case` pattern's `)` is not the
+    closer: `cases` tracks each open `case` as [state, extglob depth], where the state is
+    `head` (before `in`), `pattern` (up to the pattern's `)`) or `body` (up to `;;`/`esac`).
+    `case`, and `esac` inside a body, count only in command position, so an argument such
+    as `echo then case in` or `echo esac` leaves the tracking alone.
+    """
+    length, parens, pending, cases, pattern_close = len(text), 0, [], [], -1
+    while index < length:
+        char = text[index]
+        heredoc = _HEREDOC_OPERATOR.match(text, index) if char == '<' else None
+        word = (_CASE_WORD.match(text, index)
+                if char in 'cie' and (index == 0 or text[index - 1] in _CASE_WORD_BOUNDARY)
+                else None)
+        if char == '\\':
+            index += 2
+        elif text.startswith("$'", index):
+            index += 2  # ANSI-C quoting: a backslash escapes the next character
+            while index < length and text[index] != "'":
+                index += 2 if text[index] == '\\' else 1
+            if index >= length:
+                return None
+            index += 1
+        elif char == "'":
+            end = text.find("'", index + 1)
+            if end < 0:
+                return None
+            index = end + 1
+        elif char == '"':
+            index = _double_quoted_walk(text, index + 1, bodies, depth)
+        elif char == '`':
+            index = _backtick_walk(text, index, bodies, depth)
+        elif text.startswith(('$(', '<(', '>('), index):
+            index = _paren_walk(text, index, bodies, depth)
+        elif heredoc and not text.startswith('<<<', index):
+            delimiter = next(group for group in heredoc.groups()[1:] if group is not None)
+            pending.append((delimiter, bool(heredoc.group(1))))
+            index = heredoc.end()
+        elif char == '\n':
+            index = _skip_heredoc_bodies(text, index, pending) if pending else index + 1
+        elif char == '#' and (index == 0 or text[index - 1] in ' \t\n;&|('):
+            end = text.find('\n', index)
+            index = length if end < 0 else end
+        elif word:
+            keyword, index = word.group(1), word.end()
+            top = cases[-1] if cases else None
+            if keyword == 'case':
+                if _at_command_start(text, word.start(), pattern_close):
+                    cases.append(['head', 0])
+            elif keyword == 'in':
+                if top and top[0] == 'head':
+                    top[0] = 'pattern'
+            elif top and (
+                    (top[0] == 'pattern' and not _PATTERN_CONTINUES.match(text, index))
+                    or (top[0] == 'body'
+                        and _at_command_start(text, word.start(), pattern_close))):
+                cases.pop()
+        elif char == ';' and cases and cases[-1][0] == 'body' and text.startswith((';;', ';&'), index):
+            cases[-1][0] = 'pattern'
+            index += 3 if text.startswith(';;&', index) else 2
+        elif char == '(':
+            if not (cases and cases[-1][0] == 'pattern'):
+                parens += 1
+            elif index and text[index - 1] in '@?*+!':
+                cases[-1][1] += 1  # extglob group inside the pattern
+            index += 1  # any other `(` there is the pattern's optional leading one
+        elif char == ')':
+            top = cases[-1] if cases else None
+            if top and top[0] == 'pattern':
+                if top[1]:
+                    top[1] -= 1
+                else:
+                    top[0], pattern_close = 'body', index
+            elif not parens and closer:
+                return index + 1
+            else:
+                parens = max(parens - 1, 0)
+            index += 1
+        else:
+            index += 1
+        if index is None:
+            return None
+    return None if closer else length
+
+
+def command_substitutions(command: str) -> list:
+    """Bodies of the substitutions bash would run, nested ones included.
+
+    Covers `$(...)` and backticks, unquoted or in double quotes, and unquoted `<(...)`
+    and `>(...)` process substitutions. Single-quoted text, escaped characters, comments
+    and heredoc bodies are data, as they are to bash. The walk stops at the first quote or
+    substitution that never closes; bodies found before that point are kept.
+    """
+    bodies: list = []
+    if isinstance(command, str):
+        _substitution_walk(command.replace('\\\n', ''), 0, None, bodies, 0)
+    return bodies
+
+
+def executed_sf_commands(command: str) -> list:
+    """`literal_sf_commands`, plus the calls inside the command substitutions bash would run.
+
+    `scan_sf` already sees an unquoted `$(...)`. This also follows a `$(...)` inside double
+    quotes and backticks anywhere, which the lexer reads as one word, and process
+    substitutions, whose command the lexer puts after another command word. Duplicates
+    are dropped.
+    """
+    found: list = []
+    for text in (command, *command_substitutions(command)):
+        for argv in literal_sf_commands(text):
+            if argv not in found:
+                found.append(argv)
+    return found
+
+
+# PowerShell statement separators. `(`/`)` group a pipeline and `{`/`}` open a script
+# block; each starts a new command, so both read as separators here.
+_PS_SEPARATORS = ';|(){}\n'
+# Words before the command name that do not change which command runs: the call
+# operator (`& sf ...`) and dot-sourcing (`. sf ...`).
+_PS_CALL_OPERATORS = frozenset({'&', '.'})
+# A variable assignment before the command (`$r = sf ...`, `$env:X=sf ...`): the
+# variable, an optional `=` glued to it, and whatever followed the `=` in the same word.
+_PS_ASSIGNMENT = re.compile(r'\$[\w:]+(?:\[[^\]]*\])?(?:[-+*/]?=(.*))?', re.DOTALL)
+_PS_ASSIGNMENT_OPERATOR = re.compile(r'[-+*/]?=')
+# Private-use marker on a word that opened with a quote (stripped before matching).
+_PS_QUOTED = chr(0xE100)
+# What may follow a bare word such as the stop-parsing token `--%` (`''` is the end).
+_PS_WORD_END = ('', ' ', '\t', '\n', '\r')
+
+
+def _ps_quoted(text: str, index: int, bodies: list, depth: int) -> tuple:
+    """Read a PowerShell quoted string at `index`; return (content, next index).
+
+    Single quotes are literal (`''` is one quote). Double quotes take backtick escapes
+    and `""`, and a `$(...)` inside them runs, so its body is collected. An unclosed
+    quote reads to the end: PowerShell rejects that command, so nothing runs.
+    """
+    quote, out, index = text[index], [], index + 1
+    while index < len(text):
+        char = text[index]
+        if char == quote:
+            if text[index + 1:index + 2] == quote:
+                out.append(quote)
+                index += 2
+                continue
+            return ''.join(out), index + 1
+        if quote == '"' and char == '`' and index + 1 < len(text):
+            out.append(text[index + 1])
+            index += 2
+            continue
+        if quote == '"' and text.startswith('$(', index):
+            index = _ps_subexpression(text, index + 1, bodies, depth)
+            out.append('$')
+            continue
+        out.append(char)
+        index += 1
+    return ''.join(out), index
+
+
+def _ps_subexpression(text: str, index: int, bodies: list, depth: int) -> int:
+    """From the `(` at `index`, collect the body up to its matching `)`; return the next index."""
+    start, level, index = index + 1, 1, index + 1
+    while index < len(text) and level:
+        char = text[index]
+        if char in '\'"':
+            _, index = _ps_quoted(text, index, [], depth)
+            continue
+        if char == '`':
+            index += 2
+            continue
+        level += {'(': 1, ')': -1}.get(char, 0)
+        index += 1
+    if depth < _MAX_SUBSTITUTION_DEPTH:
+        bodies.append(text[start:index - 1 if not level else index])
+    return index
+
+
+def _ps_here_string(text: str, index: int, bodies: list, depth: int) -> Optional[int]:
+    """Skip a here-string (`@'`/`@"` then a newline) at `index`; return the next index.
+
+    Its body is data. In an `@"` here-string a `$(...)` still runs, so its body is
+    collected, unless a backtick escapes its `$` (`` `$(...) `` is literal text).
+    Returns None when `index` does not open a here-string.
+    """
+    quote = text[index + 1:index + 2]
+    if quote not in ('"', "'") or text[index + 2:index + 3] not in ('\n', '\r'):
+        return None
+    close = re.compile(r'(?m)^[ \t]*' + re.escape(quote) + '@')
+    match = close.search(text, index + 3)
+    end = match.start() if match else len(text)
+    if quote == '"':
+        position = index + 3
+        while position < end:
+            if text[position] == '`':
+                position += 2
+            elif text.startswith('$(', position):
+                position = _ps_subexpression(text, position + 1, bodies, depth)
+            else:
+                position += 1
+    return match.end() if match else len(text)
+
+
+def _ps_statements(text: str, depth: int = 0) -> list:
+    """Split PowerShell text into statements of words, recursing into `$(...)` bodies."""
+    statements, words, word, bodies = [], [], None, []
+    index, length = 0, len(text)
+
+    def end_word():
+        nonlocal word
+        if word is not None:
+            words.append(word)
+            word = None
+
+    def end_statement():
+        nonlocal words
+        end_word()
+        if words:
+            statements.append(words)
+        words = []
+
+    while index < length:
+        char = text[index]
+        if char == '`':
+            # The escape character; at a line end it continues the line.
+            following = text[index + 1:index + 2]
+            if following not in ('\n', '\r', ''):
+                word = (word or '') + following
+            index += 2
+        elif char == '<' and text.startswith('<#', index):
+            close = text.find('#>', index + 2)
+            index = length if close < 0 else close + 2
+        elif char == '#' and word is None:
+            close = text.find('\n', index)
+            index = length if close < 0 else close
+        elif char == '@' and word is None and text[index + 1:index + 2] in ('"', "'"):
+            skipped = _ps_here_string(text, index, bodies, depth)
+            if skipped is None:
+                content, index = _ps_quoted(text, index + 1, bodies, depth)
+                word = _PS_QUOTED + content
+            else:
+                word, index = _PS_QUOTED, skipped
+        elif char in '\'"':
+            content, index = _ps_quoted(text, index, bodies, depth)
+            # A word that opens with a quote is an expression, not a command name,
+            # unless `&` runs it; mark it so the caller can tell.
+            word = (word if word is not None else _PS_QUOTED) + content
+        elif char in ('$', '@') and text.startswith('(', index + 1):
+            index = _ps_subexpression(text, index + 1, bodies, depth)
+            word = (word or '') + '$'
+        elif word is None and text.startswith('--%', index) and text[index + 3:index + 4] in _PS_WORD_END:
+            # The stop-parsing token: PowerShell drops it and hands the rest of the line,
+            # up to a newline or `|`, to the command as literal text (`;` does not end it).
+            end = min((found for found in (text.find(stop, index + 3) for stop in '\n\r|')
+                       if found >= 0), default=length)
+            words.extend(part.replace('"', '') for part in text[index + 3:end].split())
+            index = end
+        elif char in _PS_SEPARATORS or char == '\r':
+            end_statement()
+            index += 1
+        elif char == '&':
+            # `&&`/`||` chain pipelines; a single `&` is the call operator at the start of
+            # a statement (`& sf ...`) and a background job at its end.
+            if text.startswith('&&', index) or not words and word is None:
+                if text.startswith('&&', index):
+                    end_statement()
+                    index += 2
+                else:
+                    words.append('&')
+                    index += 1
+            else:
+                end_statement()
+                index += 1
+        elif char in ' \t':
+            end_word()
+            index += 1
+        else:
+            word = (word or '') + char
+            index += 1
+    end_statement()
+    for body in bodies:
+        statements.extend(_ps_statements(body, depth + 1))
+    return statements
+
+
+def powershell_sf_commands(command: str) -> list:
+    """Normalized argv of each literal CLI call a PowerShell command would run.
+
+    Best-effort counterpart of `executed_sf_commands` for the PowerShell tool. A statement
+    starts after `;`, `|`, `&&`, `||`, a newline, `(`, `)`, `{` or `}`, so calls inside a
+    script block (`ForEach-Object { sf ... }`) or a `$(...)`/`@(...)` subexpression count,
+    and the call operator `&` or dot-sourcing `.` before the CLI name is skipped. The name
+    may be quoted or a path (`& "C:\\...\\sf.cmd"`). The stop-parsing token `--%` is dropped
+    and the rest of its line, up to a newline or `|`, is read as plain words, because the
+    CLI still receives them. Single-quoted strings, double-quoted text outside `$(...)`,
+    here-string bodies, `#` and `<# #>` comments and backtick-escaped characters (a
+    `` `$( `` too) are data. Not followed (no match): `Invoke-Expression`/`iex`,
+    `Start-Process`, `powershell -Command`/`pwsh -c`, a command name held in a variable,
+    sub-commands held in a variable or splatted (`sf @args`), and aliases or functions
+    that wrap the CLI.
+    """
+    if not isinstance(command, str):
+        return []
+    found: list = []
+    for words in _ps_statements(command):
+        invoked = False
+        while words:
+            assignment = _PS_ASSIGNMENT.fullmatch(words[0])
+            if words[0] in _PS_CALL_OPERATORS:
+                words, invoked = words[1:], True
+            elif assignment and assignment.group(1):
+                words = [assignment.group(1), *words[1:]]   # `$r=sf ...`
+            elif assignment and len(words) > 1 and _PS_ASSIGNMENT_OPERATOR.fullmatch(words[1]):
+                words = words[2:]                           # `$r = sf ...`
+            elif assignment and words[0].endswith('='):
+                words = words[1:]                           # `$r= sf ...`
+            else:
+                break
+        if words and words[0].startswith(_PS_QUOTED) and not invoked:
+            continue  # `"sf"` alone is a string value; only `& "sf"` runs it
+        call, _ = _sf_call([word.replace(_PS_QUOTED, '') for word in words])
+        if call is not None and call.argv not in found:
+            found.append(call.argv)
+    return found
+
+
 def mutation_verb(argv: list) -> Optional[str]:
     """Classify a normalized argv: deploy-start, deploy-quick, deploy-other, delete or None."""
     if argv[1:3] == ['project', 'deploy']:

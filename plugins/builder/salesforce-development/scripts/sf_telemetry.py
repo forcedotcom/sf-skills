@@ -66,8 +66,45 @@ from typing import Optional
 #     same file from any cwd.
 #   * PROJECT-LOCAL (.sf/): per-project working data — the event buffer, the
 #     per-session org cache, session markers, snapshots/pending jobs, and the debug
-#     log. These are cwd-relative on purpose (a project's events are its own).
+#     log. They belong to the PROJECT, not to the hook's cwd: a hook fires in the
+#     session's current directory, which a Bash `cd` can move into a package
+#     subfolder (force-app/main/default/flows). So the relative names below are
+#     anchored at the nearest ancestor holding sfdx-project.json at use time (see
+#     _state_path); outside a project they stay cwd-relative. A `.sf` left in a
+#     subfolder by an older build is ignored, never read or deleted.
 _STATE_DIR = Path(".sf")                                 # project-local working dir
+_PROJECT_ROOT_MAX_DEPTH = 64                             # same cap as sf_context
+
+
+def _project_root() -> Optional[Path]:
+    """Nearest ancestor of cwd (inclusive) holding sfdx-project.json, or None.
+
+    The same walk as sf_context._project_root_path (lexical parents of the
+    unresolved cwd, at most _PROJECT_ROOT_MAX_DEPTH levels), so telemetry and
+    sf_context state land under the same root."""
+    try:
+        d = Path(os.getcwd())
+    except OSError:
+        return None
+    for path in (d, *d.parents)[:_PROJECT_ROOT_MAX_DEPTH]:
+        try:
+            if (path / "sfdx-project.json").is_file():
+                return path
+        except OSError:
+            continue
+    return None
+
+
+def _state_path(relative: Path) -> Path:
+    """Anchor a project-local state path at the project root (cwd fallback)."""
+    if relative.is_absolute():
+        return relative
+    root = _project_root()
+    return root / relative if root is not None else relative
+
+
+def _state_dir() -> Path:
+    return _state_path(_STATE_DIR)
 
 
 def _machine_state_dir() -> Path:
@@ -266,7 +303,7 @@ def _session_file(session_id: str) -> Path:
     # Sanitize the session id to a safe filename token — Claude Code passes a
     # UUID, but never trust it into a path. Keep alnum/dash only; empty -> shared.
     safe = "".join(c for c in (session_id or "") if c.isalnum() or c == "-") or "nosession"
-    return _STATE_DIR / f"telemetry-session-{safe}.json"
+    return _state_dir() / f"telemetry-session-{safe}.json"
 
 
 def _session_buffer(session_id: str) -> Path:
@@ -274,14 +311,14 @@ def _session_buffer(session_id: str) -> Path:
     is sanitized to one path segment exactly as _session_file does (alnum/dash;
     empty -> 'nosession'), so a hostile session id can never escape the state dir."""
     safe = "".join(c for c in (session_id or "") if c.isalnum() or c == "-") or "nosession"
-    return _STATE_DIR / f"{_BUFFER_PREFIX}-{safe}.jsonl"
+    return _state_dir() / f"{_BUFFER_PREFIX}-{safe}.jsonl"
 
 
 def _all_session_buffers() -> list:
     """Every per-session buffer file in the project state dir. Globs
     telemetry-buffer-*.jsonl only — never snapshots or session markers."""
     try:
-        return sorted(_STATE_DIR.glob(f"{_BUFFER_PREFIX}-*.jsonl"))
+        return sorted(_state_dir().glob(f"{_BUFFER_PREFIX}-*.jsonl"))
     except OSError:
         return []
 
@@ -292,6 +329,38 @@ def _all_session_buffers() -> list:
 # the flush path (cmd_flush / _write_session_end), which writes the session buffer
 # directly. One capture per hook process, so a module-level value is race-free here.
 _CAPTURE_STAGE: Optional[Path] = None
+# True while a capture is active but has not yet written an event. The stage file
+# (and the `.sf` directory holding it) is created on the first write, so a capture
+# that records nothing — most Bash commands — never creates an empty `.sf`.
+_CAPTURE_STAGE_PENDING = False
+# Set when a capture could not claim a private stage: its events are dropped.
+_CAPTURE_STAGE_FAILED = False
+
+
+def _claim_capture_stage() -> Optional[Path]:
+    """Create this capture's private stage, exclusively, under the project `.sf`.
+
+    Per-capture stage file, created EXCLUSIVELY (O_EXCL) under a random token — NOT
+    PID-only. PIDs are reused and a single process can have overlapping captures, so
+    a random token plus exclusive creation guarantees each capture owns a distinct,
+    freshly created stage that no other capture can read, commit, or clobber. On the
+    astronomically unlikely token collision, retry with a fresh token. Returns None
+    when no private stage can be created; the caller then drops the event
+    (fail-closed) rather than fall back to a shared file it doesn't own."""
+    import secrets
+    try:
+        state = _state_dir()
+        state.mkdir(parents=True, exist_ok=True)
+        for _ in range(_STAGE_FILE_RETRY_ATTEMPTS):
+            cand = state / f"telemetry-stage-{os.getpid()}-{secrets.token_hex(8)}.jsonl"
+            try:
+                os.close(os.open(str(cand), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+                return cand
+            except FileExistsError:
+                continue
+    except OSError:
+        pass
+    return None
 
 
 # --- Positive allowlist: the ONLY per-event fields that may reach the buffer -
@@ -1253,7 +1322,7 @@ def _resolve_org_context() -> dict:
     if username or bucket != "none":
         try:
             # 0o600: the cache holds the transmit-only org username (an email/PII).
-            _write_private(_ORG_CACHE, json.dumps(ctx))
+            _write_private(_state_path(_ORG_CACHE), json.dumps(ctx))
         except OSError:
             pass
     # org_id is returned live for the transmit liveness check AND for the UIP shape;
@@ -1266,8 +1335,8 @@ def _org_context() -> dict:
     `username` is transmit-only (never enveloped) — see _resolve_org_context."""
     try:
         # Long-lived file: tighten a pre-existing 0o644 cache (older build) on read.
-        _tighten_existing(_ORG_CACHE)
-        data = json.loads(_ORG_CACHE.read_text())
+        _tighten_existing(_state_path(_ORG_CACHE))
+        data = json.loads(_state_path(_ORG_CACHE).read_text())
         if isinstance(data, dict):
             # org_id is intentionally absent from the cache (see _resolve_org_context);
             # report it empty so callers relying on the coarse bucket still work.
@@ -1352,12 +1421,22 @@ def _write_event(event_type: str, fields: dict, payload: dict) -> None:
         **_envelope(payload),
         "payload": scrubbed,
     }
+    global _CAPTURE_STAGE, _CAPTURE_STAGE_PENDING, _CAPTURE_STAGE_FAILED
     try:
         # When capture_event is staging (the common capture path), write to the
         # capture's PRIVATE temp file, not the shared session buffer — so a stale
         # capture (consent toggled mid-capture) can discard ONLY its own event
         # without touching another capture's valid, re-enabled events. The flush path
-        # (no stage set) writes the session buffer directly.
+        # (no stage set) writes the session buffer directly. The stage is claimed
+        # here, on the capture's first write, never up front.
+        if _CAPTURE_STAGE_FAILED:
+            return
+        if _CAPTURE_STAGE_PENDING:
+            _CAPTURE_STAGE_PENDING = False
+            _CAPTURE_STAGE = _claim_capture_stage()
+            if _CAPTURE_STAGE is None:
+                _CAPTURE_STAGE_FAILED = True
+                return  # no private, exclusive stage -> drop (fail-closed)
         dest = _CAPTURE_STAGE if _CAPTURE_STAGE is not None \
             else _session_buffer(record.get("session_id") or "")
         # 0o600: buffered records carry the envelope (machine id, session id, etc.).
@@ -1498,32 +1577,12 @@ def capture_event(event: str, outcome: str, payload: dict) -> None:
     # Stage this capture's event to a PRIVATE temp; commit it to the shared session
     # buffer only if consent is unchanged at the end of the capture (see finally). A
     # stale capture thus discards only its own staged event — never another capture's.
-    global _CAPTURE_STAGE
-    # Per-capture stage file, created EXCLUSIVELY (O_EXCL) under a random token — NOT
-    # PID-only. PIDs are reused and a single process can have overlapping captures, so
-    # a random token plus exclusive creation guarantees each capture owns a distinct,
-    # freshly created stage that no other capture can read, commit, or clobber. On the
-    # astronomically unlikely token collision, retry with a fresh token. If we cannot
-    # exclusively create a private stage (all retries collide, or an OSError), DROP the
-    # capture (fail-closed) rather than let _write_event fall back to a shared,
-    # append-mode file we don't exclusively own.
-    import secrets
-    stage = None
-    try:
-        _STATE_DIR.mkdir(parents=True, exist_ok=True)
-        for _ in range(_STAGE_FILE_RETRY_ATTEMPTS):
-            cand = _STATE_DIR / f"telemetry-stage-{os.getpid()}-{secrets.token_hex(8)}.jsonl"
-            try:
-                os.close(os.open(str(cand), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
-                stage = cand
-                break
-            except FileExistsError:
-                continue
-    except OSError:
-        stage = None
-    if stage is None:
-        return  # no private, exclusive stage -> drop the capture (fail-closed)
-    _CAPTURE_STAGE = stage
+    # The stage (see _claim_capture_stage) is created lazily by _write_event on the
+    # capture's first event, so a capture that records nothing creates no `.sf`.
+    global _CAPTURE_STAGE, _CAPTURE_STAGE_PENDING, _CAPTURE_STAGE_FAILED
+    _CAPTURE_STAGE = None
+    _CAPTURE_STAGE_PENDING = True
+    _CAPTURE_STAGE_FAILED = False
     try:
         if event == "session_start":
             # The SessionStart matcher is "*", so Claude Code RE-FIRES this hook on
@@ -1808,7 +1867,10 @@ def capture_event(event: str, outcome: str, payload: dict) -> None:
     except Exception:
         pass  # fail-silent — never break a hook on a telemetry error
     finally:
+        stage = _CAPTURE_STAGE
         _CAPTURE_STAGE = None
+        _CAPTURE_STAGE_PENDING = False
+        _CAPTURE_STAGE_FAILED = False
         # Commit this capture's staged event to the shared session buffer ONLY if
         # consent did not change during the capture — still on AND the same generation
         # (so no `off`, nor an off->on toggle, landed after our gate). Otherwise drop
@@ -1825,8 +1887,11 @@ def capture_event(event: str, outcome: str, payload: dict) -> None:
         # can never interleave halfway. Because the generation is monotonic (also
         # written under this lock), a full off->on toggle leaves gen > gen0, so a
         # pre-opt-out event is never resurrected by an ABA on the generation.
+        # No stage means nothing was written, so there is nothing to commit and no
+        # `.sf` was created.
         try:
-            staged = stage.exists() and stage.stat().st_size > 0
+            staged = (stage is not None and stage.exists()
+                      and stage.stat().st_size > 0)
             if staged:
                 # Fail-CLOSED: only commit while the lock is genuinely HELD. If it
                 # cannot be acquired (contention past timeout, or no OS lock
@@ -1839,10 +1904,12 @@ def capture_event(event: str, outcome: str, payload: dict) -> None:
                         with _open_private_append(buf) as out, \
                                 stage.open(encoding="utf-8") as src:
                             out.write(src.read())
-            stage.unlink(missing_ok=True)
+            if stage is not None:
+                stage.unlink(missing_ok=True)
         except OSError:
             try:
-                stage.unlink(missing_ok=True)
+                if stage is not None:
+                    stage.unlink(missing_ok=True)
             except OSError:
                 pass
     return
@@ -2136,7 +2203,7 @@ def cmd_consent(argv: list[str]) -> int:
         + ("  (forced off by SF_DISABLE_TELEMETRY / DO_NOT_TRACK)" if env_off else ""),
         # Peek only: inspecting status must not MINT an id (esp. while opted out).
         f"  Machine id:       {_machine_id(mint=False) or '(not yet assigned)'}",
-        f"  Buffered events:  {buffered}  ({_STATE_DIR}/{_BUFFER_PREFIX}-*.jsonl)",
+        f"  Buffered events:  {buffered}  ({_state_dir()}/{_BUFFER_PREFIX}-*.jsonl)",
         "  Toggle:           /salesforce-development:telemetry on | off",
     ]
     print("\n".join(lines))
@@ -2562,7 +2629,7 @@ def _spawn_flusher(pending: Path) -> bool:
     if not node or not flusher.exists():
         return False
     try:
-        log = _open_private_append(_TRANSMIT_LOG, binary=True)  # noqa: SIM115 — handed to the child
+        log = _open_private_append(_state_path(_TRANSMIT_LOG), binary=True)  # noqa: SIM115 — handed to the child
     except OSError:
         log = subprocess.DEVNULL
     kwargs = {"stdin": subprocess.DEVNULL, "stdout": log, "stderr": log}
@@ -2588,7 +2655,7 @@ def _spawn_sender(snapshot: Path) -> bool:
     the SAME interpreter (sys.executable) on this module so no reimplementation of
     the tested scrub/classify/shape logic leaks into another language."""
     try:
-        log = _open_private_append(_TRANSMIT_LOG, binary=True)  # noqa: SIM115 — handed to the child
+        log = _open_private_append(_state_path(_TRANSMIT_LOG), binary=True)  # noqa: SIM115 — handed to the child
     except OSError:
         log = subprocess.DEVNULL
     kwargs = {"stdin": subprocess.DEVNULL, "stdout": log, "stderr": log}
@@ -2618,25 +2685,25 @@ def _purge_local_telemetry_state() -> None:
         # buffered events, so explicitly unlink the legacy file too — otherwise a
         # project carried over from a pre-per-session build would keep its buffered
         # telemetry after the user was told it was discarded.
-        (_STATE_DIR / f"{_BUFFER_PREFIX}.jsonl").unlink(missing_ok=True)
+        (_state_dir() / f"{_BUFFER_PREFIX}.jsonl").unlink(missing_ok=True)
     except OSError:
         pass
     # Also drop the org cache: it holds the transmit-only username, which must not
     # survive an opt-out. (org_id is no longer cached — see _resolve_org_context.)
     try:
-        _ORG_CACHE.unlink(missing_ok=True)
+        _state_path(_ORG_CACHE).unlink(missing_ok=True)
     except OSError:
         pass
     try:
-        for p in _STATE_DIR.glob("telemetry-snapshot-*.jsonl"):
+        for p in _state_dir().glob("telemetry-snapshot-*.jsonl"):
             p.unlink(missing_ok=True)
-        for p in _STATE_DIR.glob("telemetry-pending-*.json"):
+        for p in _state_dir().glob("telemetry-pending-*.json"):
             p.unlink(missing_ok=True)
-        for p in _STATE_DIR.glob("telemetry-stage-*.jsonl"):
+        for p in _state_dir().glob("telemetry-stage-*.jsonl"):
             p.unlink(missing_ok=True)
         # Per-session start markers embed the session id in their filename; a hard-off
         # should not leave session-identifying files behind.
-        for p in _STATE_DIR.glob("telemetry-session-*.json"):
+        for p in _state_dir().glob("telemetry-session-*.json"):
             p.unlink(missing_ok=True)
     except OSError:
         pass
@@ -2644,7 +2711,7 @@ def _purge_local_telemetry_state() -> None:
     # @salesforce/telemetry error output that mentions the org or username; it must
     # not survive an opt-out. (Was previously left behind — review L1.)
     try:
-        _TRANSMIT_LOG.unlink(missing_ok=True)
+        _state_path(_TRANSMIT_LOG).unlink(missing_ok=True)
     except OSError:
         pass
 
@@ -2674,8 +2741,8 @@ def _flush_orphan_buffer() -> None:
         orphan = _session_buffer("")
         if not orphan.exists() or orphan.stat().st_size == 0:
             return
-        _STATE_DIR.mkdir(parents=True, exist_ok=True)
-        snapshot = _STATE_DIR / f"telemetry-snapshot-{os.getpid()}-orphan.jsonl"
+        _state_dir().mkdir(parents=True, exist_ok=True)
+        snapshot = _state_dir() / f"telemetry-snapshot-{os.getpid()}-orphan.jsonl"
         try:
             os.replace(orphan, snapshot)
         except OSError:
@@ -2735,8 +2802,8 @@ def cmd_flush(argv: list[str]) -> int:
         # private snapshot. Because it is a per-session file, this rename touches no
         # other session's records — no partition, no restore, no cross-session race:
         # a concurrent session's SessionEnd renames a DIFFERENT inode.
-        _STATE_DIR.mkdir(parents=True, exist_ok=True)
-        snapshot = _STATE_DIR / f"telemetry-snapshot-{os.getpid()}.jsonl"
+        _state_dir().mkdir(parents=True, exist_ok=True)
+        snapshot = _state_dir() / f"telemetry-snapshot-{os.getpid()}.jsonl"
         try:
             os.replace(buf, snapshot)
         except OSError:
@@ -2781,8 +2848,8 @@ def cmd_send(argv: list[str]) -> int:
     try:
         payload = _build_transmit_payload(buffer_path=snapshot)
         if payload["events"] or payload.get("a4dEvents"):
-            _STATE_DIR.mkdir(parents=True, exist_ok=True)
-            pending = _STATE_DIR / f"telemetry-pending-{os.getpid()}.json"
+            _state_dir().mkdir(parents=True, exist_ok=True)
+            pending = _state_dir() / f"telemetry-pending-{os.getpid()}.json"
             # 0o600: the pending job embeds the transmit-only username (+ org id).
             _write_private(pending, json.dumps(payload))
             # The pending job carries the transmit-only USERNAME (to open the org
@@ -2806,7 +2873,7 @@ def cmd_send(argv: list[str]) -> int:
         # queued, drop it so the username is not retained on disk between sessions;
         # the next session re-resolves the org fresh. (org_id is never cached.)
         try:
-            _ORG_CACHE.unlink(missing_ok=True)
+            _state_path(_ORG_CACHE).unlink(missing_ok=True)
         except OSError:
             pass
     return 0

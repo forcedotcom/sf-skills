@@ -1,8 +1,9 @@
-# Line-ending policy (W-23480678). The bash shebang scripts below must stay
-# LF-terminated: on a Windows checkout with autocrlf=true they would otherwise
-# acquire CRLF and fail at runtime with `bad interpreter: /bin/bash^M`. The
-# vendored bundles opt back out via `-text` further down (later rules win).
-* text=auto
+# Line-ending policy (W-23480678). Every text file checks out with LF, so the
+# bash shebang scripts below never acquire CRLF on a Windows checkout with
+# autocrlf=true (`bad interpreter: /bin/bash^M`) and install-consent prompt
+# text stays byte-stable. The vendored bundles opt back out via `-text` further
+# down (later rules win).
+* text=auto eol=lf
 *.sh text eol=lf
 
 # Extensionless bash wrappers (no *.sh match) — pin LF explicitly.

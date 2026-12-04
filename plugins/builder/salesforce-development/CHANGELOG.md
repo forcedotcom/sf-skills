@@ -7,6 +7,29 @@ and this plugin adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [2.10.0] — 2026-12-04
+
+### Changed
+
+- Skills-first enforcement now blocks writes instead of reads. A raw `sf data create`, `update`, `delete`, `upsert` or `import` call (including `sf data import tree`) is blocked until `platform-data-manage` is dispatched, and raw anonymous Apex (`sf apex run`, not `sf apex run test`) is blocked until `platform-apex-anonymous-run` or `platform-data-manage` is dispatched. A read-only `sf data query` now gets only an advisory and runs. Every `sf` call in a compound command is checked, so running one owning skill no longer lets a different blocked call in the same command through, and the legacy `sfdx force:...` and `sf force:...` spellings are checked too. The check also covers the PowerShell tool, not only Bash. PowerShell commands are read on a best-effort basis: `Invoke-Expression`, `Start-Process`, `pwsh -c`, a command name held in a variable, and sub-commands held in a variable or splatted (`sf @args`) are not checked. The block message says every matching call stays blocked, on every prompt, until the owning skill is dispatched. ([sf-skills#379](https://github.com/forcedotcom/sf-skills/issues/379), reported by [@camclarkson-efex](https://github.com/camclarkson-efex))
+- Updated skills: `automation-flow-generate`, `platform-apex-generate`, `platform-custom-field-generate`, `platform-custom-metadata-type-generate`, `platform-custom-object-generate`, `platform-custom-setting-generate`, `platform-lightning-app-coordinate`, `platform-metadata-discovery-get`, `platform-metadata-grounding-get`, `platform-sharing-rules-generate`, `platform-value-set-generate`.
+
+### Added
+
+- On Codex, when an `sf` command the agent runs fails with a permission error on `~/.sf` or `~/.sfdx`, or with a DNS error (`ENOTFOUND`, `EAI_AGAIN`, `getaddrinfo`) while your Codex config does not enable network, the agent gets a note naming the sandbox as the cause instead of reporting the CLI as missing (once the plugin's Codex hooks are trusted). `status` and the startup banner show one row when your Codex config does not appear to allow `sf` writes and network (a heuristic read of `config.toml`). `sf-context codex-sandbox plan` shows, and `apply --yes` writes after your confirmation, a `salesforce-dev` permissions profile in `~/.codex/config.toml` with a backup; it refuses and prints manual steps when it finds a conflicting `sandbox_mode`, `sandbox_workspace_write`, or `permissions` setting, or cannot confirm the result is valid TOML.
+
+### Fixed
+
+- A bare "yes" or "ok" no longer installs a plugin from an offer you never saw. Reply `install <name>` to install a suggested plugin.
+- Plugin text files now check out with LF line endings.
+- The deploy and delete org check now checks the org named with `--target-org` or `-o` when every `sf project deploy` or `delete` in the command names one, instead of the default org. Such a command no longer needs a default org, and it is denied when the named org is unreachable even if the default org is fine. Commands without a literal target org still use the default org. Deny messages name the org that was checked. ([sf-skills#377](https://github.com/forcedotcom/sf-skills/issues/377), reported by [@seb-schi](https://github.com/seb-schi))
+- Skills-first no longer blocks a command that only mentions an `sf` command (in a commit message, a `gh issue create` body or a heredoc), and `npx @salesforce/cli` calls now count. The block message now also names the skills that can satisfy it, and says it repeats on each prompt until one of them is dispatched. ([sf-skills#379](https://github.com/forcedotcom/sf-skills/issues/379), reported by [@camclarkson-efex](https://github.com/camclarkson-efex))
+- Editing or writing a file that no installed skill owns, such as a Markdown note, is no longer blocked by a plugin-install proposal based on your earlier prompt. Plugin recommendations still appear for raw `sf` commands. ([sf-skills#411](https://github.com/forcedotcom/sf-skills/issues/411), reported by [@dmgerow](https://github.com/dmgerow))
+- The plugin-catalog check before raw tool calls no longer repeats recommendations: a plugin already proposed earlier in the session is not listed again, and a later call with nothing new to propose stays silent. A lower-confidence match is still mentioned once and never blocks a call on its own. ([sf-skills#389](https://github.com/forcedotcom/sf-skills/issues/389), reported by [@seb-schi](https://github.com/seb-schi))
+- Bash commands that never run `sf` or `sfdx` skip the plugin-catalog check, so they no longer get a plugin proposal or deny. The deny message now says only this plugin's skills were checked. ([sf-skills#441](https://github.com/forcedotcom/sf-skills/issues/441), reported by [@amajewskiSFDC](https://github.com/amajewskiSFDC))
+- The prompt hook no longer injects connect-org guidance for bare "connect", "sign in" or "log in" prompts, or for prompts about GitHub, connectors, MCP, passkeys or website login pages; it now needs an org context such as "log in to my sandbox" or `sf org login`. When a target org is already set, the guidance no longer asks the model to confirm that target. ([sf-skills#388](https://github.com/forcedotcom/sf-skills/issues/388), reported by [@seb-schi](https://github.com/seb-schi))
+- The plugin no longer leaves empty `.sf` folders in project subfolders such as `force-app/main/default/flows` after a `cd`. Project-local plugin state now lives in the `.sf` folder at the project root (the nearest folder above with `sfdx-project.json`), and `.sf` is created only when something is written. Stray `.sf` folders from earlier versions are ignored and safe to delete. ([sf-skills#421](https://github.com/forcedotcom/sf-skills/issues/421), reported by [@pozil](https://github.com/pozil))
+
 ## [2.9.0] — 2026-11-20
 
 ### Changed

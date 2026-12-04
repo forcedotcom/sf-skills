@@ -31,7 +31,8 @@ Two properties are load-bearing and easy to erode by accident during future edit
   or a lazy-load claim.
 - **Four deterministic proposal surfaces, with different evidence bars.** The same matcher is
   reachable from (a) `UserPromptSubmit` for a concrete task, (b) the reactive `PreToolUse`
-  bypass-gate advisory, (c) an explicit user-/model-initiated discovery query, and (d) SessionStart
+  bypass-gate advisory (raw tool calls, such as Bash `sf` commands no installed skill owns, never
+  file edits), (c) an explicit user-/model-initiated discovery query, and (d) SessionStart
   project-file signals. Prompt-time matching exists because a model can answer from defaults and
   never make the guarded tool call that used to trigger a recommendation. It is deliberately
   **high-confidence-only**; medium prompt matches stay quiet and remain available to explicit
@@ -41,18 +42,33 @@ Two properties are load-bearing and easy to erode by accident during future edit
   (UserPromptSubmit, SessionStart) and the two solicited ones (discovery, bypass-gate) split along
   this same line by default. A plugin may explicitly retain anchor qualification on
   solicited surfaces with `enforceAnchorsOnAllSurfaces`: see below.
-- **Informational matches and flow candidates are different sets, for discovery and bypass-gate.**
+- **Informational matches and flow candidates are different sets.**
   `discovery-command` and `bypass-gate` deliberately return every high+medium match for
   display/telemetry/ledger purposes — that is the point of the anchor-ungated, solicited-evidence
-  bar above. But the live decision flow those two surfaces open (`_open_plugin_flow`, from
-  `cmd_plugin_match` and the bypass advisory respectively) narrows to the high-band subset when at
-  least one exists, falling back to the full match list only when none are high. Without that
-  narrowing, a prompt that scores one clear high match plus several medium alternatives puts all of
-  them in the flow, so a bare "yes" answering the single plugin actually proposed in prose is
-  declared ambiguous against matches the user was never told were part of the ask (a PR-1696 review
-  finding, since fixed). A named medium match remains selectable regardless: `_select_plugin_flow`'s
-  existing ledger fallback re-derives it from the proposal ledger — written for every match
-  regardless of band — even when it sits outside the flow's narrowed candidate set.
+  bar above. The live decision flow is a narrower set. The **install-consent invariant** governs it:
+  **an install follows only an offer painted to the person (the SessionStart `systemMessage`, the
+  in-project UserPromptSubmit `systemMessage`, the test-drive pointer, or a `/discover plugins <text>` the
+  person typed) or a request that names the plugin.** A bare "yes" can answer only
+  such an offer. Consequences:
+  - The **bypass gate opens no flow.** `permissionDecisionReason` is shown to the model only (`emit()`
+    sets no `systemMessage` on deny), so the person never sees the deny. The deny reason tells the
+    model to ask the person to reply `install <name>`; a bare yes installs nothing.
+  - `cmd_plugin_match` opens a flow only when the person typed `/discover plugins <text>` in the
+    current prompt. `--from-discover` (passed by `commands/discover.md` and
+    `codex-commands/discover.md`) is only the render-mode signal: the model can invoke plugin
+    commands as skills, so the flag proves nothing. The proof is a per-session `discover` marker
+    that only the UserPromptSubmit/UserPromptExpansion hook (`cmd_prompt_dispatch`) writes, from
+    the person's own prompt or the structured `command_name`/`command_args`. It is valid for that
+    turn only: the next hook run that is not the discover plugins command clears it, opening a
+    flow consumes it, and it expires after 300 s. No CLI flag writes it. A model-initiated run (for example
+    `skills/platform-capability-search`) passes no flag and opens no flow. `--surface` only selects scoring and ledger surface; `--surface session-start` opens no flow (SessionStart calls `_open_plugin_flow` directly). Without the marker the run still renders
+    the list and writes the ledger, so `install <name>` works. With it, the flow
+    narrows to the high-band subset when one exists (so a bare "yes" is not ambiguous against
+    matches the person was never told were part of the ask, a PR-1696 review finding) and falls
+    back to every match when none is high, since the person asked and sees the list.
+  - A named match, any band, stays selectable: `_select_plugin_flow`'s ledger fallback re-derives it
+    from the proposal ledger, written for every match regardless of band or surface, so
+    `install <name>` works with no open flow.
 - **Project scoped, except when explicitly asked.** UserPromptSubmit, SessionStart, and the bypass
   gate require `sfdx-project.json` in cwd. The explicit `plugin-match` query remains un-gated because
   invoking it is itself sufficient intent. This keeps a globally installed foundation plugin from
@@ -68,8 +84,10 @@ Two properties are load-bearing and easy to erode by accident during future edit
   the product or its category out of a project is the sufficient-intent signal here — the exact parallel to
   explicit discovery — but the high+anchor bar still governs, so a bare product-cue mention (`salesforce` /
   `crm`) with no strong capability match adds nothing. It is install-only (like SessionStart it never points
-  at an installed plugin's command) and opens the same one decision workflow, so a subsequent sole-candidate
-  `yes` installs through the ordinary accepted-proposal path. This is not a fifth surface: it is the
+  at an installed plugin's command) and opens **no** decision workflow: the recommendation is model-only,
+  so the person never saw the offer and a bare `yes` must not install it (the install-consent invariant
+  above). The catalog match still writes the proposal ledger, so the model asks the person to reply
+  `install <name>`, and that named request installs through the ordinary explicit path. This is not a fifth surface: it is the
   UserPromptSubmit proactive match reached from the getting-started branch, so every evidence-bar knob is
   identical. (The visible getting-started welcome that used to paint this rec is gone — the sole visible
   out-of-project splash is now the scaffold-success paint.)
@@ -113,8 +131,9 @@ Two properties are load-bearing and easy to erode by accident during future edit
   those surfaces already supplies the missing intent. SessionStart remains project-signal driven.
 - **Tool syntax is not user intent.** The reactive gate scores only the bounded prompt captured by
   UserPromptSubmit. If no prompt marker is available, it stays quiet rather than treating a raw
-  command or file path as the task; terms such as `project`, `source`, or `app` otherwise create
-  plausible but false cross-product matches.
+  command or file path as the task (file edits never reach this gate at all); terms such as
+  `project`, `source`, or `app` otherwise create plausible but false cross-product matches. A Bash
+  command that never runs `sf`/`sfdx` is not scored at all.
 - **Only the user's own words are matched.** `UserPromptSubmit` strips host-injected context before
   any decision or score: IDE open-file/selection/diagnostic notices, `<task-notification>`,
   `<system-reminder>`, subagent hand-back (`<agent-message>`) and Claude in Chrome guide
@@ -236,7 +255,7 @@ Two properties are load-bearing and easy to erode by accident during future edit
   values never enter telemetry. Native `userConfig` and environment changes remain unobserved.
 - **One session proposal ledger.** SessionStart, prompt, discovery, and bypass consumers reconcile
   against the same per-session plugin marker. The first surface owns telemetry and incidental
-  paint; later prompt/tool surfaces must not deny, repaint, or count it again. Explicit discovery
+  paint; later prompt/tool surfaces must not deny, repaint, or count it again (the bypass gate drops ledger candidates rather than listing them as repeats). Explicit discovery
   queries may still render because they are solicited. SessionStart project hints run only for
   known fresh-context sources (`startup`, `clear`, and legacy blank payloads); `/clear` deliberately
   repaints because the prior conversation is absent. `resume`, `compact`, and unknown future sources
@@ -280,9 +299,42 @@ cannot seed a later denial from incomplete evidence. SessionStart still uses its
 matching, existing-flow promotion, and the outside-project bridge use eligible intent; non-English
 text is still stored and the Salesforce/CRM cue can still read filtered user words.
 
-The only catalog-to-tool-denial path is `cmd_skills_first_advisory`: no installed owner → captured prompt
+The only catalog-to-tool-denial path is `cmd_skills_first_advisory`, and only for raw tool calls
+(Bash `sf ...`): no installed owner → for Bash, `_invokes_sf_cli` must find `sf`/`sfdx` as a
+command word (the host `if: Bash(sf ...)` filter is best-effort, so a call that never runs the
+CLI returns `continue` with no ledger write or flow) → captured prompt
 plus full-prompt eligibility marker → `_plugin_catalog_match(..., surface="bypass-gate")` →
-first-occurrence high match → `emit(..., decision="deny")`. Medium/repeated matches advise.
+first-occurrence high match → `emit(..., decision="deny")`. First-occurrence medium matches advise
+once, without blocking; candidates already in the session ledger are dropped, and with nothing new the
+hook stays silent.
+`_invokes_sf_cli` reads the command, minus its comments, with the same
+`sf_shim.executed_sf_commands` scanner as the skills-first match, so both tiers agree on what is an
+`sf` call: wrappers and their options (`env -u X`, `sudo -u u`, `timeout`, `watch`) are followed, and
+a mention in quotes, a comment or a heredoc body is not a call. Comments are dropped first because
+that scanner reads comment text as words (`echo ready # example; sf org list` would look like a
+call). The comment scan keeps a stack of quote contexts, because a `$(...)` or backtick pair, or a
+`${...}`, inside double quotes has its own quotes: without that, `echo "$(printf "a #")"; sf org list`
+would read the inner quotes as closing the outer pair, take the `#` for a comment, and drop a real
+call. A `#` inside `${...}` or `$'...'` is literal for the same reason. A backtick comment ends at the
+closing backtick, as in bash. An unquoted heredoc is the one place the scan can hide a real call
+(bash runs `$(...)` and backticks in its body), so when one is present each later line is read on its
+own, with `#` kept as data: `# $(sf org list)` in a body still runs the CLI. That can over-match a
+literal `sf ...` line, which only restores the catalog check the guard would skip; a missed call
+would drop a proposal. The shared scanner cannot read `$'...\'...'`, so a call after one is missed
+here as in skills-first.
+The PowerShell tool's hook has no `if:` filter, so a PowerShell call with no installed-skill match
+reaches the catalog check only when `sf_shim.powershell_sf_commands` finds an `sf` call in it, the
+same best-effort scanner its skills-first match uses. The Bash `if: Bash(sfdx *)` and
+`if: Bash(sf force:*)` filters, added so legacy-spelled writes reach the skills-first match, also
+send a legacy call that no skill owns (`sfdx force:org:list`) to the catalog check, the same way an
+unowned call under an existing filter (`sf data export tree`) already reached it.
+Unowned file edits (`Edit`, `Write`, `MultiEdit`, `apply_patch`; `_CATALOG_GATE_SKIPPED_EDIT_TOOLS`)
+skip the catalog check entirely: no scoring, no ledger write, no flow. A note or other file the
+user asked to edit says nothing about the earlier prompt's install need, so a deny there was
+unrelated and blocking; an advisory instead would still write the ledger and open a flow,
+spending the one real stop a later raw `sf project deploy` should get. UserPromptSubmit already
+scores the prompt. Path-owned edits (`.cls`/`.trigger` nudges, manifest denies, `-meta.xml`
+nudges) come from the installed-skill match and are unchanged.
 Other catalog consumers (SessionStart hints, UserPromptSubmit, flow promotion, explicit
 `cmd_plugin_match`) render/open proposals, never deny a tool call. The shared matcher guard and
 the pre-truncation marker close both direct and ledger-mediated multilingual paths. Installed

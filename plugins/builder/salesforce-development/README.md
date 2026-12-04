@@ -88,7 +88,7 @@ Once you're all set up, use natural language to describe what you want to do; th
 
   Codex saves this user-wide preference in `~/.sf/salesforce-development/headless-360.json`, outside the plugin cache, so it survives plugin updates and applies to both CLI and desktop. All four Codex MCP servers start in the selected chat's project directory, rather than the plugin cache or the desktop app's launch directory. The installed plugin's location is found from the active Codex plugin cache, with a copy recorded in `~/.sf/salesforce-development/codex-plugin-root.json` as a fallback, so a plugin update needs no setup again. If the plugin cannot be located, start a new Codex session in your project; if that repeats, reinstall the plugin. Ask to disable H360 to save `false`; neither action changes an org. Advanced users can still override the opt-in with `SF_HEADLESS_360_ENABLED=enabled|disabled`, which takes precedence over the saved setting. The launcher filters empty and relative PATH entries before locating Node and starting child processes. It honors Node on the remaining PATH first. On Windows it then checks `%NVM_SYMLINK%`, `%LOCALAPPDATA%\Volta\bin`, and `%ProgramFiles%\nodejs` when the corresponding environment variable is an absolute path. On Unix it then checks `~/.local/bin`, `~/.volta/bin`, `~/.asdf/shims`, `~/.local/share/mise/shims`, nvm (`$NVM_BIN`, else the highest `~/.nvm/versions/node/*/bin` that contains a `node` executable), `/opt/homebrew/bin`, and `/usr/local/bin`. Node must be installed; it does not download a runtime or source shell profiles. Other version-manager locations may still require PATH configuration.
 - **MCP servers** — `salesforce-metadata-experts` (metadata guidance), `salesforce-metadata-grounding` (finds metadata by meaning through Salesforce Catalog; available in orgs where Catalog is provisioned. `status` and setup report it as an optional row that warns when it is not connected, without blocking), `salesforce-headless-360` (the optional Salesforce-hosted Headless 360 server: org state, Setup settings, and feature access that no CLI command reads; disabled by default. `status` and setup report H360 separately, recommend enabling it for live Setup answers, and probe only when local opt-in is known enabled. Cached health is labeled; endpoint reachability does not prove host tool exposure. See `platform-headless-360-integrate`), and `salesforce-lsp`, a local host that lazily spawns the **Apex** and **SOQL** language servers and exposes their semantic capabilities as MCP tools. See the `platform-lsp-integrate` skill for the tool contract.
-- **Hooks** — org-context detection on session start; a production deploy-safety gate and an Apex pre-deploy diagnostics gate on `sf project deploy`; and skills-first checks that block four raw `sf` operations until their owning skill runs (downgrade with `SF_PLUGIN_SKILLS_FIRST` or the Skills-first enforcement plugin option) and advise on other raw edits; when no installed skill matches, they also propose an uninstalled plugin whose curated description does.
+- **Hooks** — org-context detection on session start; a production deploy-safety gate and an Apex pre-deploy diagnostics gate on `sf project deploy`; and skills-first checks, in the Bash and PowerShell tools, that block raw `sf` data writes, anonymous Apex, Apex test runs, metadata retrieves and manifest generation until their owning skill runs (downgrade with `SF_PLUGIN_SKILLS_FIRST` or the Skills-first enforcement plugin option) and advise on other raw edits; when no installed skill matches, they also propose an uninstalled plugin whose curated description does.
 
 In Claude Code, your progress through **Connect → Project → Build → Test → Deploy → Observe** is tracked from real, successful actions in your project — never assumed. Run `/salesforce-development:discover journey inspect` to review it, or `journey reset` to clear it.
 
@@ -155,9 +155,36 @@ the `$` skill list. Messages generated on Codex use this wording instead of
 - Read-only `sf` probes (version, plugin list, org list and display, target-org lookup) run with
   `SF_DISABLE_LOG_FILE=true`, so a sandbox that blocks writes to `~/.sf` no longer makes the CLI,
   Code Analyzer or the default org look missing.
-- The Codex shell sandbox blocks writes to `~/.sf` and `~/.sfdx`. Commands that write there, such as
-  `sf org login` and `sf config set`, need those absolute paths (for example `/Users/you/.sf`) in the
-  `sandbox_workspace_write` `writable_roots` setting, or an approved escalation.
+- Codex's default sandbox (read-only, or workspace-write once a project is trusted) blocks writes
+  outside the workspace and turns the network off, for every Codex user. Any `sf` command the agent
+  runs then fails with `EPERM: operation not permitted ... ~/.sf/sf-<date>.log` (or `.sfdx`), or with
+  a network error such as `ENOTFOUND` or `getaddrinfo`. Search for those strings if you see them.
+  The plugin cannot request permissions itself, so add a permissions profile to
+  `~/.codex/config.toml` (Codex accepts `~/` paths, so nothing to edit):
+
+  ```toml
+  default_permissions = "salesforce-dev"   # top-level key: keep it above any [table]
+
+  [permissions.salesforce-dev]
+  extends = ":workspace"
+
+  [permissions.salesforce-dev.network]
+  enabled = true
+
+  [permissions.salesforce-dev.filesystem]
+  "~/.sf" = "write"
+  "~/.sfdx" = "write"
+  ```
+
+  Restart Codex, then check with `codex sandbox -P salesforce-dev -- sf org display`.
+  Codex ignores `sandbox_workspace_write` once a permissions profile is the default, so any
+  old `writable_roots` or `network_access` settings stop applying; move them into the profile
+  instead, and do not set `sandbox_mode` alongside it. A profile managed by your administrator
+  (`requirements.toml`) can override or forbid custom profiles; ask your admin in that case.
+  Alternatively, run `sf-context codex-sandbox plan` (through the setup workflow) to preview the
+  change, and `apply --yes` to write it after you confirm. It backs up the file and refuses when a
+  conflicting setting exists.
+- The in-session hint that names the sandbox when an `sf` command is blocked comes from the plugin's Codex hooks, which run only after you trust them (review and trust them through Codex `/hooks`). Without hook trust the agent sees only the raw error, such as `EPERM`.
 - Start `codex` inside the Salesforce DX project (the directory with `sfdx-project.json`), with a
   local `target-org` set for that project.
 - If the `source-command-*` skills are missing, the plugin cache is stale or Codex is older than
@@ -201,7 +228,7 @@ No default `--no-daemon` workaround or H360 re-enable is needed after an update.
 |---|---|
 | `SF_TARGET_ORG` / `SFDX_TARGET_ORG` | The org the MCP servers and the deploy gate use. When both are set they must agree. Unset, the MCP launcher uses the project's own `.sf/config.json` `target-org` (or `.sfdx/sfdx-config.json` `defaultusername`) (`.sf/config.json` wins when both name an org) and refuses to start when there is none; run `sf config set target-org <alias>` in the project or set the variable in the MCP server's environment. |
 | `SF_PLUGIN_UI_MODE` | `full`, `plain` or `off`; selects the presentation mode ahead of the other settings. Safety and routing guidance stay active when it is `off`. |
-| `SF_PLUGIN_SKILLS_FIRST` | `enforce` (default), `advisory` or `off`. Overrides the Skills-first enforcement plugin option. `advisory` warns instead of blocking a raw `sf data query`, `sf project retrieve`, `sf apex run test` or `sf project generate manifest`; `off` also silences the other skills-first advisories. Deploy safety gates are unchanged. |
+| `SF_PLUGIN_SKILLS_FIRST` | `enforce` (default), `advisory` or `off`. Overrides the Skills-first enforcement plugin option. `advisory` warns instead of blocking a raw `sf data create`/`update`/`delete`/`upsert`/`import`, `sf apex run`, `sf apex run test`, `sf project retrieve` or `sf project generate manifest` (a raw `sf data query` only ever gets the advisory); `off` also silences the other skills-first advisories. Deploy safety gates are unchanged. |
 | `SF_AGENT_CLIENT` | Set to `codex` on plugin runtime commands run from the shell (for example `scripts/sf-context feedback-record <1-5>`) so they use the Codex session identity. |
 | `SF_DISABLE_TELEMETRY` | Set to `true` to disable telemetry for both the plugin and Salesforce CLI. |
 | `DO_NOT_TRACK` | Set to `true` to disable plugin telemetry only. This variable does not control Salesforce CLI telemetry. |
