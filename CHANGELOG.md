@@ -1,3 +1,7 @@
+## [1.73.2](https://github.com/forcedotcom/sf-skills/compare/1.73.1...1.73.2) (2026-12-04)
+
+
+
 ## [1.73.1](https://github.com/forcedotcom/sf-skills/compare/1.73.0...1.73.1) (2026-12-04)
 
 
