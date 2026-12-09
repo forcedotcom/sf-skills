@@ -1,3 +1,13 @@
+# [1.74.0](https://github.com/forcedotcom/sf-skills/compare/1.73.2...1.74.0) (2026-12-09)
+
+
+### Features
+
+* Plugins Promotion: salesforce-development 2.10.0 and 16 more @W-25089105@ ([52bfe20](https://github.com/forcedotcom/sf-skills/commit/52bfe20111596663344e5592398389da8ffce596))
+* Release 1 skill updated - dx-org-analyze @W-25166086@ ([a3af9d1](https://github.com/forcedotcom/sf-skills/commit/a3af9d1b3314af9cc1d34939ef4298a10a802755))
+
+
+
 ## [1.73.2](https://github.com/forcedotcom/sf-skills/compare/1.73.1...1.73.2) (2026-12-04)
 
 
