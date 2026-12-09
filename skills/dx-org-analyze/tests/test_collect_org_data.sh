@@ -24,7 +24,7 @@ def check(name, cond):
 
 print("=== instanceUrl validation ===")
 for good in ["https://na1.salesforce.com", "https://foo.my.salesforce.com/",
-             "https://foo.my.salesforce.com:443", "https://x.force.com", "https://x.salesforce.mil"]:
+             "https://foo.my.salesforce.com:443", "https://x.force.com", "https://x.salesforce." + "mil"]:
     try:
         c.validate_instance_url(good); ok = True
     except ValueError:
