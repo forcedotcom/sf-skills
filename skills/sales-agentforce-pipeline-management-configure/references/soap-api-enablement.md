@@ -316,7 +316,6 @@ curl -s "${INSTANCE_URL}/services/Soap/m/62.0" \
 
 **Metadata Type:** `OpportunitySettings`  
 **API Version:** 62.0+  
-**Prerequisite:** Opportunity Splitting must be disabled  
 **Verification:** `SELECT count() FROM OpportunityTeamMember` succeeds  
 **Last resort UI:** Setup → Feature Settings → Sales → Opportunities → Opportunity Team Settings → Enable Team Selling
 
@@ -347,31 +346,7 @@ sf data query -q "SELECT count() FROM OpportunityTeamMember" --target-org $ORG_A
 # Expected: Total number of records (not "sObject type not supported")
 ```
 
-**If error "Cannot enable both Opportunity Teams and Opportunity Splits":**
-```bash
-# Disable Opportunity Splitting first
-curl -s "${INSTANCE_URL}/services/Soap/m/62.0" \
-  -H "Content-Type: text/xml; charset=UTF-8" \
-  -H "SOAPAction: update" \
-  -d "<?xml version='1.0' encoding='utf-8'?>
-<soapenv:Envelope xmlns:soapenv='http://schemas.xmlsoap.org/soap/envelope/' xmlns:met='http://soap.sforce.com/2006/04/metadata'>
-  <soapenv:Header>
-    <met:SessionHeader>
-      <met:sessionId>${ACCESS_TOKEN}</met:sessionId>
-    </met:SessionHeader>
-  </soapenv:Header>
-  <soapenv:Body>
-    <met:updateMetadata>
-      <met:metadata xsi:type='met:OpportunitySettings' xmlns:xsi='http://www.w3.org/2001/XMLSchema-instance'>
-        <met:fullName>Opportunity</met:fullName>
-        <met:enableOpportunitySplit>false</met:enableOpportunitySplit>
-      </met:metadata>
-    </met:updateMetadata>
-  </soapenv:Body>
-</soapenv:Envelope>" | xmllint --format - 2>/dev/null | grep -E "(success|message)"
-
-# Then retry enabling Opportunity Team Selling
-```
+**Opportunity Splits:** not a blocker for this step. Splits need Team Selling turned on first, and `OpportunitySettings` has no splits field, so leave splits alone here. They are managed in Setup → Opportunity Splits Settings.
 
 ---
 
@@ -514,8 +489,7 @@ If CLI deploy reports success but verification shows the setting is still disabl
 If SOAP API returns `<success>true</success>` but setting doesn't change:
 1. Check for missing prerequisites (e.g., license, edition)
 2. Verify user has correct permissions
-3. Check for conflicting settings (e.g., Opportunity Splitting vs Team Selling)
-4. Look for error messages in SOAP response beyond `<success>` tag
+3. Look for error messages in SOAP response beyond `<success>` tag
 
 ---
 
