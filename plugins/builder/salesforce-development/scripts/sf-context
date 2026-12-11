@@ -5,10 +5,11 @@
 
 set -e
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/find-python.sh"
 
-if ! command -v python3 &> /dev/null; then
+if ! find_python; then
   echo "sf-context: python3 not found on PATH — required by the salesforce-development plugin (see README Requirements)" >&2
   exit 1
 fi
 
-exec python3 "$DIR/sf_context.py" "$@"
+exec "${PYTHON_CMD[@]}" "$DIR/sf_context.py" "$@"

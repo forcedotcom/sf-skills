@@ -8,6 +8,7 @@
 # (off|warn|block, default warn). See docs/lsp-integration.md and issue #48.
 set -e
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/../scripts/find-python.sh"
 export CLAUDE_PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$DIR/.." && pwd)}"
 
 # Self-gate on the command before paying a Node cold-start. Some Claude Code builds
@@ -26,12 +27,12 @@ export CLAUDE_PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$DIR/.." && pwd)}"
 # that only costs a cold-start and the precheck itself fails open, so full command-
 # position parsing isn't worth porting into this thin wrapper.)
 INPUT="$(cat 2>/dev/null || true)"
-if ! command -v python3 &> /dev/null; then
+if ! find_python; then
   echo "lsp-precheck: python3 not found on PATH — skipping deploy self-gate check and diagnostics, failing open (see README Requirements)" >&2
   echo '{"continue": true}'
   exit 0
 fi
-IS_DEPLOY=$(printf '%s' "$INPUT" | python3 -c "
+IS_DEPLOY=$(printf '%s' "$INPUT" | "${PYTHON_CMD[@]}" -c "
 import json, re, sys
 try:
     cmd = json.load(sys.stdin).get('tool_input', {}).get('command', '')
