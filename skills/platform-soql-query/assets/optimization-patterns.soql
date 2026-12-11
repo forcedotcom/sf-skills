@@ -47,7 +47,7 @@ OR Phone = '555-1234'
 -- • Name (standard Name field)
 -- • OwnerId
 -- • CreatedDate
--- • LastModifiedDate
+-- • SystemModstamp (LastModifiedDate is not indexed)
 -- • RecordTypeId
 -- • External ID fields (custom)
 -- • Master-Detail relationship fields

@@ -5,9 +5,8 @@ Post-Tool Validation Hook for platform-soql-query skill.
 This hook runs AFTER Write or Edit tool completes and provides validation
 feedback for SOQL files (*.soql).
 
-Integrates:
-1. Static SOQL validation (syntax, best practices)
-2. Live Query Plan Analysis (if org connected)
+Runs static SOQL validation (syntax, best practices). It does not connect
+to an org; for a live query plan see references/cli-commands.md.
 
 Hook Input (stdin): JSON with tool_input and tool_response
 Hook Output (stdout): JSON with optional output message
@@ -18,21 +17,93 @@ This hook is ADVISORY - it provides feedback but does not block operations.
 import sys
 import os
 import json
+import re
 
-# Add script directory to path for imports
-SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, SCRIPT_DIR)
+# Fields indexed by default on every object that has them. LastModifiedDate
+# is not in this list; SystemModstamp is the indexed audit timestamp.
+# Source: Apex Developer Guide, "Working with Very Large SOQL Queries".
+INDEXED_FIELDS = ['Id', 'Name', 'OwnerId', 'CreatedDate', 'SystemModstamp', 'RecordTypeId']
 
-# Find shared modules (../../shared relative to platform-soql-query)
-PLUGIN_ROOT = os.path.dirname(os.path.dirname(SCRIPT_DIR))  # platform-soql-query/
-SKILLS_ROOT = os.path.dirname(PLUGIN_ROOT)  # sf-skills/
-SHARED_DIR = os.path.join(SKILLS_ROOT, "shared")
-sys.path.insert(0, SHARED_DIR)
+_ID_CHECKSUM_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ012345'
+_ID_CANDIDATE = re.compile(r'[a-zA-Z0-9]{15}(?:[a-zA-Z0-9]{3})?')
+
+
+def split_soql(content: str) -> tuple:
+    """
+    Separate SOQL text into code and string literals.
+
+    Comments (--, // and /* */) are dropped and each single-quoted literal is
+    replaced by '' in the returned code, so checks on the code never see
+    comment markers, brackets, keywords or operators that sit inside a
+    string. A backslash escapes the next character inside a literal.
+
+    Returns:
+        (code, literals) where literals holds the raw text of each literal
+    """
+    code = []
+    literals = []
+    i = 0
+    n = len(content)
+    while i < n:
+        ch = content[i]
+        nxt = content[i + 1] if i + 1 < n else ''
+        if ch == "'":
+            j = i + 1
+            value = []
+            while j < n and content[j] != "'":
+                if content[j] == '\\' and j + 1 < n:
+                    value.append(content[j:j + 2])
+                    j += 2
+                    continue
+                value.append(content[j])
+                j += 1
+            literals.append(''.join(value))
+            code.append("''")
+            i = j + 1
+        elif (ch == '-' and nxt == '-') or (ch == '/' and nxt == '/'):
+            end = content.find('\n', i)
+            i = n if end == -1 else end
+        elif ch == '/' and nxt == '*':
+            end = content.find('*/', i + 2)
+            code.append(' ')
+            i = n if end == -1 else end + 2
+        else:
+            code.append(ch)
+            i += 1
+    return ''.join(code), literals
+
+
+def looks_like_record_id(value: str) -> bool:
+    """
+    True when a string literal has the shape of a Salesforce record ID.
+
+    IDs are base-62 and 15 or 18 characters long. To avoid flagging ordinary
+    words of the same length (for example 'Telecommunications'):
+    - the value must contain at least one digit (record IDs in practice do,
+      for example in the key prefix or record number; words do not), and
+    - an 18-character value must end with the 3-character suffix that
+      encodes the capitalization of its first 15 characters.
+
+    This is a heuristic: a 15-character alphanumeric value with a digit,
+    such as a product code, is still reported.
+    """
+    if not _ID_CANDIDATE.fullmatch(value) or not any(c.isdigit() for c in value):
+        return False
+    if len(value) == 15:
+        return True
+    suffix = ''
+    for start in range(0, 15, 5):
+        bits = 0
+        for offset, char in enumerate(value[start:start + 5]):
+            if 'A' <= char <= 'Z':
+                bits |= 1 << offset
+        suffix += _ID_CHECKSUM_CHARS[bits]
+    return value[15:] == suffix
 
 
 def validate_soql_file(file_path: str) -> dict:
     """
-    Validate a .soql file with static analysis and live query plan.
+    Validate a .soql file with static analysis.
 
     Args:
         file_path: Path to .soql file
@@ -61,43 +132,7 @@ def validate_soql_file(file_path: str) -> dict:
         recommendations.extend(static_result.get('recommendations', []))
 
         # ═══════════════════════════════════════════════════════════════════
-        # PHASE 2: Live Query Plan Analysis (if org connected)
-        # ═══════════════════════════════════════════════════════════════════
-        live_result = None
-        org_name = None
-
-        try:
-            from code_analyzer.live_query_plan import LiveQueryPlanAnalyzer
-
-            analyzer = LiveQueryPlanAnalyzer()
-            if analyzer.is_org_available():
-                org_name = analyzer.get_target_org()
-                live_result = analyzer.analyze(content)
-
-                if live_result.success:
-                    # Add live plan insights as issues/recommendations
-                    if not live_result.is_selective:
-                        issues.append({
-                            'severity': 'WARNING',
-                            'message': f'Non-selective query (cost: {live_result.relative_cost:.1f})',
-                            'source': 'LivePlan'
-                        })
-
-                    # Add notes as recommendations
-                    for note in live_result.notes:
-                        recommendations.append(str(note))
-
-                    # Get optimization suggestions
-                    suggestions = analyzer.get_optimization_suggestions(live_result)
-                    recommendations.extend(suggestions)
-
-        except ImportError:
-            pass  # Live analysis not available
-        except Exception as e:
-            pass  # Don't fail on live analysis errors
-
-        # ═══════════════════════════════════════════════════════════════════
-        # PHASE 3: Format Output
+        # PHASE 2: Format Output
         # ═══════════════════════════════════════════════════════════════════
         output_parts.append("")
         output_parts.append(f"🔍 SOQL Validation: {file_name}")
@@ -116,30 +151,6 @@ def validate_soql_file(file_path: str) -> dict:
 
         if static_result.get('has_hardcoded_ids'):
             output_parts.append("⚠️ Contains hardcoded IDs")
-
-        # Live Query Plan section
-        output_parts.append("")
-        if live_result and live_result.success:
-            output_parts.append(f"🌐 Live Query Plan Analysis")
-            output_parts.append(f"   Org: {org_name}")
-            output_parts.append(f"   {live_result.icon} Selective: {live_result.is_selective}")
-            output_parts.append(f"   📊 Relative Cost: {live_result.relative_cost:.2f} ({live_result.selectivity_rating})")
-            output_parts.append(f"   📈 Operation: {live_result.leading_operation}")
-
-            if live_result.cardinality > 0:
-                output_parts.append(f"   📋 Cardinality: {live_result.cardinality:,} / {live_result.sobject_cardinality:,}")
-
-            if live_result.notes:
-                output_parts.append("")
-                output_parts.append("   📝 Query Plan Notes:")
-                for note in live_result.notes[:3]:
-                    output_parts.append(f"      • {str(note)[:70]}")
-        elif org_name is None:
-            output_parts.append("🌐 Live Query Plan: No org connected")
-            output_parts.append("   Run 'sf org login web' to enable live analysis")
-        elif live_result and not live_result.success:
-            output_parts.append(f"🌐 Live Query Plan: Error")
-            output_parts.append(f"   {live_result.error[:60]}")
 
         # Issues
         if issues:
@@ -186,8 +197,6 @@ def validate_soql_static(content: str) -> dict:
     Returns:
         dict with validation flags and issues
     """
-    import re
-
     result = {
         'is_valid': True,
         'has_where_clause': False,
@@ -199,32 +208,26 @@ def validate_soql_static(content: str) -> dict:
         'recommendations': []
     }
 
-    # Remove comments
-    clean = re.sub(r'--.*$', '', content, flags=re.MULTILINE)
-    clean = re.sub(r'//.*$', '', clean, flags=re.MULTILINE)
-    clean = re.sub(r'/\*[\s\S]*?\*/', '', clean)
+    # Remove comments and blank out string literals
+    clean, literals = split_soql(content)
 
     # Check for WHERE clause
     result['has_where_clause'] = bool(re.search(r'\bWHERE\b', clean, re.IGNORECASE))
 
     # Check for LIMIT
-    result['has_limit'] = bool(re.search(r'\bLIMIT\s+\d+', clean, re.IGNORECASE))
+    result['has_limit'] = bool(re.search(r'\bLIMIT\s+(?:\d+|:\s*\w+)', clean, re.IGNORECASE))
 
     # Check for ORDER BY
     result['has_order_by'] = bool(re.search(r'\bORDER\s+BY\b', clean, re.IGNORECASE))
 
-    # Check for hardcoded IDs (15 or 18 char alphanumeric in quotes)
-    result['has_hardcoded_ids'] = bool(
-        re.search(r"'[a-zA-Z0-9]{15}'", clean) or
-        re.search(r"'[a-zA-Z0-9]{18}'", clean)
-    )
+    # Check for hardcoded IDs in string literals
+    result['has_hardcoded_ids'] = any(looks_like_record_id(value) for value in literals)
 
     # Check for indexed fields in WHERE
-    indexed_fields = ['Id', 'Name', 'OwnerId', 'CreatedDate', 'LastModifiedDate', 'RecordTypeId']
     where_match = re.search(r'\bWHERE\b(.*?)(?:\bORDER\b|\bGROUP\b|\bLIMIT\b|$)', clean, re.IGNORECASE | re.DOTALL)
     if where_match:
         where_clause = where_match.group(1)
-        for field in indexed_fields:
+        for field in INDEXED_FIELDS:
             if re.search(rf'\b{field}\b', where_clause, re.IGNORECASE):
                 result['uses_indexed_fields'] = True
                 break
