@@ -1,7 +1,8 @@
 # Authoring a DataMaskPolicy
 
-`DataMaskPolicy` is a **thin Metadata API shell**. Only three elements serialize into its
-metadata — `<label>`, `<description>`, `<runOnRefresh>`. Object and field membership is **NOT**
+`DataMaskPolicy` is a **thin Metadata API shell**. Only five elements serialize into its
+metadata — `<label>`, `<description>`, `<runOnRefresh>`, `<policyType>` and the optional `<locale>` (see
+"Setting the masking locale"). Object and field membership is **NOT**
 part of the Metadata API shape (`DataMaskPolicy` has `childXmlNames: []` — there is no inline
 `<policyObjects>` / `<policyFields>`). Membership lives in two separate **Tooling API** entities,
 `DataMaskPolicyObject` and `DataMaskPolicyField`, which you insert as rows.
@@ -28,9 +29,9 @@ If a policy already targets the object/fields you need, use its `Id` and skip au
 
 ## Step 1 — Metadata-deploy the thin shell
 
-The `.dataMaskPolicy` metadata file carries ONLY these three elements. `<masterLabel>`,
-`<developerName>`, `<sampleSize>`, and any membership element are **rejected** — they are not part
-of the type. (There is **no `sampleSize` field anywhere** on `DataMaskPolicy` — to mask only a
+The `.dataMaskPolicy` metadata file carries ONLY `<label>`, `<description>`, `<runOnRefresh>`, `<policyType>`
+and the optional `<locale>`. `<masterLabel>`, `<developerName>`, `<sampleSize>`, and any membership element
+are **rejected** — they are not part of the type. (There is **no `sampleSize` field anywhere** on `DataMaskPolicy` — to mask only a
 subset of records, use the row filter on `DataMaskPolicyObject`; see "Masking only a subset" below.)
 
 ```xml
@@ -39,8 +40,12 @@ subset of records, use the row filter on `DataMaskPolicyObject`; see "Masking on
     <label>Contact PII Mask</label>
     <description>Masks core Contact PII in sandbox.</description>
     <runOnRefresh>false</runOnRefresh>
+    <policyType>dataMask</policyType>
 </DataMaskPolicy>
 ```
+
+`<policyType>` is required: an org that enforces it rejects the deploy with *"Required field is
+missing: policyType"*. Use `dataMask` to mask data (`generate` is the other value).
 
 Deploy it in **mdapi (metadata) format** with a `package.xml`. `DataMaskPolicy` has **no
 source-format SDR registry entry**, so a `--source-dir` deploy fails with *"Could not infer a
@@ -54,9 +59,11 @@ a `package.xml`:
         <members>Contact_PII_Mask</members>
         <name>DataMaskPolicy</name>
     </types>
-    <version>67.0</version>
+    <version>68.0</version>
 </Package>
 ```
+
+Use API version 68.0 or later.
 
 ```bash
 sf project deploy start --metadata-dir <mdapi-dir> --target-org <alias>
@@ -187,6 +194,49 @@ Match the `MaskValue` to the field's semantics — do **not** apply one blanket 
 | MailingCountry | `library` | `country` |
 
 Do not mask system fields (`Id`, `CreatedDate`, `OwnerId`, etc.).
+
+## Setting the masking locale
+
+A policy carries an optional masking **locale** (`DataMaskPolicy.Locale`) that tells the mask engine
+which language to generate replacement values in. Leave it alone unless the user asks for a
+non-English locale; the default is `en_US`.
+
+- **How to set it.** Add `<locale>` to the Step 1 shell, next to `<runOnRefresh>`:
+  ```xml
+  <DataMaskPolicy xmlns="http://soap.sforce.com/2006/04/metadata">
+      <label>Contact PII Mask</label>
+      <description>Masks core Contact PII in sandbox.</description>
+      <runOnRefresh>false</runOnRefresh>
+      <policyType>dataMask</policyType>
+      <locale>fr_FR</locale>
+  </DataMaskPolicy>
+  ```
+  For a policy that already exists, redeploy the same member with `<locale>` set. Retrieve it first
+  and resend its current `<label>`, `<description>`, `<runOnRefresh>` and `<policyType>` so the redeploy
+  does not overwrite them. The retrieved file carries the stored `<locale>`. An update that omits
+  `<locale>` keeps the stored value, so resend it only to change it.
+- **Allowed values** are the `DataMaskLocale` API values: `en_US` (default), `bg_BG`, `zh_CN`, `zh_TW`,
+  `hr_HR`, `cs_CZ`, `da_DK`, `nl_NL`, `en_AU`, `en_CA`, `en_GB`, `et_EE`, `fi_FI`, `fr_FR`, `de_DE`,
+  `el_GR`, `hi_IN`, `hu_HU`, `it_IT`, `ja_JP`, `ko_KR`, `lv_LV`, `lt_LT`, `ne_NP`, `no_NO`, `fa_IR`,
+  `pl_PL`, `pt_BR`, `pt_PT`, `ro_RO`, `ru_RU`, `sl_SI`, `es_MX`, `es_ES`, `sv_SE`, `th_TH`, `tr_TR`,
+  `uk_UA`. Match the user's request to exactly one of them yourself; ask when it is ambiguous (for
+  example "Spanish" is `es_ES` or `es_MX`, "Chinese" is `zh_CN` or `zh_TW`, "Portuguese" is `pt_BR` or
+  `pt_PT`). Do not guess. A value outside the list fails the deploy with *"'<value>' is not a valid
+  value for the enum 'DataMaskLocale'"* and leaves the stored locale unchanged.
+- **It can be switched off for an org.** Masking locale is enabled on the server, not by a setting in
+  the org. When it is not enabled for the org, create and update both store `en_US` and ignore what
+  was sent, with no error. That includes an update that omits `<locale>`, which resets a policy that
+  had another locale to `en_US`. There is no reliable way to read the state first, so set the
+  locale and verify.
+- **Verify after writing**, because a switched-off locale is silent:
+  ```bash
+  sf data query --use-tooling-api --target-org <alias> \
+    --query "SELECT Id, Locale FROM DataMaskPolicy WHERE Id = '<policyId>'"
+  ```
+  If `Locale` is not the value you sent, say so in the report instead of reporting success, and name
+  the likely cause: masking locale is not enabled for the org, so `Locale` reads back `en_US`. Tell
+  the user it is enabled on the server and cannot be changed from the org or by this skill; the Data
+  Mask team can say whether it is enabled for the org. Do not redeploy in a loop.
 
 ## Editing membership
 

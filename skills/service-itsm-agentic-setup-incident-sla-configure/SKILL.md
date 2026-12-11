@@ -22,7 +22,7 @@ allowed-tools: |
 # Configuring Incident SLA (End-to-End)
 
 **First action, before any question to the user:** read the IT Service Enablement gate (Phase 1a) with
-`dispatch_readonly` on `GET /services/data/v68.0/connect/setup/discovery/feature/service-cloud-itsm-setup/status`
+`dispatch_readonly` on `GET /services/data/v{version}/connect/setup/discovery/feature/service-cloud-itsm-setup/status`
 (the single-feature route; never the all-features list, which can report features as ENABLED). Ask nothing else until it is `ENABLED`.
 
 Configures a complete **Incident SLA pipeline** for Service Cloud ITSM — the chain deriving an
@@ -112,12 +112,12 @@ before executing.** Phase index and their non-negotiable gates:
   org, unwritten since; a user statement is never cache-eligible.
 - **Phase 1a — IT Service Management gate** (`service-cloud-itsm-setup`). Exact `ENABLED` continues.
   Exact `NOT_ENABLED` with no blocked reasons → delegate to the `IncidentMgmt` SOR and have it run its `confirm-itsm-enable` step. That step asks the user one
-  Yes/No question that starts "In the org" and names the features that are off (a No halts). Do not ask it yourself or add anything to its question and do not say the
+  Yes/No question that starts "In the org" and names the features that are off (on No, say only the owning step's one sentence and stop). Do not ask it yourself or add anything to its question and do not say the
   user already confirmed. Continue only when a re-read shows exact `ENABLED`. Missing,
   error, blocked, or any other status halts and points to Setup.
 - **Phase 1b — Incident Management gate** (`service-cloud-itsm-incident`). Exact `ENABLED` continues; `NOT_AVAILABLE` → HALT; exact
   `NOT_ENABLED` with no blocked reasons → delegate to the `IncidentMgmt` SOR (MCP steps, never `Skill`), whose `confirm-itsm-enable` step asks the Yes/No
-  question (a No halts). Do not ask it yourself or add anything to its question and do not say the user already confirmed. Verify exact `ENABLED`.
+  question (on No, say only the owning step's one sentence and stop). Do not ask it yourself or add anything to its question and do not say the user already confirmed. Verify exact `ENABLED`.
 - **Phase 1c — SLA Management gate.** SLA Management **and** the permanent SLA Versioning switch — two
   writes; delegate to `itsm-shakti/SLASettings`. Read both flags first. If either is off, ask with
   `AskUserQuestion` before ANY write, as two separate questions: **Q1** “SLA Management for IT Service

@@ -2,7 +2,7 @@
 name: service-de-channel-create
 description: "**INTERNAL USE ONLY — invoked by `service-de-headless-channel-configure`.** Insert an Enhanced messaging `MessagingChannel` (plus child `MessagingChannelUsage` as a free side-effect) of any type — WhatsApp, LINE, Apple Business Chat, Facebook, or SMS. Given a `{MESSAGE_TYPE}` and its inputs, runs the shared preflight → Connect-insert → verify flow, branching only where a type differs. Uses `POST /services/data/v{V}/connect/livemessage/channels` — no Aura session, no shell-stored token. **Invoke `service-de-headless-channel-configure` instead** — it handles insert → route → activate in one flow; replaces the four former per-type creation skills."
 metadata:
-  version: "1.0"
+  version: "1.1"
   minApiVersion: "67.0"
   domains: ["Service"]
   cliTools:
@@ -60,7 +60,7 @@ All types return the **same envelope shape**, so callers don't branch on type af
 | `{MESSAGE_TYPE}` | Platform key (`messagingPlatformKey`) | Prerequisite (caller supplies) | Body extras | Ref |
 | --- | --- | --- | --- | --- |
 | `WhatsApp` | Phone Number ID | `service-de-waba-integrate` (run in Stage 2-3) | `externalAccountId`, `isoCountryCode` | `whatsapp.md` |
-| `Line` | LINE channel id | LINE id + secret + token (LINE Developers Console) | `authDetails.{client_secret,access_token}` | `line.md` |
+| `Line` | LINE channel id | LINE id + a local credentials file holding the secret + token (LINE Developers Console) | `authDetails.{client_secret,access_token}`, read from the file | `line.md` |
 | `AppleBusinessChat` | Apple BC Account ID (GUID) | Apple BC Account ID (register.apple.com/business-chat) | *(none — empty config)* | `apple.md` |
 | `Facebook` | Facebook Page ID | *OAuth handled internally* | `authDetails: {}` (OAuth-derived) | `facebook.md` |
 | `Text` | Phone number / short code | number already provisioned (caller supplies) | `smsProvider` (key required, value may be `""`), `isoCountryCode` | `sms.md` |
@@ -92,8 +92,12 @@ Type-specific inputs:
 
 - **WhatsApp:** `{WABA_ID}` (sent as `externalAccountId`), `{PHONE_NUMBER_ID}` (the platform
   key — **must differ from WABA_ID**), `{ISO_COUNTRY_CODE}` (optional, default `US`).
-- **Line:** `{LINE_CHANNEL_ID}` (platform key), `{LINE_CHANNEL_SECRET}`, `{LINE_ACCESS_TOKEN}`,
-  `{VERIFY_TOKEN_FIRST}` (optional, default `true`).
+- **Line:** `{LINE_CHANNEL_ID}` (platform key), `{LINE_CREDENTIALS_FILE}` (path to a local file
+  the user creates that holds the LINE channel secret and access token — see `references/line.md`),
+  `{VERIFY_TOKEN_FIRST}` (optional, default `true`). **Never ask for, accept, or repeat the LINE
+  channel secret or access token in the conversation**; the skill reads them from the file and never
+  prints them. If the user pastes either value into chat anyway, don't echo or reuse it — tell them
+  to reissue it in the LINE Developers Console and put the new value in the file.
 - **AppleBusinessChat:** `{APPLE_BC_ID}` (platform key, GUID).
 - **Facebook:** `{PAGE_ID}` (optional — OAuth fetches/prompts if absent).
 - **Text (SMS):** `{SMS_NUMBER}` (the platform key — the phone number / short code string, already
@@ -118,13 +122,14 @@ Type-specific inputs:
 {"ok": false, "kind": "wrong-skill", "correctSkill": "service-de-headless-channel-configure", "hint": "..."}
 {"ok": false, "kind": "unsupported-type", "supportedTypes": ["WhatsApp","Line","AppleBusinessChat","Facebook","Text"], "hint": "..."}
 {"ok": false, "kind": "missing-input", "missing": ["..."], "hint": "caller must provide all required inputs for this type"}
+{"ok": false, "kind": "invalid-input", "field": "...", "hint": "<field> must be <expected format>"}
 {"ok": false, "kind": "auth",     "hint": "OAuth token invalid / expired — run 'sf org login web'"}
 {"ok": false, "kind": "business", "message": "...", "errorCode": "..."}
 {"ok": false, "kind": "transport","status": 500, "message": "..."}
 {"ok": false, "kind": "verify-failed", "hint": "Connect returned 201 but follow-up SOQL shows no matching channel"}
 ```
 Type-specific failure kinds (`partnership-blocked`, `user-declined`, `waba-manage-failed`,
-`unified-messaging-required`, `meta-precondition` for WhatsApp; `line-token-invalid` for LINE; `apple-precondition` for Apple;
+`unified-messaging-required`, `meta-precondition` for WhatsApp; `line-prereq-missing`, `line-token-invalid` for LINE; `apple-precondition` for Apple;
 `oauth-not-complete`, `oauth-failed` for Facebook) are documented in the per-type reference files.
 
 ---
@@ -171,6 +176,28 @@ envelope and return.
 Validate the type's required inputs are present (**Facebook is the exception** — no required
 inputs; OAuth → page selection → prompts happen inside the Facebook flow). If any are missing,
 emit `missing-input` with the list and return.
+
+**Validate every value's format before it reaches a query or a request.** Stage 1 and Stage 5 put
+the platform key straight into a SOQL string literal, so a value with a quote or a space in it
+would change the query. Check each supplied value against this table and reject anything that
+doesn't match exactly. Don't trim, escape, or reformat a bad value to make it fit — emit
+`{ok:false, kind:"invalid-input", field:"<NAME>", hint:"<NAME> must be <expected format>"}` and
+return, so the user can supply the right value.
+
+| Input | Required format (whole value) |
+| --- | --- |
+| `{PHONE_NUMBER_ID}`, `{WABA_ID}` (WhatsApp) | digits only, 5–20 long: `^[0-9]{5,20}$` |
+| `{LINE_CHANNEL_ID}` (Line) | digits only, 5–20 long: `^[0-9]{5,20}$` |
+| `{APPLE_BC_ID}` (AppleBusinessChat) | a GUID: `^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$` |
+| `{PAGE_ID}` (Facebook) | digits only, 5–20 long: `^[0-9]{5,20}$`. Check it when supplied, and again after page selection before Stage 1. |
+| `{SMS_NUMBER}` (Text) | an optional leading `+` and 3–15 digits: `^\+?[0-9]{3,15}$`. Reject spaces, dashes, and brackets; ask for the number exactly as it was provisioned instead of rewriting it. |
+| `{ISO_COUNTRY_CODE}` | two capital letters: `^[A-Z]{2}$` |
+| `{API_VERSION}` | `^[0-9]{2,3}\.0$` |
+| `{ORG_ALIAS}` | `^[A-Za-z0-9._@-]+$` (an alias or a username) |
+| `{CHANNEL_NAME}` | non-empty, no line breaks or other control characters. It is only sent in the JSON body, so build the body with `jq --arg` rather than pasting it into a string. |
+
+The ids this skill reads back from the org (`{CHANNEL_ID}`, `{AUTH_PROVIDER_ID}`) are Salesforce
+ids; check them against `^[A-Za-z0-9]{15}([A-Za-z0-9]{3})?$` before putting them in a later query.
 
 **WhatsApp only:** additionally assert `{WABA_ID} != {PHONE_NUMBER_ID}` — they are distinct Meta
 entities and reusing one value for both causes cryptic activation failures. If equal, emit
@@ -284,7 +311,10 @@ never the body (body → `400 JSON_PARSER_ERROR "Unrecognized field 'authProvide
 
 Resolve `{CHANNEL_NAME}` first (prompt if required and absent — see per-type ref). Then build the
 body from the supported-types table and POST. **Write the body to a file** (`--body @...`) — LINE
-tokens are long and can contain shell-hostile characters.
+tokens are long and can contain shell-hostile characters. For LINE the body holds the channel
+secret and access token: build it straight from the credentials file, never print or `cat` it,
+and delete it as soon as the POST returns (see `references/line.md`). When a request fails, report
+only the `errorCode` and `message` — never the request body.
 
 Append the `authProviderId` query parameter only when Stage 4.1 resolved one — otherwise (the
 Text-with-no-AuthProvider case) POST to the bare endpoint, since an empty `?authProviderId=` would

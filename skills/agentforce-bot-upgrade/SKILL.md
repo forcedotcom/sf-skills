@@ -65,7 +65,7 @@ BEGIN DISCLAIMER
 > This upgrade uses generative AI to turn your Einstein Bot's dialogs, intents, and variables into an Agentforce agent with subagents and actions. The result is a **committed agent version that has not been activated**. Review and test it before you activate it.
 >
 > ### 🔵 How your bot's design is translated
-> - **Menus become intent-based routing.** The agent doesn't reproduce menus and option-driven navigation. It identifies what the customer wants and routes to the right subagent. Each menu option's outcome is kept, but the step-by-step menu flow is not.
+> - **Menus become intent-based routing by default.** The agent identifies what the customer wants and routes to the right subagent, instead of walking them through each menu. If you choose to keep the menus, the agent asks the customer to pick an option at each menu level, as your bot does. Each menu option's outcome is kept either way.
 > - **Custom feedback on knowledge answers is kept.** If your bot logs feedback on knowledge answers with its own flow or Apex class, the agent asks for and logs feedback after every knowledge answer.
 >
 > ### 🔴 Not converted
@@ -108,7 +108,7 @@ If required inputs are missing, handle per the Missing Input Handling and Intera
 `--interactive` controls whether the skill pauses for user input during execution:
 
 - `--interactive true` (default): resolve ambiguities, open questions, and approval gates by asking the user, as described in this skill and its references.
-- `--interactive false`: run autonomously. Do NOT prompt the user at any decision point. For every open question, ambiguity, or approval gate, apply the documented recommended default/solution and record the auto-applied decision in the run artifacts (Agent Spec, open questions, extraction summary). The only hard stops permitted without prompting are inputs that are missing or contradictory with no safe recommended default — a missing mandatory launch input (`--org-alias`/`--bots` for online, `--offline-dir` for offline), no bots discovered, or the same bot given multiple versions. In those cases, report the issue and halt without prompting.
+- `--interactive false`: run autonomously. Do NOT prompt the user at any design decision point. For every design question or ambiguity, apply the documented recommended default and record the auto-applied decision in the run artifacts (Agent Spec, open questions, extraction summary). The Step 4 commit (publish without activation) is pre-authorized, so it needs no confirmation in either mode. Activation is never performed. The only hard stops are inputs that are missing or contradictory with no safe recommended default: a missing mandatory launch input (`--org-alias`/`--bots` for online, `--offline-dir` for offline), no bots discovered, or the same bot given multiple versions. In those cases, report the issue and halt without prompting.
 
 Propagate the effective `--interactive` value to the per-bot Generate Agent Spec workflow (Step 2) and the post-conversion enhancement pass (Step 4).
 
@@ -184,6 +184,11 @@ Ensure each invocation (online/offline) uses isolated working directories to avo
 
 Hard rules:
 - Do not skip this step.
+- **Menu hierarchy question.** When a bot has menu redirections, including nested ones (menu → sub-menu → next sub-menu), ask the user (interactive mode) to choose one option for that bot before its subagents are mapped:
+  1. **Flattened menu structure (Recommended)** — every set of user selections in the menu hierarchy is handled by a subagent, and the agent routes straight to it from the customer's request. One subagent can handle several sets of selections.
+  2. **User selection per menu** — keeps the bot's behavior; the customer chooses at each menu level.
+
+  Always present both options, in this order, with option 1 marked **(Recommended)**. Ask once per bot, not once per menu. When `--interactive=false`, apply option 1 and record it as an auto-applied decision. Full rules: [Menu Hierarchy Strategy Decision](references/handoff-output-format.md#menu-hierarchy-strategy-decision-required-when-menus-exist). The run report states the chosen strategy for each bot.
 
 Collect results:
 1. Build a ready-for-authoring list containing one entry per bot whose Agent Spec was generated successfully.
@@ -247,7 +252,7 @@ Parallelization rule:
 
 After Step 4 completes for every bot in the workload:
 
-1. Write a single consolidated, human-readable run report as a non-empty Markdown file named `report.md` (unless the caller names a different path) in the orchestrator working directory. Per bot, the report must state: the effective run mode, the bot id, the bot version, the generated Agent Spec path and generated `.agent` path, the commit status, agent ID, and agent version (online mode; state that the version is committed but not activated), the publish audit outcome with its timestamp and the path to `publish-audit.jsonl` (online mode), whether the commit used `--source-type Bot` (online mode; set by the sf CLI version check in [SF CLI Bot Reference](references/sf-cli-bot-reference.md); if not used, the recorded CLI warning), and — when `--interactive=false` — the auto-applied decisions.
+1. Write a single consolidated, human-readable run report as a non-empty Markdown file named `report.md` (unless the caller names a different path) in the orchestrator working directory. Per bot, the report must state: the effective run mode, the bot id, the bot version, the generated Agent Spec path and generated `.agent` path, the commit status, agent ID, and agent version (online mode; state that the version is committed but not activated), the publish audit outcome with its timestamp and the path to `publish-audit.jsonl` (online mode), whether the commit used `--source-type Bot` (online mode; set by the sf CLI version check in [SF CLI Bot Reference](references/sf-cli-bot-reference.md); if not used, the recorded CLI warning), the menu hierarchy strategy applied (Flattened menu structure or User selection per menu, or none when the bot has no menus), and — when `--interactive=false` — the auto-applied decisions.
 2. Treat the run report as the FINAL artifact: write it only after all other artifacts (Agent Spec(s), handoff JSON, open questions, and generated `.agent` file(s)) are already written.
 3. The run concludes only after `report.md` is written. Emit the final summary message then, and not before.
 4. Before emitting the final message, confirm for each bot:

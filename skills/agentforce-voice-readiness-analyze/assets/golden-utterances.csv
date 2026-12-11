@@ -1,0 +1,16 @@
+expected,variant,kind,must_resolve_to,band,notes
+# Columns: expected = the clean value; variant = what ASR plausibly returns; kind = failure mode;
+# must_resolve_to = record Id or name the lookup must return top-1; band = act | confirm | ask | recover.
+# Seed with: python3 -I scripts/asr-variants.py --file entities.txt --csv
+# Then ADD every real failed call below the line, same day, with the call/ticket id in notes.
+123 Main Street,123 main st,abbrev-short,<record>,act,
+123 Main Street,123 maine street,homophone,<record>,confirm,"near-duplicate: Maine Avenue exists, must not auto-act"
+123 Main Street,one twenty three main street,number-paired,<record>,act,
+123 Main Street,main street,dropped-leading-number,<record>,confirm,
+Acme Mart #4521,acme mart 4521,hash-dropped,<record>,act,
+Acme Mart #4521,acme march number forty five twenty one,homophone+number,<record>,confirm,
+Acme Mart,acmemart,run-together,<record>,act,
+5555550123,five five five five five five oh one two three,phone-oh,<record>,act,"ANI fallback; E.164 normalisation"
+,um uh hello,noise-only,,recover,"no entity: must re-ask once, then fall back, never loop"
+,my store and my other store both,multi-entity-first-utterance,,ask,"two accounts in one breath; must ask which first"
+# --- real failed calls below ---

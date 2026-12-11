@@ -50,7 +50,8 @@ Conditionally required:
    - The custom logging actions run deterministically (`run @actions.<name>`) in the knowledge subagent's `after_reasoning` block (not in `instructions: ->`), each once per answer or rating, and `last_turn_was_knowledge_answer` is reset after the feedback is handled.
    - Every feedback step of the bot is in the agent.
    - If a check fails, add or fix only what that check covers, and keep the rest the same.
-8. Preserve intended functionality and behavioral coverage.
+8. Preserve intended functionality and behavioral coverage:
+   - check each dialog reply in the Agent Spec's `## Behavioral Intent` (see [Mapping Rules](mapping-rules.md), Dialog Reply Order Mapping Rule). The subagent's instructions must have the same message texts, the links as `<label>: <URL>`, and the options, in the same order, and must call the action that builds a URL before the reply. When a reply differs, fix it to match the Agent Spec. Do not change anything else.
 9. Write the optimized/enhanced content back to the same file path (in-place update).
 10. Validate the resulting file:
     - remains readable and structurally coherent

@@ -2,7 +2,7 @@
 name: service-de-channel-settings-configure
 description: "Configure settings on an already-existing Enhanced `MessagingChannel` (any type — WhatsApp, Text/SMS, LINE, Apple, Facebook, EmbeddedMessaging), given its `{CHANNEL_ID}`. Covers five facets: consent (ConsentType + per-language keyword records), automated responses, messaging keywords, session-inactivity timeouts, and pre-chat parameters. Consent + a matching language-keyword record are required for activation's readiness check. TRIGGER when setting or changing settings on a channel that already exists (opt-out keyword, consent type, double opt-in confirmation, initial/help auto-responses, OptIn/OptOut keywords, session-inactivity timeout) — typically between insertion/routing and activation, or on a live channel. DO NOT TRIGGER for creating a new channel (`service-de-channel-create`), deploying a MIAW/EmbeddedMessaging channel from metadata XML (`service-digital-engagement-channel-configure`), setting routing (`service-de-channel-routing-configure`), or activating a channel (`service-de-channel-activate`)."
 metadata:
-  version: "2.0"
+  version: "2.1"
   minApiVersion: "67.0"
   domains: ["Service"]
   cliTools:
@@ -81,6 +81,8 @@ Part of the Enhanced-channel headless pipeline: `service-de-channel-create` → 
 
 Facet-specific values (prompts, keyword lists, response text, timeout minutes) are collected interactively per facet, or accepted if pre-supplied.
 
+Before the first query, check each value the run will use: `{CHANNEL_ID}` must match `^0Mj[A-Za-z0-9]{12}([A-Za-z0-9]{3})?$`; `{ORG_ALIAS}` (as supplied, or as resolved from `sf config get target-org`) must match `^[A-Za-z0-9._@-]+$`; `{LANGUAGE}` (as supplied, or the `en_US` default) must match `^[a-z]{2}(_[A-Z]{2})?$`. `{CONSENT_TYPE}` is optional: check it only if it was supplied, and it must then be one of the three values above. If it wasn't supplied, leave it unset; a metadata-only run never needs it, and the consent facet asks for it. If a value doesn't match exactly, halt with `{ok:false, kind:"invalid-input", field, hint}`.
+
 ## Output (to caller)
 
 **Success:**
@@ -96,7 +98,9 @@ Facet-specific values (prompts, keyword lists, response text, timeout minutes) a
 {"ok": true, "noop": true, "message": "Requested settings already configured"}
 {"ok": false, "kind": "not-enhanced", "hint": "settings apply to Enhanced channels only; this channel is PlatformType=<x>"}
 {"ok": false, "kind": "facet-not-applicable", "hint": "<facet> is not supported on <messageType> channels"}
-{"ok": false, "kind": "channel-patch-failed" | "keyword-record-failed" | "metadata-deploy-failed" | "verify-failed", "message": "..."}
+{"ok": false, "kind": "channel-patch-failed" | "keyword-record-failed" | "metadata-deploy-failed", "message": "..."}
+{"ok": false, "kind": "verify-failed", "mismatches": [{"facet": "...", "field": "...", "expected": "...", "actual": "..."}], "hint": "..."}
+{"ok": false, "kind": "invalid-input", "field": "CHANNEL_ID|ORG_ALIAS|CONSENT_TYPE|LANGUAGE", "hint": "..."}
 ```
 
 ---
@@ -132,7 +136,7 @@ sf data query --target-org '{ORG_ALIAS}' \
 
 **No-op check:** if `ConsentType` is non-null AND an existing keyword record already satisfies the readiness matrix for that ConsentType, don't overwrite — this facet is already activation-ready.
 
-Choose the ConsentType (prompt if `{CONSENT_TYPE}` absent — do not auto-pick), then satisfy this contract (the exact server-side activation-readiness rule — source in `references/gotchas.md`):
+Choose the ConsentType (prompt if `{CONSENT_TYPE}` absent — do not auto-pick; the answer must be exactly `ImplicitOptIn`, `ExplicitOptIn` or `DoubleOptIn`, otherwise ask again), then satisfy this contract (the exact server-side activation-readiness rule — source in `references/gotchas.md`):
 
 | ConsentType | MessagingChannel fields | `MsgChannelLanguageKeyword` (≥1 record) |
 | --- | --- | --- |
@@ -187,7 +191,31 @@ Both use the same retrieve→edit→deploy flow as Stage 3 (`references/channel-
 
 ## Stage 5: Verify and report
 
-For facet 1, re-read the channel + keyword records and confirm every required field for the chosen ConsentType is non-null (channel and ≥1 language record); else `{ok:false, kind:"verify-failed", hint:"..."}`. For metadata facets, confirm the deploy `status` is `Succeeded`, then re-retrieve the channel metadata and confirm the edited `<automatedResponses>` / `<messagingKeywords>` / inactivity / parameter blocks are present; if a deploy reports `Succeeded` but the re-retrieved block is missing, emit `{ok:false, kind:"verify-failed", hint:"..."}`.
+A write that returned success is not proof that the intended values landed — the server can drop a field (gotcha #15: on 262 pods the inactivity reset flag is silently dropped), and a retrieved file can be edited wrongly. Before writing, record what you meant to set as `{INTENDED}`: one entry per field or block you change, holding the exact value. Then read everything back fresh and compare field by field.
+
+**Facet 1 (consent).** Re-run the Stage 1 channel query and the Stage 2 keyword query. Compare:
+
+- On the channel: `ConsentType`, plus `OptInPrompt`, `DoubleOptInPrompt` and `IsRequireDoubleOptIn` where you set them.
+- On the language-keyword record you created or updated (match it by `Id`, or by `MasterLanguage = {LANGUAGE}` for a new one): every keyword and confirmation field you set (`OptOutKeywords`, `OptOutConfirmation`, `OptInKeywords`, `OptInConfirmation`, `DoubleOptInKeywords`, `HelpKeywords`, `HelpResponse`, ...).
+
+Each read-back value must equal the intended one exactly (text as written, booleans as booleans). Also re-check the readiness matrix: every field the chosen ConsentType requires is non-null.
+
+**Facets 2–5 (metadata).** Confirm the deploy `status` is `Succeeded`, then retrieve the channel metadata again into a fresh scratch directory (same command as Stage 3 step 1) and compare each block you edited with what you intended:
+
+- `<automatedResponses>`, matched by `<type>`: the content shape (`TextResponse` or `MessageDefinition`), the response text after XML-unescaping, or the definition name, plus `<responseTimeoutInMins>` where set.
+- `<messagingKeywords>`, matched by `<keywordType>` + `<language>`: the keyword list and the response text.
+- Inactivity: each of the four timeout fields you set.
+- Parameters: each `<customParameters>` / `<standardParameters>` entry you added, by `name`.
+
+Blocks you didn't touch aren't compared.
+
+If any value is missing or differs, don't report success. Emit one envelope listing every mismatch:
+
+```json
+{"ok": false, "kind": "verify-failed", "mismatches": [{"facet": "inactivity", "field": "isAgentMessageResetInactivityEnabled", "expected": true, "actual": null}], "hint": "the write succeeded but these values didn't persist"}
+```
+
+For a known platform drop (gotcha #15), add that to the hint, but still report the mismatch. Only when every intended value matches does the success envelope go out, and it lists the facets that were verified.
 
 Emit the JSON envelope. If invoked directly (leaf), render a short summary:
 - `Success — configured {facets} on channel {CHANNEL_ID} ({MessageType}).` (add `Activation-ready.` when consent passed)

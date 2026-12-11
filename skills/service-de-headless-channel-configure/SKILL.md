@@ -2,7 +2,7 @@
 name: service-de-headless-channel-configure
 description: "Top-level orchestrator: given a messaging channel type and its inputs, produces an activated Enhanced `MessagingChannel` in the target org — without the Meta/LINE/Apple setup popups. Prompts for `{MESSAGE_TYPE}` if not supplied, then sequences insert → route → consent → activate → requested settings (auto-responses, keywords, session inactivity) via the type-agnostic dispatcher (`service-de-channel-create`) plus the shared routing/settings/activation leaves, and reports every requested setting as configured, not applicable, or failed. Resumes from partial state on re-run. Use to set up an Enhanced channel (WhatsApp, Facebook, LINE, Apple, SMS) end-to-end, bypassing in-org setup popups. Do not use for a single stage of an already-inserted channel — use the matching leaf skill (`service-de-channel-activate`, `service-de-channel-settings-configure`, `service-de-channel-routing-configure`) instead."
 metadata:
-  version: "1.0"
+  version: "1.1"
   minApiVersion: "67.0"
   domains: ["Service"]
   cliTools:
@@ -26,12 +26,10 @@ Takes a channel type (`WhatsApp` | `Line` | `AppleBusinessChat` | `Facebook` | `
 1. **Insert the channel** — invokes `service-de-channel-create`, which handles each type's third-party prereq (e.g. WhatsApp's `service-de-waba-integrate`). *(skill: `service-de-channel-create`)*
 2. **Configure routing** — sets `SessionHandlerId` to an Omni-Channel Queue (pick existing or create new). Message-type-agnostic. *(skill: `service-de-channel-routing-configure`)*
 3. **Configure consent** — ensures a valid `ConsentType` + matching `MsgChannelLanguageKeyword` record (often a **no-op**: the insert auto-seeds `ImplicitOptIn`). Activation's readiness check needs routing AND consent, so this runs before activation. *(skill: `service-de-channel-settings-configure`)*
-4. **Activate** — PATCHes `MessagingChannelUsage.DeploymentStatus` to `Provisioning`; the save-hook runs synchronously and returns 204 once the channel is `IsActive=true`. Message-type-agnostic. *(skill: `service-de-channel-activate`)*
+4. **Activate** — PATCHes `MessagingChannelUsage.DeploymentStatus` to `Provisioning`; it returns once the channel is `IsActive=true`. Message-type-agnostic. *(skill: `service-de-channel-activate`)*
 5. **Configure requested settings** — only if the request asked for auto-responses, keywords, or session inactivity. Runs **after** activation and is **non-blocking**: a failure is a warning, never a failed run, and every requested setting is reported as configured, not applicable, or failed. *(skill: `service-de-channel-settings-configure`, Stage 4.5)*
 
 **Resume-by-default.** Each step is idempotent: a re-run detects existing state and skips steps that already succeeded.
-
-**Prompt mid-flow.** A missing `{MESSAGE_TYPE}` is asked upfront; routing choices are prompted when step 2 runs.
 
 ## Reference File Index
 
@@ -40,6 +38,7 @@ Takes a channel type (`WhatsApp` | `Line` | `AppleBusinessChat` | `Facebook` | `
 | `references/inputs.md` | You need the full input field list — MESSAGE_TYPE/ORG_ALIAS plus per-type fields for WhatsApp, LINE, AppleBusinessChat, Facebook, Text (SMS). |
 | `references/terms-and-conditions.md` | Rendering the Stage 0.5 disclaimer and certification prompt — verbatim text and per-type label/third-party mappings. |
 | `references/output-envelopes.md` | Wiring error handling or parsing the canonical success/failure/terms-declined JSON envelope shapes. |
+| `references/leaf-envelopes.md` | The insert (Stage 2) or activate (Stage 4) leaf returned `ok: false` — per-kind step labels and resume hints. |
 | `references/partial-success.md` | The orchestrator fails mid-way and you need to render the partial-success/resume report. |
 | `references/gotchas.md` | Debugging unexpected behavior — duplicate-key errors, resume/idempotency questions, preflight SOQL shape, unattended/CI usage, dropped settings, missing AuthProvider. |
 | `references/requested-settings.md` | Running Stage 4.5 (auto-responses, keywords, inactivity) or rendering requested settings in the Stage 5 report. |
@@ -49,20 +48,36 @@ Takes a channel type (`WhatsApp` | `Line` | `AppleBusinessChat` | `Facebook` | `
 
 ## Critical execution rule
 
-**This orchestrator MUST run all stages (0-5) in a SINGLE response without stopping between stages.**
+**Run all stages (0–5) in a SINGLE response.** When a leaf skill returns, parse its result and go straight to the next stage (0.5 → 1 → 2 → 3 → 3.5 → 4 → 4.5 → 5). Don't stop, report back, or wait for confirmation between stages. **Why:** the user asked for an end-to-end activated channel; stopping mid-flow makes them resume each stage by hand.
 
-When you invoke a leaf skill (service-de-channel-create, service-de-channel-routing-configure, service-de-channel-settings-configure, service-de-channel-activate) and it returns via function_results:
+Stop only when:
+- a leaf returns `ok: false` with a terminal error — report at once which stage failed and what state was reached; or
+- the user declines the Stage 0.5 Terms and Conditions gate (a required blocking prompt, never auto-accepted) — emit `terms-not-accepted` and halt.
 
-- **DO:** Parse the return value immediately and run Stages 0.5 → 1 → 2 → 3 → 3.5 → 4 → 4.5 → 5 consecutively in ONE response
-- **DO NOT:** Stop, report back, or wait for confirmation between stages, or treat each stage as a separate turn
+Leaf prompts (routing choices, `service-de-waba-integrate`, the WhatsApp OTP in `service-de-channel-activate`) are allowed pauses: wait for the answer, then continue immediately.
 
-**Why:** the user asked for an end-to-end activated channel; stopping mid-flow forces them to resume each stage by hand.
+---
 
-**Exception:** Only stop mid-flow if a leaf skill returns `ok: false` with a terminal error (not a recoverable prompt), or if the user declines the Stage 0.5 Terms and Conditions gate (emit `terms-not-accepted` and halt). The WhatsApp OTP prompts in `service-de-channel-activate` are also an allowed pause — wait for the user's input, then continue. Then report the failure immediately with context about which stage failed and what state was reached.
+## Child skills (reviewed versions)
 
-**Stage 0.5 is a required blocking prompt** — never auto-accepted. A decline ends the run; a `yes` continues to Stage 1 in the same response.
+This orchestrator was reviewed against these exact child versions. The envelope shapes, failure kinds, and credential rules it relies on are only guaranteed for them.
 
-**Leaf skill prompts:** leaves like `service-de-waba-integrate` or `service-de-channel-routing-configure` may prompt mid-execution. Once a prompt is answered, CONTINUE to the next stage immediately.
+| Child skill | Reviewed `metadata.version` |
+| --- | --- |
+| `service-de-channel-create` | `1.1` |
+| `service-de-channel-routing-configure` | `1.2` |
+| `service-de-channel-settings-configure` | `2.1` |
+| `service-de-channel-activate` | `1.1` |
+| `service-de-waba-integrate` | `1.1` |
+
+**Before Stage 0.5, when the child `SKILL.md` files are readable** (a local checkout or installed skills), read each child's frontmatter `metadata.version` and compare it to this table. On any mismatch, or a missing child, halt before touching the org:
+
+```json
+{"ok": false, "kind": "child-skill-version-mismatch", "skill": "<name>", "expected": "<pinned>", "found": "<actual or null>",
+ "hint": "a child skill changed since this orchestrator was reviewed — re-review and update the pinned versions before running"}
+```
+
+Served from one corpus release (no local files), the children ship as a reviewed set, so this table must match the children's versions. Bump a child's `metadata.version` whenever its behavior changes, and update this table in the same change.
 
 ---
 
@@ -84,7 +99,7 @@ Three top-level outcomes: success, step-annotated failure, and terms-declined. *
 
 ## Stage 0: Resolve `{MESSAGE_TYPE}` and type-specific key
 
-If `{MESSAGE_TYPE}` is omitted, prompt the user (see "Inputs" above). Refuse to proceed without one — there's no sensible default.
+If `{MESSAGE_TYPE}` is omitted, prompt for it (see "Inputs"); there's no default.
 
 Once known, determine the **preflight key** used to detect existing state. It's always `MessagingPlatformKey`, but its value varies by type:
 
@@ -97,6 +112,10 @@ Once known, determine the **preflight key** used to detect existing state. It's 
 | `Text` | `{SMS_NUMBER}` | Required upfront (the phone number / short code itself) |
 
 For non-Facebook types, validate the required type-specific inputs now; if missing, prompt or halt rather than letting the dispatcher return `missing-input`.
+
+**Check every input's format before Stage 1 runs a query.** `{PLATFORM_KEY}`, `{MESSAGE_TYPE}`, and `{ORG_ALIAS}` go straight into the preflight SOQL and commands, so a value with a quote or space in it would change the query. Check each one against the format table in `references/inputs.md` ("Input formats"); on a mismatch re-prompt, or halt with `{ok:false, kind:"invalid-input", field, hint}`. Never trim, escape, or reformat a bad value to make it fit. Apply the same check to `{CHANNEL_ID}` and `{MCU_ID}` when Stage 1 reads them back.
+
+**LINE credentials stay out of the conversation.** Collect `{LINE_CREDENTIALS_FILE}` (a path), never the LINE channel secret or access token. Don't read the file here; forward only the path to `service-de-channel-create` (see `references/inputs.md`).
 
 **Capture `{REQUESTED_SETTINGS}` now:** each auto-response, keyword group, inactivity timeout, or consent upgrade in the request is a separate item (mapping in `references/inputs.md`). Also record `{QUEUE}` if the user named one. Every item must be accounted for in the Stage 5 report — none may be silently dropped.
 
@@ -124,7 +143,9 @@ For non-Facebook types, validate the required type-specific inputs now; if missi
 
 **Skip this stage entirely if `MESSAGE_TYPE=Facebook` and `{PAGE_ID}` was not provided** — the page isn't known until OAuth, and `service-de-channel-create` runs its own preflight after page selection.
 
-For all other cases, query the org to see how far a prior run got. This enables skip-ahead on resume. **Two queries, not a subquery** — the `MessagingChannelUsages` child relationship is unnameable on some orgs (gotcha #9).
+Otherwise, query the org to see how far a prior run got, so a re-run can skip ahead. **Two queries, not a subquery** — the `MessagingChannelUsages` child relationship is unnameable on some orgs (gotcha #9).
+
+**Query the same org the later steps write to:** run both with `sf data query --target-org '{ORG_ALIAS}'` as shown. A dispatch tool reads whatever org it's bound to, which may not be `{ORG_ALIAS}`, so the resume decision and `{CHANNEL_ID}` could come from the wrong org. The values must already have passed the Stage 0 format check.
 
 ```bash
 sf data query --target-org '{ORG_ALIAS}' \
@@ -170,7 +191,7 @@ Skip this stage if `CURRENT_STATE` ∈ `{inserted-no-routing, routed-not-active,
 Otherwise invoke `service-de-channel-create` with:
 
 - `{MESSAGE_TYPE}` = (from Stage 0)
-- All type-specific inputs (forwarded verbatim — dispatcher routes to the right leaf)
+- All type-specific inputs (forwarded verbatim — dispatcher routes to the right leaf). For LINE that is `{LINE_CHANNEL_ID}` and `{LINE_CREDENTIALS_FILE}` — the path only, never the secret or token.
 - `{ORG_ALIAS}`
 
 `service-de-channel-create` owns the per-type prereqs (WABA linking, LINE token verification, Apple registration).
@@ -180,10 +201,7 @@ Handle the envelope:
 | Leaf envelope | Orchestrator action |
 | --- | --- |
 | `{ok: true, channelId, mcuId, ...}` | Record `{CHANNEL_ID}` and `{MCU_ID}`. Append `"insert"` to `STEPS_RUN`. Continue. |
-| `{ok: false, kind: "partnership-blocked" \| "user-declined" \| "apple-registration-pending" \| "line-prereq-missing"}` | These come from the per-type prereq stage. Pass through as `failedStep: "insert"`, `failedStepIndex: 1`. Return. |
-| `{ok: false, kind: "unified-messaging-required"}` | WhatsApp on a DE Unlimited Access org, which only allows Unified Messaging WhatsApp. Pass through the leaf's `hint` as `failedStep: "insert"` (re-running won't fix it). Return. |
-| `{ok: false, kind: "missing-input" \| "unsupported-type"}` | Should have been caught in Stage 0 — emit failure with `failedStep: "insert"` and a note that the caller's inputs were incomplete. |
-| `{ok: false, kind: <anything else>}` | Emit failure envelope with `failedStep: "insert"`, `failedStepIndex: 1`. Return. |
+| `{ok: false, ...}` | Emit failure with `failedStep: "insert"`, `failedStepIndex: 1`, passing the leaf's `kind` and `hint` through. Return. Per-kind notes: `references/leaf-envelopes.md`. |
 
 **→ Continue immediately to Stage 3 in this same response. DO NOT STOP.**
 
@@ -252,11 +270,7 @@ Handle the envelope:
 | Leaf envelope | Orchestrator action |
 | --- | --- |
 | `{ok: true, isActive: true, ...}` (including `noop: true`) | Record results. Append `"activate"` to `STEPS_RUN`. Continue to Stage 4.5. |
-| `{ok: false, kind: "no-routing" \| "no-mcu" \| "channel-missing"}` | Unexpected after Stages 2–3 (race or permissions). Emit failure with the leaf's envelope. Return. |
-| `{ok: false, kind: "readiness-failed", errorMessage}` | Missing consent (STOP/HELP keyword record) — Stage 3.5 should have caught it. Emit failure; resume hint: re-run `service-de-channel-settings-configure`. Return. |
-| `{ok: false, kind: "provisioning-error", errorReason, errorDetails}` | Third-party side rejected (Meta `/register` failed, etc.). MCU is now in `Error`. Emit failure and pass through `errorReason`/`errorDetails`. Return. |
-| `{ok: false, kind: "verification-declined" \| "verification-request-failed" \| "verification-failed"}` | WhatsApp OTP verification didn't complete. Emit failure, pass through `errorDetails`/`message`; resume hint: re-run to retry verification. Return. |
-| `{ok: false, kind: "auth" \| "transport"}` | REST call failed at the HTTP layer (401 from `sf` auth, 5xx from the instance). Pass through. Return. |
+| `{ok: false, ...}` | Emit failure with `failedStep: "activate"`, passing the leaf's envelope through. Return. Per-kind resume hints (readiness, provisioning, WhatsApp verification): `references/leaf-envelopes.md`. |
 
 **→ Continue immediately to Stage 4.5 in this same response. DO NOT STOP.**
 
@@ -284,7 +298,7 @@ Success — {MESSAGE_TYPE} channel '{CHANNEL_NAME}' is live on {ORG_ALIAS}.
    Total time: {formatted from durationMs}
 ```
 
-If any step was skipped due to resume, the report should make that visible. With requested settings, add the "Requested settings" block and the failure warning from `references/requested-settings.md` — every Stage 0 item must land in exactly one bucket.
+With requested settings, add the "Requested settings" block and the failure warning from `references/requested-settings.md` — every Stage 0 item must land in exactly one bucket.
 
 ---
 
@@ -296,4 +310,4 @@ If the orchestrator fails mid-way, the envelope always includes `stateSoFar` des
 
 ## Gotchas
 
-Eleven known gotchas (resume semantics, preflight shape, error classification, dropped settings, the `LiveMessageSetup` prerequisite, and more). **When debugging unexpected behavior, load `references/gotchas.md` and follow it.** For reference traces, see `references/worked-examples.md`.
+**When debugging unexpected behavior, load `references/gotchas.md` and follow it.** Reference traces: `references/worked-examples.md`.

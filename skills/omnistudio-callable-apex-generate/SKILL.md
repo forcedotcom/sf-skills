@@ -181,7 +181,7 @@ action contract stable.
 | **Contract & Dispatch** | 20 | Explicit action list; `switch on`; versioned action strings |
 | **Input Validation** | 20 | Required keys validated; types coerced safely; null guards |
 | **Security** | 20 | `with sharing`; CRUD/FLS checks; `Security.stripInaccessible()` |
-| **Error Handling** | 15 | Typed exceptions; consistent error envelope; no empty catch |
+| **Error Handling** | 15 | Typed exceptions; consistent error envelope; no empty catch; caller-facing messages are generic (never raw `e.getMessage()`), details go to server-side logs only |
 | **Bulkification & Limits** | 20 | No SOQL/DML in loops; supports list inputs |
 | **Testing** | 15 | Positive/negative/contract/bulk tests |
 | **Documentation** | 10 | ApexDoc (`/** ... */` block comments — Salesforce Apex documentation standard) for class and action methods |
@@ -243,9 +243,9 @@ Use the core Apex standards, testing patterns, and guardrails in:
 
 ## Bundled Examples
 
-- [examples/Test_QuoteByProductCallable/](examples/Test_QuoteByProductCallable/) — read-only query example with `WITH USER_MODE`
-- [examples/Test_VlocityOpenInterfaceConversion/](examples/Test_VlocityOpenInterfaceConversion/) — migration from legacy `VlocityOpenInterface`
-- [examples/Test_VlocityOpenInterface2Conversion/](examples/Test_VlocityOpenInterface2Conversion/) — migration from `VlocityOpenInterface2`
+- [examples/Test_QuoteByProductCallable/TRANSCRIPT.md](examples/Test_QuoteByProductCallable/TRANSCRIPT.md) — read-only query example with `WITH USER_MODE`
+- [examples/Test_VlocityOpenInterfaceConversion/TRANSCRIPT.md](examples/Test_VlocityOpenInterfaceConversion/TRANSCRIPT.md) — migration from legacy `VlocityOpenInterface`
+- [examples/Test_VlocityOpenInterface2Conversion/TRANSCRIPT.md](examples/Test_VlocityOpenInterface2Conversion/TRANSCRIPT.md) — migration from `VlocityOpenInterface2`
 
 ## Output Expectations
 

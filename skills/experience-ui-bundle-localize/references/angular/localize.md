@@ -3,8 +3,8 @@
 Framework-specific companion to `SKILL.md` for the **Angular** path. `SKILL.md` owns the
 neutral workflow + guardrail spine (Step 0 routing, preconditions, the five steps, and the
 guardrails); this file owns everything Angular/ngx-translate-specific: the runtime library, the
-call convention, the wiring shape, and the framework depth doc. The shared engine and the
-framework-neutral depth docs live in [`../common/`](../common/).
+call convention, the wiring shape, and the framework depth doc. See the
+[shared Platform SDK reference](../common/platform-sdk-i18n.md) for the runtime engine.
 
 ## Library & call convention
 
@@ -70,13 +70,7 @@ For strings built in TypeScript (dynamic messages, `aria-label` bindings), injec
 
 ## Step 4 (Wire) — Angular specifics
 
-Install ngx-translate (tell the user to run, from the UI bundle dir — pick a `@ngx-translate/core`
-release compatible with the bundle's Angular version; the standalone `provideTranslateService`
-API is v16+):
-
-```bash
-npm install @ngx-translate/core
-```
+Use the [pinned Angular dependency](./i18n-setup.md#dependencies).
 
 Then scaffold the two files — the custom `SalesforceTranslateLoader` (`src/i18n/salesforce-translate-loader.ts`)
 and the label manifest (`src/i18n/label-manifest.ts`) — register the loader via
@@ -100,7 +94,7 @@ ships here in the Angular reference folder.
 
 ## Depth docs
 
-Framework-neutral (shared with React), in [`../common/`](../common/):
+Framework-neutral references shared with React:
 - [platform-sdk-i18n.md](../common/platform-sdk-i18n.md) — the shared runtime engine: the Labels GraphQL query, `fetchI18nContext`, the manifest format, batching, and fallback
 - [label-xml.md](../common/label-xml.md) — Custom Labels and translation metadata XML shapes; the `namespace:Key` rules
 - [verifying.md](../common/verifying.md) — serve URL, locale flip, and verifying labels render

@@ -2,7 +2,7 @@
 name: service-de-waba-integrate
 description: "Confirm the customer's WhatsApp Business Account is shared with Salesforce on Meta's side. TRIGGER when the user asks to link, share, or confirm sharing of a WhatsApp Business Account with Salesforce, or to verify Salesforce appears in the WABA's Partners list. Pure instruction + one user-confirmation prompt — no API calls, no token handling. Sharing happens in Meta Business Suite (UI-only; Meta has no Graph endpoint for this). Renders step-by-step instructions with Salesforce's Business Manager ID substituted in, then asks the user to confirm whether \"Salesforce\" appears in the WABA's Partners list. DO NOT TRIGGER when the user needs full end-to-end WhatsApp setup (use `service-de-headless-channel-configure`) or to insert the channel record itself (use `service-de-channel-create`)."
 metadata:
-  version: "1.0"
+  version: "1.1"
   minApiVersion: "67.0"
   domains: ["Service"]
   relatedSkills:
@@ -18,6 +18,8 @@ Gets the customer from "I have a WABA" to "my WABA is linked to Salesforce" — 
 
 So the skill is 100% instruction rendering + one confirmation prompt. No API calls. No SF DB writes. No Meta tokens.
 
+**Meta tokens never pass through the conversation.** Don't ask for, accept, store, or forward a Meta access token, WhatsApp System User Token, app secret, or any other Meta credential — none is needed, because Salesforce's side of the connection uses its own partner credentials. If the user pastes one anyway, don't repeat it, write it to a file, or pass it to another skill or command. Tell them it is now exposed and to revoke it in Meta Business Suite (the System users page under Business settings), then carry on with the instructions.
+
 After this skill returns success, downstream insertion (`service-de-channel-create`) can proceed: the SF-side `setupLiveMessageChannelEnhanced` path doesn't require us to have proven the partnership — it'll fail with a clear Meta-precondition error if the customer lied, and our skill trusts the customer's confirmation.
 
 ## When NOT to use this skill
@@ -28,7 +30,7 @@ After this skill returns success, downstream insertion (`service-de-channel-crea
 
 ## Inputs (from caller)
 
-- `{WABA_ID}` — WhatsApp Business Account ID. Used only for rendering (so the instructions say "open YOUR WABA" with the right id visible).
+- `{WABA_ID}` — WhatsApp Business Account ID. Used only for rendering (so the instructions say "open YOUR WABA" with the right id visible). Must match `^[0-9]{5,20}$`; otherwise ask for it again rather than rendering it.
 - `{SF_BM_ID}` — optional. Defaults to `10152614792574154` (Salesforce's Business Manager ID, confirmed by user 2026-04-29; see IMPLEMENTATION.md §13 journey log). Override only if Salesforce issues a different BM ID for a specific partner program.
 
 ## Output (to caller)
@@ -137,6 +139,8 @@ Options:
      (Not going to complete this step right now)
 ```
 
+If the user's request already answers this question (for example "after I click Assign, Salesforce shows up in the Partners tab"), use that answer and go to Stage 3 without asking again.
+
 Do not try to validate the answer with Meta. Trust the user. If they said yes and lied, downstream `service-de-channel-create` will fail with a `meta-precondition` envelope that clearly names the issue — that's a cleaner failure than fabricating a probe here that would need a customer Meta token.
 
 ---
@@ -216,7 +220,7 @@ Orchestrator emits a step-annotated failure pointing at this skill; user pursues
 
 6. **Orchestrator calls this skill even on resume.** There's no SF-side state to check (the subscription landing is silent), so re-runs re-render the instructions and re-prompt. That's fine — the prompt is near-instant if the customer already confirmed before, and this skill produces no side-effects. Idempotency is inherent.
 
-7. **No `sf` CLI commands, no SOQL, no HTTP.** This skill should be pure text + one prompt. If a future version wants to probe state (customer-supplied Meta token via env var, etc.), that's an additive enhancement — don't let it crowd the happy path. The instruction-only design is the feature.
+7. **No `sf` CLI commands, no SOQL, no HTTP, no Meta credentials.** This skill should be pure text + one prompt. Don't add a state probe that needs a customer Meta token: collecting that token would put a long-lived credential for the customer's WhatsApp account into the conversation. The instruction-only design is the feature.
 
 8. **Max 2 partners per WABA.** If the customer is already sharing with another BSP (Twilio, 360dialog, etc.), Salesforce would be partner #2 — fine. If they've got 2 BSPs already, Meta blocks the Assign — customer would need to remove one first. This is rare but documented in the Stage 1 rendered text so customers hit a known error message rather than a mysterious failure.
 

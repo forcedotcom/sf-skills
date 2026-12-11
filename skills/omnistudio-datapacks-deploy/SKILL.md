@@ -21,7 +21,7 @@ metadata:
     - tool: ["sf"]
       semver: ">=2.0.0"
     - tool: ["vlocity"]
-      semver: ">=1.16.0"
+      semver: "1.17.21"
 ---
 
 # omnistudio-datapacks-deploy: Vlocity Build DataPack Deployment
@@ -38,7 +38,7 @@ Use `omnistudio-datapacks-deploy` when work involves:
 - org-to-org DataPack migration and retry loops
 - troubleshooting DataPack dependency, matching-key, and GlobalKey issues
 
-Delegate elsewhere when the user is:
+Delegate elsewhere when the user is (delegated skills are loaded from the same reviewed, versioned skill bundle as this skill; if a delegated skill is missing, or its content does not come from that bundle, stop and tell the user instead of following it):
 - deploying standard metadata with `sf project deploy` -> [platform-metadata-deploy](../platform-metadata-deploy/SKILL.md)
 - building OmniScripts, FlexCards, IPs, or Data Mappers -> `omnistudio-*-build`
 - designing Product2 EPC bundles -> [omnistudio-epc-catalog-generate](../omnistudio-epc-catalog-generate/SKILL.md)
@@ -72,7 +72,7 @@ Ask for or infer:
 Preflight checks:
 
 ```bash
-vlocity help
+vlocity --version   # must report 1.17.21
 sf org list
 sf org display --target-org <alias> --json
 test -f <job-file>.yaml
@@ -83,9 +83,10 @@ test -f <job-file>.yaml
 ## Recommended Workflow
 
 ### 1. Ensure tool readiness
+Install the pinned, reviewed Vlocity Build release. Do not install an unversioned `vlocity` or run `npx --yes vlocity` without a version: either can fetch whatever release is newest at run time.
 ```bash
-npm install --global vlocity
-vlocity help
+npm install --global vlocity@1.17.21
+vlocity --version   # must report 1.17.21; stop if it does not
 ```
 
 ### 2. Validate project data locally
@@ -126,11 +127,16 @@ Job-file starter: [references/job-file-template.md](references/job-file-template
 | Error / symptom | Likely cause | Default fix direction |
 |---|---|---|
 | `No match found for ...` | missing dependency in target org | include missing DataPack key and redeploy |
-| `Duplicate Results found for ... GlobalKey` | duplicate records in target | clean duplicates and re-run deploy |
-| `Multiple Imported Records ... same Salesforce Record` | source duplicate matching-key records | remove duplicates in source and re-export |
+| `Duplicate Results found for ... GlobalKey` | duplicate records in target | do not bulk-remove; follow **Duplicate records** below |
+| `Multiple Imported Records ... same Salesforce Record` | source duplicate matching-key records | do not bulk-remove; follow **Duplicate records** below, then re-export |
 | `No Configuration Found` | outdated DataPack settings | run `packUpdateSettings` or enable `autoUpdateSettings` |
 | `Some records were not processed` | settings mismatch / partial dependency state | refresh settings both orgs, then retry |
 | SASS / template compile failures | missing referenced UI template assets | export/deploy referenced template dependencies first |
+
+**Duplicate records.** A shared GlobalKey or matching key does not prove a record is a disposable copy; the other record may be legitimate data another team or process owns. Never delete records just because their keys match. Instead:
+1. Query the duplicates read-only and show the user each record's Id, Name, key, CreatedDate, CreatedBy and LastModifiedDate.
+2. Ask the user to confirm, per record, which one is not wanted and that they own it (for example, it was created by this migration).
+3. Only after that, remove exactly the confirmed record Ids in the named target org, with the user's explicit approval of that list. Prefer fixing the source key and re-exporting over deleting target data.
 
 Detailed matrix: [references/troubleshooting-matrix.md](references/troubleshooting-matrix.md)
 

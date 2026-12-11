@@ -29,11 +29,12 @@ public class TestDataFactory_Contact {
      * @return List of Contact records
      */
     public static List<Contact> create(Integer count, Boolean doInsert) {
-        // Create a parent Account for orphan protection
-        Account parentAccount = new Account(Name = 'Test Parent Account for Contacts');
-        insert parentAccount;
-
-        return createForAccount(count, parentAccount.Id, doInsert);
+        if (doInsert) {
+            Account parentAccount = new Account(Name = 'Test Parent Account for Contacts');
+            insert parentAccount;
+            return createForAccount(count, parentAccount.Id, doInsert);
+        }
+        return createForAccount(count, null, doInsert);
     }
 
     /**

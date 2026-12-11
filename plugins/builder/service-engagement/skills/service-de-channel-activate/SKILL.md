@@ -2,7 +2,7 @@
 name: service-de-channel-activate
 description: "Activate an Enhanced `MessagingChannel` (WhatsApp/Apple/Facebook/SMS/RCS) by PATCHing `MessagingChannelUsage.DeploymentStatus` from `Disabled` to `Provisioning` via the REST sobject endpoint. The UDD save-hook dispatches by `MessageType` for the external callout (`WHATS_APP`→Meta `/register`, `FACEBOOK`→`subscribeFacebookPage`, `TEXT`→`registerCsotSms`; Apple/LINE need none), writes the terminal `Active`/`Error`, and flips `IsActive`. Synchronous on the HTTP response — WhatsApp returns 204 after Meta confirms (~15-21s); no-callout channels are near-instant. No Aura RPC, no CSRF cookies. Use to activate an already-inserted Enhanced channel headlessly via REST. Do not use for full end-to-end setup — use `service-de-headless-channel-configure`."
 metadata:
-  version: "1.0"
+  version: "1.1"
   minApiVersion: "67.0"
   domains: ["Service"]
   cliTools:
@@ -23,21 +23,7 @@ metadata:
 
 ## What this skill does
 
-Given a `{CHANNEL_ID}`, reads the channel's `MessagingChannelUsage.Id`, then fires `PATCH /services/data/v{V}/sobjects/MessagingChannelUsage/{MCU_ID}` with body `{"DeploymentStatus":"Provisioning"}`. The server-side chain:
-
-1. `MessagingChannelUsageFunctions.validateBeforeSave` runs `validateDeploymentStatus` → `validateChannelReadinessOnProvisioning`. For WhatsApp this confirms consent is configured. Rejected writes return HTTP 400 `FIELD_INTEGRITY_EXCEPTION`.
-2. `MessagingChannelUsageFunctions.saveHook_PostStmtExecuteOnce` fires unconditionally after the UPDATE statement. It calls `MessagingChannelUsageFunctionsHelper.handlePostSave` which registers a post-commit `TransactionObserver`.
-3. At commit, the observer calls `ConversationChannelUsageDeploymentStatusService.handleProvisioning` (inherited from `AbstractChannelUsageDeploymentStatusService`), which:
-   - Calls `runProvisioning` — `switch`-dispatches by `MessageType` for the external callout:
-     - `WHATS_APP` → `registerCsotWhatsAppNumber` → `LiveMessageSetupApi.registerWhatsAppNumber` → Meta `/register` + status verification. 15-21s wall-clock.
-     - `FACEBOOK` → `metaGraphApiService.subscribeFacebookPage`.
-     - `TEXT` → `registerCsotSms`.
-     - `AppleBusinessChat`, `Line`, everything else → `default` branch, no external callout, no network wait.
-   - On success: writes `DeploymentStatus = 'Active'` via PLSQL.
-   - On failure: writes `DeploymentStatus = 'Error'` plus `ErrorDetails` (the actual cause — always read this) and a coarse `ErrorReason` category.
-4. Inside the same observer, a second pass syncs `MessagingChannel.IsActive = true` once MCU reaches `Active` (the `isTransitioningStatus` flag skips the flip while status is still `Provisioning`).
-
-All synchronous within the PATCH request — the 204 response only comes back after the full chain completes. WhatsApp: ~15-21s (Meta `/register` round-trip). Apple / Line: ~1s (no external call; just the local save-hook + observer + PLSQL write). Verified on wadtesting 2026-04-30.
+Given a `{CHANNEL_ID}`, reads the channel's `MessagingChannelUsage.Id`, then fires `PATCH /services/data/v{V}/sobjects/MessagingChannelUsage/{MCU_ID}` with body `{"DeploymentStatus":"Provisioning"}`. The server validates the transition, then a post-commit observer dispatches by `MessageType` for the external callout (`WHATS_APP` → Meta `/register`, `FACEBOOK` → page subscribe, `TEXT` → SMS registration; `AppleBusinessChat`, `Line` and everything else take the `default` branch with no callout), writes the terminal `Active` or `Error` (with `ErrorReason` and `ErrorDetails`), and flips `MessagingChannel.IsActive` on `Active`. It is all synchronous within the PATCH: WhatsApp returns after ~15-21s, Apple / LINE in ~1s. Full chain and code references: `references/server-chain.md`.
 
 ## Reference File Index
 
@@ -45,23 +31,18 @@ All synchronous within the PATCH request — the 204 response only comes back af
 | --- | --- |
 | `references/phone-verification.md` | Stage 3 comes back `Error` on a WhatsApp channel with `ErrorDetails` containing `NUMBER_NOT_VERIFIED` or `REVERIFICATION` — the phone-number OTP verification sub-flow. |
 | `references/worked-examples.md` | You want a reference run of the WhatsApp happy-path, Apple activation, a readiness failure, or the already-active no-op. |
+| `references/server-chain.md` | You need the validator / save-hook / observer detail, the per-type callout dispatch, or why REST PATCH equals the old Apex path. |
 | `references/gotchas.md` | Troubleshooting an unexpected result, or before modifying this skill — the eleven known gotchas. |
-
-## Why REST PATCH instead of Apex?
-
-A direct REST PATCH produces the identical save-hook chain as the old `activateChannelUsage` Apex method, with substantially less machinery — no CSRF cookie acquisition, no bootstrap fetch, no Aura response parsing, no double-wrapped `returnValue`. REST semantics are honest: 204 means the transition succeeded; 4xx means it didn't.
-
-Code proof: `MessagingChannelUsageFunctions.saveHook_PostStmtExecuteOnce` fires on any DML path (REST, SOAP, Apex, Metadata API) — there is no Apex-specific gate. The entity XML (`MessagingChannelUsage.entity.xml`) marks `DeploymentStatus` as `editAccess="always"` with no `<readonly>` attribute. The transition validator (`getValidAPIStatusTransitions`) allows `Disabled → Provisioning` (and `New → Provisioning`, and `Error → Provisioning | Deprovisioning`, and `Active → Deprovisioning`). The DB-only transitions `Provisioning → Active | Error` are reserved for the observer's PLSQL call — that's why we write `Provisioning` and let the server pick the terminal state.
 
 ## When NOT to use this skill
 
-- **The channel is already `IsActive=true`.** Re-firing is blocked by the API transition validator (`Active → Provisioning` is not in `getValidAPIStatusTransitions()`) — the PATCH would return 400. The Stage 1 precondition check catches this and emits `noop:true`.
+- **The channel is already `IsActive=true`.** Re-firing is blocked by the API transition validator (`Active → Provisioning` is not in `getValidAPIStatusTransitions()`) — the PATCH would return 400. The Stage 1 precondition check catches this: it emits `noop:true` when the MCU is also `Active`, and `state-mismatch` otherwise.
 - **Routing isn't configured.** `activateChannelUsage` used to fail with `LiveMessageSetupException` / `nullQueueId` at the Apex entry point. With the REST path the same guard lives in `validateChannelReadinessOnProvisioning` — write with `SessionHandlerId=null && FallbackQueueId=null` → 400 `FIELD_INTEGRITY_EXCEPTION`. Run `service-de-channel-routing-configure` first. The Stage 1 check still runs defensively.
 - **The MCU doesn't exist.** Can't PATCH a row that's missing. Run the insertion skill first — it always creates the MCU as a side-effect of `addChannel`.
 
 ## Inputs (from caller)
 
-- `{CHANNEL_ID}` — a 15- or 18-char `MessagingChannel.Id` (prefix `0Mj`). The channel must already exist with a non-null `SessionHandlerId` or `FallbackQueueId`.
+- `{CHANNEL_ID}` — a 15- or 18-char `MessagingChannel.Id` (prefix `0Mj`). The channel must already exist with a non-null `SessionHandlerId` or `FallbackQueueId`. If the caller gives the channel's `DeveloperName` instead (`{DEVELOPER_NAME}`), Stage 0 resolves the Id.
 - `{ORG_ALIAS}` — optional; the `sf` CLI target-org alias. Default: whatever `sf config get target-org` returns. Used for OAuth and SOQL reads.
 - `{API_VERSION}` — optional; REST API version. Default: `68.0`. Any version where `MessagingChannelUsage` is addressable as a standard sobject is fine (v50+ should work; not exhaustively tested).
 
@@ -76,7 +57,7 @@ Unlike the old Aura-based version of this skill, there are no `{POLL_TIMEOUT_S}`
 
 **Success — no-op (already active):**
 ```json
-{"ok": true, "noop": true, "channelId": "0Mj...", "message": "Channel already active"}
+{"ok": true, "noop": true, "channelId": "0Mj...", "mcuId": "0gL...", "deploymentStatus": "Active", "isActive": true, "message": "Channel already active"}
 ```
 
 **Failure — precondition not met:**
@@ -84,6 +65,9 @@ Unlike the old Aura-based version of this skill, there are no `{POLL_TIMEOUT_S}`
 {"ok": false, "kind": "no-routing",     "hint": "run service-de-channel-routing-configure first"}
 {"ok": false, "kind": "no-mcu",         "hint": "no MessagingChannelUsage row for this channel — run the insertion skill first"}
 {"ok": false, "kind": "channel-missing","hint": "MessagingChannel id not found"}
+{"ok": false, "kind": "channel-not-found", "developerName": "..."}
+{"ok": false, "kind": "invalid-input", "field": "developerName"}
+{"ok": false, "kind": "state-mismatch", "channelId": "0Mj...", "isActive": true, "deploymentStatus": "Disabled|Error|null", "hint": "..."}
 ```
 
 **Failure — validator or server-side provisioning error:**
@@ -102,6 +86,18 @@ Unlike the old Aura-based version of this skill, there are no `{POLL_TIMEOUT_S}`
 ```
 
 ---
+
+## Stage 0: Resolve the channel Id (only when given a DeveloperName)
+
+Skip this stage when the caller passed `{CHANNEL_ID}`. Otherwise check `{DEVELOPER_NAME}` against `^[A-Za-z][A-Za-z0-9_]{0,79}$` before it goes into SOQL; if it doesn't match, emit `{ok:false, kind:"invalid-input", field:"developerName"}` and stop. Then look the channel up:
+
+```bash
+sf data query --target-org '{ORG_ALIAS}' \
+  --query "SELECT Id, DeveloperName FROM MessagingChannel WHERE DeveloperName = '{DEVELOPER_NAME}'" \
+  --json > /tmp/amc-resolve.json
+```
+
+One record → `{CHANNEL_ID} = records[0].Id`, continue to Stage 1. Zero records → emit `{ok:false, kind:"channel-not-found", developerName}` and stop; don't guess another channel.
 
 ## Stage 1: Precondition checks
 
@@ -122,16 +118,17 @@ Let `channel = /tmp/amc-precheck-channel.json records[0]` and `mcu = /tmp/amc-pr
 | Condition | Envelope |
 | --- | --- |
 | Channel query returned 0 records | `{ok:false, kind:"channel-missing", hint:"MessagingChannel id not found"}` |
-| `channel.IsActive === true` | `{ok:true, noop:true, channelId, message:"Channel already active"}` — return |
+| `channel.IsActive === true` and `mcu.DeploymentStatus === "Active"` | `{ok:true, noop:true, channelId, mcuId, deploymentStatus:"Active", isActive:true, message:"Channel already active"}` — return |
+| `channel.IsActive === true` but the MCU is missing or not `Active` | `{ok:false, kind:"state-mismatch", channelId, isActive:true, deploymentStatus:<mcu.DeploymentStatus or null>, hint:"the channel says active but its MessagingChannelUsage doesn't — check the channel in Setup → Messaging Settings before retrying"}` — return; don't PATCH |
 | `channel.SessionHandlerId == null && channel.FallbackQueueId == null` | `{ok:false, kind:"no-routing", hint:"run service-de-channel-routing-configure first"}` |
 | MCU query returned 0 records | `{ok:false, kind:"no-mcu", hint:"no MessagingChannelUsage row for this channel — run the insertion skill first"}` |
-| Otherwise | Record `{MCU_ID} = mcu.Id`, `{MESSAGE_TYPE} = channel.MessageType`, `{MESSAGING_PLATFORM_KEY} = channel.MessagingPlatformKey`, `{INITIAL_MCU_STATUS} = mcu.DeploymentStatus` and continue to Stage 2. |
+| Otherwise | Record `{MCU_ID} = mcu.Id`, `{MESSAGE_TYPE} = channel.MessageType`, `{MESSAGING_PLATFORM_KEY} = channel.MessagingPlatformKey`, `{INITIAL_MCU_STATUS} = mcu.DeploymentStatus` and continue to Stage 2. An MCU left in `Error` by an earlier attempt is not a blocker: `Error → Provisioning` is a valid retry (gotcha #2), so re-fire the PATCH and classify the new terminal state. |
 
 Also record `{T0}` (epoch ms at start of Stage 2) so the final envelope can report `durationMs`.
 
 ### Stage 1.1: Fast path for already-provisioning MCU
 
-If `{INITIAL_MCU_STATUS} === "Provisioning"` — the MCU is already mid-flight from a prior call in this transaction window. Skip Stage 2 (firing the PATCH) entirely and jump to Stage 3 (verification). This is a rare race guard: the observer is synchronous with the PATCH, so by the time the caller sees the 204 the status is already terminal (`Active` or `Error`) — `Provisioning` should be invisible from outside. If we do see it in the precheck, something wrote `Provisioning` in a separate DML and the observer is still mid-flight — don't fire a second PATCH.
+If `{INITIAL_MCU_STATUS} === "Provisioning"`, another write is still mid-flight: skip Stage 2 and go to Stage 3. Don't fire a second PATCH. (A rare race: the observer is synchronous, so `Provisioning` is normally invisible from outside.)
 
 ---
 
@@ -139,7 +136,7 @@ If `{INITIAL_MCU_STATUS} === "Provisioning"` — the MCU is already mid-flight f
 
 Use `sf api request rest` so authentication stays inside the CLI's transport — no OAuth token is ever extracted into shell state.
 
-Fire the PATCH. **This call can take 15-30 seconds for WhatsApp** — the observer runs synchronously, including Meta's `/register` round trip. `sf api request rest` has no separate client-side timeout to raise; it waits on the underlying HTTP call.
+Fire the PATCH. **This call can take 15-30 seconds for WhatsApp.** Before the 204 comes back, the server synchronously runs `validateChannelReadinessOnProvisioning` → save-hook → post-commit observer `runProvisioning` → `WHATS_APP` dispatch → Meta `/register` (proxied through the Admin API) → terminal `Active`/`Error` write → `IsActive` sync. `sf api request rest` has no separate client-side timeout to raise; it waits on the underlying HTTP call.
 
 ```bash
 sf api request rest \
@@ -164,13 +161,13 @@ Classify by HTTP status:
 | 400 | `[{errorCode:"INVALID_FIELD_FOR_INSERT_UPDATE" or "MALFORMED_ID", ...}]` | Skill bug — the MCU_ID from Stage 1 was wrong, or the body shape is off. Emit `{ok:false, kind:"transport", status:400, message}`. |
 | 401 | (usually empty) | Bearer token invalid. Emit `{ok:false, kind:"auth", hint:"OAuth token invalid / expired — run 'sf org login web'"}`. |
 | 403 | `[{errorCode:"INSUFFICIENT_ACCESS"}]` | User lacks perm to write `DeploymentStatus`. Emit `{ok:false, kind:"business", errorCode:"INSUFFICIENT_ACCESS", message}`. |
-| 5xx | varies | Transport. The observer may have partially committed — Stage 3's SOQL is the source of truth. Read MCU state; if it's `Active`, report success with a warning; if `Error` or still `Disabled`, classify as `{ok:false, kind:"transport", status, message}`. |
+| 5xx | varies | Transport. The observer may have partially committed — Stage 3's SOQL is the source of truth. Read MCU state; if it's `Active`, continue to Stage 4 and add `"warning": "activation PATCH returned {status}; success confirmed by read-back"` to the envelope only if Stage 4 confirms `IsActive=true`. If `Error` or still `Disabled`, classify as `{ok:false, kind:"transport", status, message}`. |
 
 **Known 400 `FIELD_INTEGRITY_EXCEPTION` messages:**
 
 | Message fragment | Meaning | Envelope |
 | --- | --- | --- |
-| "invalid deployment status transition" | The current status doesn't allow `→ Provisioning` (e.g. MCU is already `Active` — Stage 1 should have caught this, but there's a race window). | Re-read MCU; if now `Active`, emit success-noop. If `Provisioning`, Stage 3 poll. Otherwise emit `{ok:false, kind:"readiness-failed", ...}`. |
+| "invalid deployment status transition" | The current status doesn't allow `→ Provisioning` (e.g. MCU is already `Active` — Stage 1 should have caught this, but there's a race window). | Re-read MCU; if now `Active`, go to Stage 4 and emit the success-noop envelope only if Stage 4 confirms `IsActive=true`. If `Provisioning`, Stage 3 poll. Otherwise emit `{ok:false, kind:"readiness-failed", ...}`. |
 | "consent" / "keyword" / mentions of STOP/HELP | `validateChannelReadinessOnProvisioning` rejected — channel doesn't have required consent configured. | `{ok:false, kind:"readiness-failed", errorCode:"FIELD_INTEGRITY_EXCEPTION", message, hint:"channel requires a ConsentType and a matching MsgChannelLanguageKeyword record (opt-out keyword + confirmation) before activation — run service-de-channel-settings-configure"}`. |
 | "routing" / "queue" / "SessionHandler" | Routing precondition (Stage 1 should have caught, but the validator re-checks). | `{ok:false, kind:"no-routing", message, hint:"run service-de-channel-routing-configure first"}`. |
 | other | Unrecognized validator error. | `{ok:false, kind:"readiness-failed", errorCode, message}`. |
@@ -201,7 +198,7 @@ This sub-flow only runs for WhatsApp channels whose activation failed because Me
 
 ### Stage 3.1: Defensive poll (only if Stage 3 saw `Provisioning`)
 
-The observer's external-callout block (WhatsApp/Facebook/SMS) runs synchronously inside the PATCH request — there's no async queue indirection in `runProvisioning` for any message type (verified against the switch/case in `ConversationChannelUsageDeploymentStatusService`). So a `Provisioning` status at Stage 3 should not happen in steady state. Possible causes if it does: an exception thrown *after* the external call succeeded but before the PLSQL terminal-write ran; unusual instance config with async observer execution; or a future MessageType whose dispatch behavior we haven't accounted for. If Stage 3 returned `Provisioning`, loop:
+`runProvisioning` has no async step for any message type, so this should not happen in steady state (possible causes: an exception between the callout and the terminal write, or an unaccounted-for MessageType). If Stage 3 returned `Provisioning`, loop:
 
 ```bash
 for i in 1 2 3 4 5 6 7 8 9 10; do
@@ -227,9 +224,14 @@ The observer flips `IsActive` inside the same callback as the status terminal wr
 ```bash
 sf data query --target-org '{ORG_ALIAS}' \
   --query "SELECT Id, IsActive FROM MessagingChannel WHERE Id = '{CHANNEL_ID}'" --json > /tmp/amc-verify-channel.json
+
+sf data query --target-org '{ORG_ALIAS}' \
+  --query "SELECT Id, DeploymentStatus, ErrorReason, ErrorDetails FROM MessagingChannelUsage WHERE Id = '{MCU_ID}'" --json > /tmp/amc-verify-mcu.json
 ```
 
-If `IsActive === true`: compute `durationMs = Date.now() - T0` and emit success. If `IsActive !== true` despite MCU `Active`: the `IsActive` sync pass skipped (e.g. `isTransitioningStatus` was true when the observer ran, which shouldn't happen post-terminal). Emit:
+Both reads are fresh — don't reuse a status from an earlier stage, including after the phone-verification retry. **This is the only place the skill emits a success envelope** (apart from the Stage 1 no-op, which applies the same two checks): a 204, a 5xx followed by a good MCU read, or a successful retry is not proof on its own.
+
+If MCU `DeploymentStatus === "Active"` and `IsActive === true`: compute `durationMs = Date.now() - T0` and emit success with both read-back values. If the MCU is no longer `Active`, emit `{ok:false, kind:"provisioning-error", mcuId, errorReason, errorDetails}` from this read. If `IsActive !== true` despite MCU `Active`: the `IsActive` sync pass skipped (e.g. `isTransitioningStatus` was true when the observer ran, which shouldn't happen post-terminal). Emit:
 
 ```json
 {"ok": false, "kind": "provisioning-error", "mcuId": "...", "errorReason": "mcu-active-but-channel-inactive",
@@ -253,6 +255,7 @@ If this skill is the leaf (user invoked it directly), render:
 - `Info: Already active — MessagingChannel {CHANNEL_ID} is IsActive=true. No changes.` (no-op path)
 - `Error: Routing not configured — run 'service-de-channel-routing-configure' skill first.` (no-routing)
 - `Error: No MessagingChannelUsage row — run the insertion skill first.` (no-mcu)
+- `Error: Channel {CHANNEL_ID} reports IsActive=true but its MessagingChannelUsage is {deploymentStatus} — check it in Setup before retrying.` (state-mismatch)
 - `Error: Readiness check failed: {message} — if it mentions consent/keywords, run 'service-de-channel-settings-configure' first.` (readiness-failed)
 - `Error: Activation failed: {errorReason} — {errorDetails}` (provisioning-error)
 - `Error: WhatsApp phone number verification failed: {hint}` (verification-failed)

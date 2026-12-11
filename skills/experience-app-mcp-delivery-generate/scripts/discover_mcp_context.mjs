@@ -3,7 +3,6 @@
 // an access token. Only selected non-secret fields leave this process.
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
-import { isValidDeveloperName } from "./developer_name.mjs";
 
 function sfJson(args) {
   return JSON.parse(execFileSync("sf", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
@@ -38,9 +37,9 @@ function classifyOrg({ IsSandbox, TrialExpirationDate, OrganizationType }) {
 }
 
 function main() {
-  const [targetOrg, serverName, ...extra] = process.argv.slice(2);
-  if (!targetOrg || targetOrg.startsWith("-") || extra.length || (serverName && !isValidDeveloperName(serverName))) {
-    throw new Error("Usage: discover_mcp_context.mjs <target-org-alias> [SERVER_DEV_NAME]");
+  const [targetOrg, ...extra] = process.argv.slice(2);
+  if (!targetOrg || targetOrg.startsWith("-") || extra.length) {
+    throw new Error("Usage: discover_mcp_context.mjs <target-org-alias>");
   }
   const { sourceApiVersion: apiVersion } = JSON.parse(fs.readFileSync("sfdx-project.json", "utf8"));
   if (!/^\d{2,3}\.0$/.test(apiVersion)) throw new Error("SFDX project sourceApiVersion is missing or invalid");
@@ -83,7 +82,7 @@ function main() {
   const orgs = query("Org environment", "SELECT IsSandbox, TrialExpirationDate, OrganizationType FROM Organization", false, ["IsSandbox", "TrialExpirationDate", "OrganizationType"]);
   const environment = orgs?.length === 1 ? { value: classifyOrg(orgs[0]), source: "Organization query" } : null;
   if (orgs && orgs.length !== 1) errors.push("Org environment lookup returned no single Organization record");
-  const servers = query("MCP server", `SELECT Id, DeveloperName, MasterLabel FROM McpServerDefinition${serverName ? ` WHERE DeveloperName = '${serverName}'` : ""}`, true, ["Id", "DeveloperName", "MasterLabel"]);
+  const servers = query("MCP server", "SELECT Id, DeveloperName, MasterLabel FROM McpServerDefinition ORDER BY DeveloperName", true, ["Id", "DeveloperName", "MasterLabel"]);
   const serverAccess = query("MCP activation", "SELECT Id, McpServerId, Active FROM McpServerAccess", true, ["Id", "McpServerId", "Active"]);
   const networkMetadata = listNetworkMetadata();
   const sites = query("Experience Site", "SELECT Id, Name, UrlPathPrefix FROM Network", false, ["Id", "Name", "UrlPathPrefix"]);

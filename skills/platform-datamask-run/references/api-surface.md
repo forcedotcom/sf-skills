@@ -20,10 +20,11 @@ authoritative map.
 
 > **`DataMaskPolicy` is a THIN Metadata API type.** `sf org list metadata-types` returns
 > `DataMaskPolicy` (directory `dataMaskPolicies`) with **no child components** (`childXmlNames: []`).
-> Only `<label>`, `<description>`, and `<runOnRefresh>` serialize into its metadata — object and
-> field membership is **NOT** part of the Metadata API shape (there is no inline `<policyObjects>` /
-> `<policyFields>`, and no standalone `DataMaskPolicyObject` / `DataMaskPolicyField` Metadata API
-> type). Membership lives entirely in the Tooling entities `DataMaskPolicyObject` and
+> Only `<label>`, `<description>`, `<runOnRefresh>`, `<policyType>`, and the optional `<locale>`
+> serialize into its metadata — object and field membership is **NOT** part of the Metadata API
+> shape (there is no inline `<policyObjects>` / `<policyFields>`, and no standalone
+> `DataMaskPolicyObject` / `DataMaskPolicyField` Metadata API type). Membership lives entirely
+> in the Tooling entities `DataMaskPolicyObject` and
 > `DataMaskPolicyField`, which you both **query and insert**. So authoring a complete policy is a
 > **two-step** operation: (1) Metadata-deploy the thin shell (in **mdapi format** — `--metadata-dir`
 > + `package.xml`; a source-format `--source-dir` deploy fails "Could not infer a metadata type"),

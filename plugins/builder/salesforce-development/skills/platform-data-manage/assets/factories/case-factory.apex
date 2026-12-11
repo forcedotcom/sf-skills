@@ -30,19 +30,19 @@ public class TestDataFactory_Case {
      * @return List of Case records
      */
     public static List<Case> create(Integer count, Boolean doInsert) {
-        // Create parent Account and Contact
-        Account parentAccount = new Account(Name = 'Test Parent Account for Cases');
-        insert parentAccount;
-
-        Contact parentContact = new Contact(
-            FirstName = 'Test',
-            LastName = 'CaseContact',
-            AccountId = parentAccount.Id,
-            Email = 'casecontact@testfactory.example.com'
-        );
-        insert parentContact;
-
-        return createForAccountAndContact(count, parentAccount.Id, parentContact.Id, doInsert);
+        if (doInsert) {
+            Account parentAccount = new Account(Name = 'Test Parent Account for Cases');
+            insert parentAccount;
+            Contact parentContact = new Contact(
+                FirstName = 'Test',
+                LastName = 'CaseContact',
+                AccountId = parentAccount.Id,
+                Email = 'casecontact@testfactory.example.com'
+            );
+            insert parentContact;
+            return createForAccountAndContact(count, parentAccount.Id, parentContact.Id, doInsert);
+        }
+        return createForAccountAndContact(count, null, null, doInsert);
     }
 
     /**

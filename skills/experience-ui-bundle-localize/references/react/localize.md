@@ -37,11 +37,8 @@ Replace the JSX literal with a `t()` call and add the import:
 
 ## Step 4 (Wire) — React specifics
 
-Install the i18n dependencies (tell the user to run, from the UI bundle dir):
-
-```bash
-npm install i18next react-i18next i18next-chained-backend i18next-localstorage-backend
-```
+Ask the developer to run the [pinned React install command](./i18n-setup.md#dependencies)
+from the UI bundle directory.
 
 Then scaffold `src/i18n/index.ts` (the `initI18n()` that wires
 `@salesforce/platform-sdk/i18n` into i18next) and `src/i18n/label-manifest.ts`, and call
@@ -65,7 +62,7 @@ in the React reference folder.
 
 ## Depth docs
 
-Framework-neutral (shared with Angular), in [`../common/`](../common/):
+Framework-neutral references shared with Angular:
 - [platform-sdk-i18n.md](../common/platform-sdk-i18n.md) — the shared runtime engine: the Labels GraphQL query, `fetchI18nContext`, the manifest format, batching, and fallback
 - [label-xml.md](../common/label-xml.md) — Custom Labels and translation metadata XML shapes; the `namespace:Key` rules
 - [verifying.md](../common/verifying.md) — serve URL, locale flip, and verifying labels render

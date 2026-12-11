@@ -26,7 +26,8 @@ these never run — the partnership and the SF-side webhook/credit-line share ar
 definition (the prior insert couldn't have succeeded otherwise).
 
 **Stage 2 — customer-side partnership.** Confirm the WABA is shared with Salesforce in Meta Business
-Suite. There's no Graph API to probe this without a customer Meta token, so invoke
+Suite. There's no Graph API to probe this without a customer Meta token, and this skill never
+asks for one (if the user pastes a Meta token, don't repeat or use it; tell them to revoke it), so invoke
 `service-de-waba-integrate` and handle its envelope:
 - success → proceed to Stage 3
 - `{ok:false, kind:"partnership-blocked"}` → propagate; resolve on Meta side and retry

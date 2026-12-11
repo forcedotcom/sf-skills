@@ -16,6 +16,18 @@ The server, tools, and prompts deploy as one Metadata API component with nested 
 
 Deploy the Salesforce-hosted component at `<default-package>/main/default/mcpServerDefinitions/<DeveloperName>.mcpServerDefinition-meta.xml`.
 
+## Server reconciliation
+
+1. Read the [object model](#object-model) and [metadata invariants](#metadata-invariants), then query `McpServerDefinition` by the confirmed DeveloperName. If absent but a local server definition exists, compare it with the bundled template and confirmed inputs using [the MCP repair procedure](../SKILL.md#repair-existing-mcp-metadata). Preserve bindings, reuse the reconciled file, and continue binding review. Verify deployed state in the org.
+2. If the org component is partial, retrieve it and merge into it. Re-rendering can drop tools, prompts, or resources that discovery did not reconstruct. Before retrieval, identify any existing destination and confirm whether it may be overwritten. Retrieve `McpServerDefinition:<name>` so `<default-package>/main/default/mcpServerDefinitions/<name>.mcpServerDefinition-meta.xml` exists for Phase 4 to merge.
+3. Use Phase 4's `merge_tools.mjs` to preserve existing bindings while adding approved tools and prompts. Reuse a complete server and ask before changing its bindings. For a new setup or requested extension, complete Phase 4 even when bindings already exist. On interruption, skip it only when prior user decisions confirm intended bindings and they are verified complete locally and in the org.
+
+When the local server component is missing, show its destination and confirm the local write before rendering it without bindings. Choose a human-readable `<SERVER_LABEL>` such as "Support Automation MCP" that differs from the DeveloperName.
+
+```bash
+node "<skill-dir>/scripts/render_mcp_server.mjs" <default-package>/main/default <SERVER_DEV_NAME> <SERVER_LABEL> <SERVER_DESC>
+```
+
 ## Metadata invariants
 
 - Use the bundled server asset and `merge_tools.mjs`; do not hand-build or directly edit `<tools>` or `<prompts>` XML.
@@ -32,7 +44,7 @@ Deploy the Salesforce-hosted component at `<default-package>/main/default/mcpSer
 
 Run preflight and recover the confirmed site, server, intended bindings/widgets, and prior approvals. Ask only for missing or ambiguous choices. Use `check_setup_progress.mjs` for observations, not proof of setup completion. Read-only review stops with findings and unresolved checks; creation, retrieval, repairs, deployment, activation, and permission audits are outside that path.
 
-- The OAuth client is the Agentic Identity agent's managed ECA; its scopes and callbacks are managed there, not by this skill. Ask the user to check the agent's configuration.
+- OAuth scopes and callbacks are managed in the Agentic Identity agent's configuration, not by this skill. Ask the user to check it.
 - Inspect the actual local server XML against the bundled asset and confirmed intent, preserving intentional overrides. Compare with deployed state through read-only queries where available. Local files and activation alone do not establish deployed configuration or client readiness.
 - Compare every intended tool/prompt with the authoritative available metadata and action/template contracts. Read `tool-bindings.md` to review existing behavior flags as well as new ones. Follow `widget-resources.md` for applicable dependencies/links. Report missing, contradictory, stale, or unverifiable settings; permission setup remains an admin reminder.
 - For deployment requests, show the exact stack files and unresolved dependencies before Phase 5. Reuse prior approvals only for the same target, files, and actions. Keep client testing pending until verified.

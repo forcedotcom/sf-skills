@@ -29,20 +29,24 @@ public class TestDataFactory_Task {
      * @return List of Task records
      */
     public static List<Task> create(Integer count, Boolean doInsert) {
-        // Create parent Account and Contact for Who field
-        Account parentAccount = new Account(Name = 'Test Parent Account for Tasks');
-        insert parentAccount;
-
-        Contact parentContact = new Contact(
-            FirstName = 'Test',
-            LastName = 'TaskContact',
-            AccountId = parentAccount.Id
-        );
-        insert parentContact;
+        Id whoId = null;
+        Id whatId = null;
+        if (doInsert) {
+            Account parentAccount = new Account(Name = 'Test Parent Account for Tasks');
+            insert parentAccount;
+            Contact parentContact = new Contact(
+                FirstName = 'Test',
+                LastName = 'TaskContact',
+                AccountId = parentAccount.Id
+            );
+            insert parentContact;
+            whoId = parentContact.Id;
+            whatId = parentAccount.Id;
+        }
 
         List<Task> records = new List<Task>();
         for (Integer i = 0; i < count; i++) {
-            records.add(buildRecord(i, parentContact.Id, parentAccount.Id));
+            records.add(buildRecord(i, whoId, whatId));
         }
         if (doInsert && !records.isEmpty()) {
             insert records;

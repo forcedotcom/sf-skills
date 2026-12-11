@@ -83,6 +83,6 @@ vlocity -sfdx.username [targetAlias] -job [jobFile].yaml packGetDiffs
 ## Requirements
 
 - Node.js 18+
-- Vlocity Build CLI (`npm install --global vlocity`)
+- Vlocity Build CLI, pinned to the reviewed release (`npm install --global vlocity@1.17.21`)
 - Salesforce CLI v2 (for org auth and context)
 - Source and target org access

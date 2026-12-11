@@ -29,7 +29,7 @@ The icon is for the directory listing, not an MCP tool widget. If the client val
 
 ## Configuration for the bundled generator
 
-This example is a configuration schema illustration, not real connection data. Replace every value using the selected org and user choices. Keep the temporary config outside both this repo and the public output.
+This example is a configuration schema illustration, not real connection data. Replace every value using the selected org and user choices. Pass it to the generator on stdin; do not save it to a file.
 
 ```json
 {
@@ -61,7 +61,7 @@ Use `skills: []` for an MCP-only plugin. Substitute the selected environment (`p
 
 ### Callback port input
 
-Set `mcp.callbackPort` only to a user-selected JSON integer from 1 through 65535, and only with the `claude-code` profile. Omit the input when the user skips or cannot provide a port; do not supply `null`, an empty string or a guessed value. The port comes from the user, or, with the user's approval to retrieve from the org, from the `callbackUrls` returned by `retrieve_agent_client_id.mjs` (the port of a localhost/loopback URL). If several loopback URLs carry different ports, ask which to use; if none does, ask or skip. Check that the redirect URI matches the callback URL registered on the agent's managed ECA; report that check as pending if unverified, and do not modify org settings as part of packaging.
+Set `mcp.callbackPort` only to a JSON integer from 1 through 65535, and only with the `claude-code` profile. The port comes from the localhost/loopback URL in the `callbackUrls` returned by `retrieve_agent_client_id.mjs` when the agent lookup ran, otherwise from the user (see step 3 of the skill). Omit the input when the user skips or no port is available; do not supply `null`, an empty string or a guessed value. Check that the redirect URI matches the callback URL registered on the agent's managed ECA; report that check as pending if unverified, and do not modify org settings as part of packaging.
 
 Present the generated README's **Local check** instructions, preserving one command per fenced block and its safely quoted destination. Adapt the CLI path when needed. The launch command is for the user to run; do not start an interactive session automatically.
 

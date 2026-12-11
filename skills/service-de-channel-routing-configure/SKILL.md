@@ -2,7 +2,7 @@
 name: service-de-channel-routing-configure
 description: "Configure routing on a newly-inserted Enhanced `MessagingChannel` so activation will accept it. Given a `{CHANNEL_ID}`, walks through picking a routing type (Omni-Channel Queue, Omni-Flow, Agentforce Service Agent, Digital Worker, or direct User), locates or provisions the target, then PATCHes `SessionHandlerId` (plus `FallbackQueueId` where required). Use between insertion and activation — activation fails server-side with `nullQueueId`/`LiveMessageSetupException` if no valid `SessionHandlerId` is set. Do not use for full end-to-end setup — use `service-de-headless-channel-configure`."
 metadata:
-  version: "1.1"
+  version: "1.2"
   minApiVersion: "67.0"
   domains: ["Service"]
   cliTools:
@@ -47,6 +47,7 @@ Provisioning behavior:
 
 | Reference file | Load when |
 | --- | --- |
+| `references/existing-routing.md` | Stage 1 finds `SessionHandlerId` or `FallbackQueueId` already set — the per-prefix target lookup and the no-op / `asa-target-inactive` rules. |
 | `references/queue-creation.md` | The user picked "create a new queue" on the Queue routing path — full Metadata API scaffold → deploy → ID lookup → optional member add. |
 | `references/target-locate.md` | You need the per-domain SOQL to locate and validate an eligible target (Queue, Flow, ASA, Digital Worker, User) and the FallbackQueue requirement matrix. |
 | `references/named-queue.md` | The caller supplied `{QUEUE}` (a queue the user named). |
@@ -66,6 +67,8 @@ Provisioning behavior:
 - `{QUEUE}` — optional; a queue the user named (label, DeveloperName, or `00G` Id). Implies Queue routing — no routing-type prompt.
 - `{ORG_ALIAS}` — optional; the `sf` CLI target-org alias. Default: whatever `sf config get target-org` returns. All SOQL, PATCH, and Metadata deploys run against this org.
 
+**Check inputs before the first query.** `{CHANNEL_ID}` must match `^0Mj[A-Za-z0-9]{12}([A-Za-z0-9]{3})?$` and `{ORG_ALIAS}` (as supplied, or as resolved from `sf config get target-org`) must match `^[A-Za-z0-9._@-]+$`. If either doesn't match exactly, halt with `{ok:false, kind:"invalid-input", field, hint}` — don't trim or reformat it. `{QUEUE}` and any other name the user types are free text: encode them before they go into a SOQL literal (rule in `references/named-queue.md`). Every id read back from a query (`{TARGET_ID}`, `{FALLBACK_QUEUE_ID}`, `{QUEUE_ID}`) must match `^[A-Za-z0-9]{15}([A-Za-z0-9]{3})?$` before it goes into a later query or the PATCH.
+
 ## Output (to caller)
 
 One of:
@@ -82,7 +85,7 @@ One of:
 
 **Success — Flow routing configured:**
 ```json
-{"ok": true, "routingType": "flow", "sessionHandlerId": "300...", "fallbackQueueId": "00G...", "flowName": "...", "flowDeveloperName": "...", "created": false}
+{"ok": true, "routingType": "flow", "sessionHandlerId": "300...", "fallbackQueueId": "00G...", "flowName": "...", "flowDeveloperName": "...", "flowActiveVersionId": "301...", "created": false}
 ```
 
 **Success — ASA routing configured:**
@@ -112,6 +115,8 @@ One of:
 ```json
 {"ok": false, "kind": "metadata-deploy-failed", "message": "..."}
 {"ok": false, "kind": "patch-failed", "message": "..."}
+{"ok": false, "kind": "invalid-input", "field": "CHANNEL_ID|ORG_ALIAS|QUEUE", "hint": "..."}
+{"ok": false, "kind": "flow-version-changed", "target": "300...", "expected": "301...", "actual": "301...|null"}
 {"ok": false, "kind": "verify-failed", "hint": "PATCH returned success but re-read shows SessionHandlerId still null — permission or trigger issue"}
 ```
 
@@ -131,38 +136,7 @@ sf data query --target-org '{ORG_ALIAS}' \
 
 Parse with `node -e` or `jq`. If the record is missing — halt with `Error: Channel {CHANNEL_ID} not found — check the id, or run the insertion skill first.`
 
-If `SessionHandlerId` is non-null, branch on the Id prefix to figure out what the existing routing target is, then no-op with the right envelope. The prefix maps 1:1 to the SessionHandler domain (verified against `MessagingChannel.entity.xml`). Existing routing is not automatically healthy: the target lookup must return exactly one eligible row before reporting a successful no-op.
-
-| Prefix | Domain / Target | Lookup query | routingType |
-| --- | --- | --- | --- |
-| `00G` | `Group` (Type=Queue) | `SELECT Id, Name, DeveloperName FROM Group WHERE Id='<sh>' AND Type='Queue'` | `queue` |
-| `300` | `FlowDefinition` | `SELECT DurableId, Label, ApiName FROM FlowDefinitionView WHERE DurableId='<sh>'` | `flow` |
-| `0Xx` | `BotDefinition` (ASA) | `SELECT Id, DeveloperName, MasterLabel, AgentType, BotUserId, (SELECT Id, Status FROM BotVersions WHERE Status='Active' LIMIT 1) FROM BotDefinition WHERE Id='<sh>'` | `asa` |
-| `1iE` | `AgenticCtxtDecorDefinition` (Digital Worker) | `SELECT Id, DeveloperName, MasterLabel FROM AgenticCtxtDecorDefinition WHERE Id='<sh>'` | `digital_worker` |
-| `005` | `User` | `SELECT Id, Name FROM User WHERE Id='<sh>'` | `user` |
-
-```bash
-SESSION_HANDLER_ID="$(node -e 'console.log(JSON.parse(require("fs").readFileSync("/tmp/ccr-channel.json","utf8")).result.records[0].SessionHandlerId)')"
-PREFIX="${SESSION_HANDLER_ID:0:3}"
-case "$PREFIX" in
-  00G) sf data query --target-org '{ORG_ALIAS}' --query "SELECT Id, Name, DeveloperName FROM Group WHERE Id = '$SESSION_HANDLER_ID' AND Type = 'Queue'" --json > /tmp/ccr-noop-target.json ;;
-  300) sf data query --target-org '{ORG_ALIAS}' --query "SELECT DurableId, Label, ApiName FROM FlowDefinitionView WHERE DurableId = '$SESSION_HANDLER_ID'" --json > /tmp/ccr-noop-target.json ;;
-  0Xx) sf data query --target-org '{ORG_ALIAS}' --query "SELECT Id, DeveloperName, MasterLabel, AgentType, BotUserId, (SELECT Id, Status FROM BotVersions WHERE Status='Active' LIMIT 1) FROM BotDefinition WHERE Id = '$SESSION_HANDLER_ID'" --json > /tmp/ccr-noop-target.json ;;
-  1iE) sf data query --target-org '{ORG_ALIAS}' --query "SELECT Id, DeveloperName, MasterLabel FROM AgenticCtxtDecorDefinition WHERE Id = '$SESSION_HANDLER_ID'" --json > /tmp/ccr-noop-target.json ;;
-  005) sf data query --target-org '{ORG_ALIAS}' --query "SELECT Id, Name FROM User WHERE Id = '$SESSION_HANDLER_ID'" --json > /tmp/ccr-noop-target.json ;;
-  *)   echo "{\"records\":[{\"Id\":\"$SESSION_HANDLER_ID\"}]}" > /tmp/ccr-noop-target.json ;;
-esac
-```
-
-For an existing ASA (`0Xx`), require a non-null `BotUserId` and one returned `BotVersions` row with `Status='Active'`. If either is missing, return the following failure instead of a successful no-op. Do not clear or replace the channel routing automatically:
-
-```json
-{"ok":false,"kind":"asa-target-inactive","routingType":"asa","sessionHandlerId":"0Xx...","hint":"The configured Agentforce Service Agent has no BotUser or active BotVersion. Activate the agent in Setup, then re-run routing validation."}
-```
-
-For other prefixes, require exactly one target lookup row. Report the success-noop envelope (include the existing `FallbackQueueId` from the Stage 1 read) only after the target-specific eligibility check succeeds, then return.
-
-If `FallbackQueueId` is non-null but `SessionHandlerId` is null — still no-op. That's a partially-configured Flow/ASA state; don't touch it, but flag it in the envelope `message` (`"FallbackQueue set but SessionHandler null — incomplete routing, review in Setup"`) since activation will still fail readiness without a SessionHandler.
+If either field is set, **load `references/existing-routing.md` and follow it** before reporting a no-op. Existing routing isn't automatically healthy. The id prefix (`00G` queue, `300` flow, `0Xx` ASA, `1iE` Digital Worker, `005` user) names the target. Its lookup must return exactly one eligible row; an ASA also needs a BotUser and an active BotVersion, or the result is `asa-target-inactive`. Never clear or replace existing routing.
 
 ---
 
@@ -277,6 +251,8 @@ By this point we have a **routing target id** in `{TARGET_ID}` and know its `{RO
 
 `SessionHandler` is a polymorphic FK spanning `[Group, FlowDefinition, User, BotDefinition, AgenticCtxtDecorDefinition]` (per `MessagingChannel.entity.xml`; the BotDefinition/AgenticCtxtDecorDefinition targets only materialize on Agentforce-licensed orgs). The standard REST sObject PATCH accepts whichever Id type fits. The **FallbackQueue rule is enforced server-side** (`validateSessionHandler`): Flow/ASA/Digital Worker reject a null FallbackQueue; Queue/User reject a non-null one.
 
+**Flow path only — check the flow version first.** Before this PATCH, re-read the picked flow and confirm it is still active at the `ActiveVersionId` the user approved (`references/target-locate.md` → "Version check"). If it changed, don't PATCH — re-confirm with the user or halt with `flow-version-changed`. This skill never activates, deploys, or edits a flow.
+
 For the FallbackQueue paths, write both fields in one PATCH so the record never passes through an invalid intermediate state:
 
 ```bash
@@ -344,14 +320,6 @@ Report the JSON envelope. If this skill is the leaf (user invoked it directly), 
 
 ---
 
-## Worked examples
+## Gotchas and worked examples
 
-For reference runs of both the reuse-an-existing-queue fast path (validated on test1) and the create-a-new-queue-via-Metadata-API path, see `references/worked-examples.md`.
-
----
-
-## Gotchas
-
-Known gotchas — `Group.Type` filtering, DeveloperName uniqueness, QueueRoutingConfig naming, empty-queue caveats, Metadata-API-only queue creation, the per-domain **FallbackQueue requirement matrix**, the server-side `nullQueueId` / readiness enforcement point, the **Standard-vs-Enhanced** SessionHandler write restriction, and `SessionHandler` polymorphism across org shapes.
-
-**When troubleshooting an unexpected result, or before modifying this skill, load `references/gotchas.md` and follow it — it is the complete list.**
+**When troubleshooting an unexpected result, or before modifying this skill, load `references/gotchas.md` and follow it — it is the complete list** (queue filtering and naming, the FallbackQueue matrix, where `nullQueueId` is enforced, Standard-vs-Enhanced writes). Reference runs of each path are in `references/worked-examples.md`.

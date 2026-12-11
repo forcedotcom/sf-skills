@@ -1,142 +1,69 @@
 ---
 name: service-helpagent-coordinate
-description: "Use to set up, configure, ground, or go live with a Salesforce Help Agent (an Agentforce Service Agent in Service Cloud) via a guided four-checkpoint flow. Use whenever a user says any of: set up / create / build / add a help agent, service agent, or support chat agent; add or embed a chat widget on a website or Experience Cloud / LWR site; put a help agent on a channel (web chat, voice, phone, help portal); ground a help agent on Salesforce Knowledge; or wants an AI to answer customer questions, manage support cases, and escalate to a human. The right skill even when the request names only one part or references help-agent-spec.md or the Agentforce Quick Setup wizard. DO NOT TRIGGER when authoring a brand-new agent with no Help Agent lineage (use agentforce-generate), configuring OAuth/ECAs (use integration-connectivity-connected-app-configure), or only deploying metadata (use platform-metadata-deploy)."
-allowed-tools: Bash Read Write Edit Glob Grep WebFetch AskUserQuestion TodoWrite
+description: "Use to set up, configure, ground, or go live with a Salesforce Help Agent (an Agentforce Service Agent in Service Cloud) via a guided four-checkpoint flow. Use whenever a user says any of: set up / create / build / add a help agent, service agent, or support chat agent; add or embed a chat widget on a website or Experience Cloud / LWR site; put a help agent on a channel (web chat, voice, phone, SMS, WhatsApp, help portal); ground a help agent on Salesforce Knowledge; or wants an AI to answer customer questions, manage support cases, and escalate to a human. The right skill even when the request names only one part or references help-agent-spec.md or the Agentforce Quick Setup wizard. DO NOT TRIGGER when authoring a brand-new agent with no Help Agent lineage (use agentforce-generate), configuring OAuth/ECAs (use integration-connectivity-connected-app-configure), or only deploying metadata (use platform-metadata-deploy)."
+allowed-tools: Read Write Edit Glob Grep WebFetch AskUserQuestion TodoWrite
 metadata:
-  version: "0.9"
+  version: "1.0"
   domains: ["Service", "Agentforce", "Experience"]
-  minApiVersion: "67.0"
+  minApiVersion: "68.0"
   relatedSkills:
     - "agentforce-generate"
-    - "dx-org-permission-set-assign"
     - "integration-connectivity-connected-app-configure"
     - "platform-metadata-deploy"
-    - "service-agentforce-channel-configure"
-    - "service-agentforce-contact-center-coordinate"
-    - "service-concierge-portal-generate"
-    - "service-digital-engagement-channel-configure"
-    - "service-digital-engagement-deployment-configure"
-    - "service-digital-engagement-messaging-site-integrate"
-  cliTools:
-    - tool: ["curl"]
-      semver: ">=7.0.0"
-    - tool: ["sf"]
-      semver: ">=2.139.6"
-    - tool: ["python3"]
-      semver: ">=3.8"
+    - "service-knowledge-enablement-orchestrator-configure"
 ---
 
 # service-helpagent-coordinate: Service Cloud Help Agent, guided setup
 
-Coordinate existing skills to set up a **Service Cloud Help Agent** (Agentforce Service Agent) on a Salesforce org using the Help Agent Quick Setup flow and canonical spec; do **not** author a new agent primitive.
+Set up a **Service Cloud Help Agent** (Agentforce Service Agent) on a Salesforce org with the same Connect APIs the Help Agent setup page uses, through the MCP `dispatch` tools; do **not** author a new agent primitive.
 
 ## Why this skill exists
 
-Until the official Help Agent template-creation API ships, `assets/help-agent-spec.md` supplies the canonical Quick Start template. Treat it as the source of truth for Help Agent lineage (topics, actions, instructions), not a generic agent.
+The Help Agent is created from the official template through `POST /connect/self-service/setup/helpAgent`. `assets/help-agent-spec.md` is the guided flow around that call.
 
 ## Scope
 
 **In scope:**
 - Guided, four-checkpoint Help Agent setup (identity → grounding → channel → go-live)
-- Knowledge grounding via Agentforce Data Library (ADL)
-- Web Chat / Help Portal channel setup and Experience Cloud site embed
-- Readiness checks (licenses, Einstein Agent User, Data Cloud permission sets)
+- Knowledge grounding for the agent's smart-search subagent
+- Channels: Web Chat, Help Portal, Voice, SMS and WhatsApp, plus a new Experience Cloud site with the chat on it
+- Readiness checks (feature enablement, licence seats)
 
-**Out of scope — delegate elsewhere:**
-- OAuth / External Client App setup → [integration-connectivity-connected-app-configure](../integration-connectivity-connected-app-configure/SKILL.md)
+**Out of scope — not handled here; tell the user which skill covers it:**
+- OAuth / External Client App setup → `integration-connectivity-connected-app-configure`
 - Raw agent authoring with no Help Agent lineage → `agentforce-generate`
-- Metadata deploy/retrieve → `platform-metadata-deploy`
 
 ## Prerequisites
 
-- Claude Code + Salesforce CLI installed and an authenticated org (see repo `README.md`)
-- MCP servers registered: `metadata-experts`, `sobject-reads`
-- Salesforce Skills installed into `.agents/skills/` (or `.claude/skills/`)
-- **A Salesforce org with the required features enabled (or enable-able via metadata):** Agentforce, Einstein Generative AI, Knowledge, Experience Cloud, and Data Cloud. Any org shape that meets this bar works — production, sandbox, scratch, or Developer Edition. The readiness check in `assets/help-agent-spec.md` §4.0 detects each feature and enables what can be enabled; it stops with a clear message if a required capability is missing and cannot be turned on.
+- **The Salesforce Headless 360 MCP connector, connected to the target org.** `describe` serves this skill's steps, and `dispatch` and `dispatch_readonly` make every org call in it; no Salesforce CLI is needed on any path.
+- **A Salesforce org with the required features enabled (or enable-able):** Agentforce, Einstein Generative AI, Knowledge, Experience Cloud, Data Cloud and Self-Service Concierge. Any org shape that meets this bar works: production, sandbox, scratch or Developer Edition. The readiness check in `assets/help-agent-spec.md` §4.0 detects each feature and enables what can be enabled; it stops with a clear message if a required capability is missing and cannot be turned on.
 
-## Skills this coordinates
+## What runs where
 
-The spec feeds these existing skills — do **not** author a new Help Agent skill:
+Every channel runs through this skill's MCP tools, with no Salesforce CLI. Only Knowledge enablement goes to a sibling skill (`service-knowledge-enablement-orchestrator-configure`).
 
-| Skill | Role |
-|---|---|
-| `agentforce-generate` | Agent authoring + ADL provisioning/grounding (see its `references/data-library-reference.md`, `references/org-setup-for-adl.md`) |
-| `dx-org-permission-set-assign` | Data Cloud permission-set assignment |
-| `service-digital-engagement-channel-configure` + `service-agentforce-channel-configure` | Deploy channel (Queue routing), then PATCH `SessionHandlerId` to bind agent (see `references/channel-web-chat.md`) |
-| `service-digital-engagement-deployment-configure` | Embedded Service Deployment — supports both LWR (`ChatterNetworkPicasso`) and Aura (`ChatterNetwork`) sites |
-| Self Service Connect API `POST /connect/self-service/site` (not a skill) | Experience Cloud (LWR) site — used when the org has none |
-| `service-digital-engagement-messaging-site-integrate` | Widget placement + embed (Checkpoint 4) |
-
-## Skills inventory pre-flight (advisory — never a hard stop)
-
-Sibling skills resolve from `.claude/skills/` directories **or** an on-demand runtime catalog. An absent `.claude/skills/<name>` directory does **not** prove a dependency is unavailable.
-
-Run this check **once, silently, for your own awareness** — never as the run's first user-facing output:
-
-```bash
-for skill in agentforce-generate dx-org-permission-set-assign service-digital-engagement-channel-configure service-digital-engagement-deployment-configure service-digital-engagement-messaging-site-integrate service-concierge-portal-generate service-agentforce-channel-configure; do
-  [ -d ".claude/skills/$skill" ] && echo "OK: $skill" || echo "resolve-at-runtime: $skill"
-done
-```
-
-**Do not stop, and do not open the run with a missing-dependency roll call.** Proceed with the checkpoints; delegate to each sibling skill only when the flow actually reaches it. If — and only if — a delegation step is actually reached and that specific skill cannot be resolved at that moment, surface *that one skill* by name at that point. Never front-load the full seven-skill inventory as the deliverable; it is not a decision the user owns and it is not the report.
+| Channel | Reference | Calls |
+|---|---|---|
+| Web Chat (own website or new LWR site) | `references/channel-web-chat.md` | enhanced-chat create, escalation flow and route, site create |
+| Help Portal | `references/channel-help-portal.md` | two enhanced-chat deployments, site create, Agentforce Orchestrator create, binding records |
+| Voice | `references/channel-voice.md` | voice channel create, attach, outbound flow, agent script |
+| SMS, WhatsApp | `references/channel-messaging.md` | channel list, attach or SMS convert, escalation route |
+| Web Chat on an existing Experience Cloud site, and every other channel type | none | No API; manual follow-up (see "What has no API") |
 
 ---
 
 ## Workflow
 
-Read `assets/help-agent-spec.md` first — it is the authoritative flow and is intentionally kept small. **Do not pre-load the rest.** The heavy or conditional material is split into `references/` and read only when the flow reaches it (progressive disclosure — this is deliberate, to keep token usage low):
+Read `assets/help-agent-spec.md` first — it is the authoritative flow and is intentionally kept small. **Do not pre-load the rest.** The heavy or conditional material is split into `references/` and read only when the flow reaches it. Read only the channel file from "What runs where" that matches the user's selection. Then run the interactive setup **without one-shotting**: walk the user through four checkpoints in order, waiting for a reply at each.
 
-- **`references/agent-script.md`** — the ~500-line canonical agent script + placeholder list. Load it **only when you are ready to create the agent, after Checkpoint 2** — not during Checkpoints 1, 3, or 4.
-- **`references/channel-web-chat.md`** — Web Chat provisioning detail. Load **only if the user picks Web Chat** at Checkpoint 3.
-- **`service-concierge-portal-generate`** — Help Portal / Agentforce Concierge portal deploy. **Delegate to this skill** if the user picks Help Portal at Checkpoint 3 — do not inline the portal runbook steps here. Pass `$ORG`, `$BOT_ID`, and `$BOT_DEV_NAME` as context so the skill skips its own entry-point questions.
-- **`references/channel-voice.md`** — Voice channel wiring detail (existing numbers only). Load only if the user picks Voice.
+### Readiness check (silent, MANDATORY)
+0. **Production guard.** `dispatch_readonly` with `method: "GET"`, path `/services/data/v68.0/query`, `q` = `SELECT Name, IsSandbox, OrganizationType, TrialExpirationDate FROM Organization`. Every `dispatch_readonly` call in this flow passes `method: "GET"` and runs SOQL through that path; without the method the call is rejected. If `IsSandbox` is false and `TrialExpirationDate` is null, treat the org as production (Developer Edition orgs land here too). Before the first write, tell the user once which org this is and what the setup changes there (feature enablement, a new agent and agent user, a messaging channel and deployment), and ask for explicit confirmation. A sandbox or scratch org needs no extra confirmation.
+1. **Detect** features with `dispatch_readonly` `GET /services/data/v68.0/connect/service/agent-deployment/prerequisites` (the Quick Setup wizard's own check). It reports `agentforce`, `dataCloud`, `digitalExperiences` and `omniChannel`. Knowledge is checked at Checkpoint 2; Self-Service Concierge is not reported here; step 4 checks it.
+2. **Enable what is off** with `dispatch` `POST .../agent-deployment/prerequisites` `{"mode": "custom", "features": ["<each false feature>"]}` after the user agrees. Data Cloud provisions in the background: offer to enable and come back later, or wait now. If a feature cannot be enabled, name it and stop.
+3. **Verify licence seats** with `dispatch_readonly` (`method: GET`, path `/services/data/v68.0/query`, `query_params: {"q": "SELECT MasterLabel, TotalLicenses, UsedLicenses FROM PermissionSetLicense WHERE DeveloperName IN ('AgentforceServiceAgentUserPsl','GenieDataPlatformStarterPsl','EinsteinGPTPromptTemplatesPsl')"}`). For each, `UsedLicenses < TotalLicenses` must hold; if any is full, stop and name it.
+4. **Check Self-Service Concierge and your access** with `dispatch_readonly` `GET /services/data/v68.0/connect/self-service/setup/agentOrchestrator`. This read has the same two access checks as the Checkpoint 1 create call: Concierge is on for the org, and the user can manage the Agentforce orchestrator. An access error here means the create would fail too. Say which check failed and stop before any write.
 
-Read the one channel file that matches the user's selection — never all three. Then run the interactive setup **without one-shotting**: walk the user through four checkpoints in order, waiting for a reply at each.
-
-### Readiness check (silent, MANDATORY, do not reorder)
-Order is load-bearing — running step 3 before step 2 fails with `PermissionSet not found: GenieUserEnhancedSecurity` because the Data Cloud permission sets do not exist in the org until Data Cloud itself is turned on:
-1. **Verify PSL seat availability, then create a dedicated Einstein Agent User for this agent.** First confirm the three required PSLs have available seats:
-   ```bash
-   sf data query --target-org $ORG --json \
-     --query "SELECT MasterLabel, TotalLicenses, UsedLicenses FROM PermissionSetLicense WHERE DeveloperName IN ('AgentforceServiceAgentUserPsl', 'GenieDataPlatformStarterPsl', 'EinsteinGPTPromptTemplatesPsl')"
-   ```
-   For each, `UsedLicenses < TotalLicenses` must be true. If any PSL is at capacity, stop and surface which one is exhausted — the PSG assignment will fail and there is nothing the skill can do until a seat is freed or provisioned.
-
-   If all three have capacity, create the user. Do not reuse any existing Einstein Agent User — each Help Agent gets its own. Username: `{agentDevName}_user@{orgId}.ext` (15-char org Id from `sf org display`). Email: `noreply@salesforce.com`. Profile: `Einstein Agent User` (query `SELECT Id FROM Profile WHERE Name = 'Einstein Agent User'` to get the ProfileId, then `sf data create record --sobject User`). If a user with exactly that username already exists, reuse it (idempotent). Then assign all four of the following **before publishing the agent**:
-   - `AgentforceServiceAgentUserPsg` (Permission Set Group) — assigns three PSLs in one call: `Agentforce Service Agent User`, `Data Cloud`, and `Einstein Prompt Templates`. Use `sf org assign permsetgroup`.
-   - `AgentforceServiceAgentSecureBase` (Permission Set) — required for all service agents. Use `sf org assign permset`.
-   - `AgentforceKnowledgeUser` (Permission Set, `force` namespace) — required because the Help Agent uses the `knowledge:` block. Use `sf org assign permset`.
-   - `{AgentName}_Access` (custom Permission Set) — created by `agentforce-generate` for agent-specific Apex/object access.
-
-   Verify PSL assignments landed: `SELECT PermissionSetLicense.DeveloperName FROM PermissionSetLicenseAssign WHERE Assignee.Username = '{agentDevName}_user@{orgId}.ext'` — expect `AgentforceServiceAgentUser`, `DataCloud`, `EinsteinPromptTemplates`.
-
-   **Capture the username** (`{agentDevName}_user@{orgId}.ext`) — it is the value for `<default_agent_user_placeholder>` in the agent script. The agent runs as this user at runtime.
-
-   **Pre-publish gate — verify before every `sf agent publish authoring-bundle` call.** Skipping this causes a masked 401→404: SFAP returns HTTP 401 "User doesn't have access to agent" when the Einstein Agent User is missing `AgentforceServiceAgentUserPsg`, and jsforce's session-refresh retry silently converts that 401 to `ERROR_HTTP_404`. Verify all four assignments are present before invoking the CLI:
-
-   ```bash
-   AGENT_USER_ID=$(sf data query --target-org $ORG --json \
-     --query "SELECT Id FROM User WHERE Username='{agentDevName}_user@{orgId}.ext'" \
-     | python3 -c "import sys,json; print(json.load(sys.stdin)['result']['records'][0]['Id'])")
-
-   # Must return exactly 1 row — if 0, assign before continuing
-   sf data query --target-org $ORG --json \
-     --query "SELECT PermissionSetGroup.DeveloperName FROM PermissionSetAssignment \
-              WHERE AssigneeId='${AGENT_USER_ID}' \
-              AND PermissionSetGroup.DeveloperName='AgentforceServiceAgentUserPsg'"
-
-   # Must return 2 rows — if any are missing, assign before continuing
-   sf data query --target-org $ORG --json \
-     --query "SELECT PermissionSet.Name FROM PermissionSetAssignment \
-              WHERE AssigneeId='${AGENT_USER_ID}' \
-              AND PermissionSet.Name IN ('AgentforceServiceAgentSecureBase','AgentforceKnowledgeUser')"
-   ```
-
-   Do not call `sf agent publish authoring-bundle` until all four assignments return non-empty results.
-
-2. **Enable Data Cloud** — must complete before step 3 (permission sets don't exist until Data Cloud is on). If Data Cloud is not yet provisioned, offer the user the choice up front — enable and come back later, or wait through it now.
-3. **CRITICAL — Assign the Data Cloud permission sets immediately after enablement.** Non-negotiable — skipping it ships an agent whose grounding returns empty `knowledgeSummary` at runtime even though ADL indexing reports SUCCESS. The PSG assigned in step 1 covers this once Data Cloud is on.
+Do **not** create an Einstein Agent User or assign its base permission sets by hand. `createHelpAgent` (Checkpoint 1) creates a dedicated agent user (profile "External Einstein Agent User", permission set group `AgentforceServiceAgentUserPsg`, plus the agent's own `…_Permissions` set) and publishes and activates the agent, so there is no separate publish step.
 
 
 ### Recognizing where the user is entering
@@ -145,7 +72,7 @@ Order is load-bearing — running step 3 before step 2 fails with `PermissionSet
 
 If the user's opening message *in the current conversation turn* explicitly names the agent and/or channel (e.g. "set up Master Yoda on Web Chat"), accept those as the inputs and confirm them before proceeding. If not stated in the current turn, ask.
 
-For the org alias: if the user has been working against a specific org in the current session, use that. Otherwise ask.
+The org is the one the MCP server is connected to; there is no alias to choose. Name it to the user from the production-guard query before the first write.
 
 **Do not assume every run starts at Checkpoint 1.** Read the opening prompt and enter at the right checkpoint: identity decided → Checkpoint 2 (grounding); grounding done → Checkpoint 3 (channel). When the prompt explicitly names or implies a later checkpoint (e.g. "set up the grounding", "wire up the web chat channel") — and states or clearly implies prior checkpoints are already done — accept those prior checkpoints as established, enter scoped at the named checkpoint, and produce a settled-facts report for it. Do NOT force a full guided-identity re-confirmation, do NOT restart at Checkpoint 1, and do NOT demand in-conversation re-confirmation of prior decisions. Values the prompt supplies for the entered checkpoint (audience → `authMode`, named site, categories) are decided, not questions to re-ask.
 
@@ -153,51 +80,57 @@ If the opening prompt names **Voice / phone / telephony / IVR**, read `reference
 
 ### Checkpoint 1 — Meet Your Agent
 Ask for four things (offer these exact defaults so the guided-decision report can enumerate them without loading `assets/help-agent-spec.md`):
-1. **Agent Name** — default `Help Agent` (DeveloperName `Help_Agent`).
+1. **Agent Name** — default `Help Agent`. Ask for the name only: the API generates the DeveloperName (`HelpAgent_<number>`).
 2. **Language** — default `en_US`.
 3. **Welcome Greeting** — default `"Hi, I'm {Agent Name}. How can I help you today?"`.
 4. **Tone** — default `"calm, patient, friendly service agent — warm but professional, short sentences, never robotic."`
 
-When the opener names Q&A / case management / human escalation, note explicitly that these map to the canonical four-subagent shape (Agent Router → General FAQ, Service Customer Verification, Case Management, Escalation) — do not invent a different design.
+When the opener names Q&A / case management / human escalation, note that these map to the template agent's subagents (Agent Router → CustomerVerification, CaseManagement, SmartSearchAssistance, FeedbackManager, EscalationWithFeedback, OffTopic) — do not invent a different design.
+
+**Check for an existing agent first.** Before creating, `dispatch_readonly` SOQL `SELECT Id, DeveloperName, MasterLabel FROM BotDefinition WHERE MasterLabel = '<Agent Name>'`. If a row comes back, the agent already exists (often from an earlier run): offer to reuse it (capture its `Id` as `agentId` and its `DeveloperName`, then skip the create call) or to pick a different name. Never create a second agent with the same name.
+
+**Create the agent with one call** once name, language and greeting are confirmed — `dispatch` `POST /services/data/v68.0/connect/self-service/setup/helpAgent` with body `{"agentName": "...", "greeting": "...", "language": "en_US"}` (`agentName` and `greeting` required). It returns `agentId`, `developerName`, `isSuccess`, `name`; capture `agentId` and `developerName`. The API builds the agent from template `self_service_agents__HelpAgent`, activates it, and creates its own agent user and permissions. It requires Self-Service Concierge to be enabled in the org; if it errors, surface that to the user and stop.
+
+**Tone is not an input to this API.** Record the tone the user chose and tell them to apply it in Agentforce Builder; do not claim it was applied.
+
+**Other permission sets on the agent user** are outside this flow: the create call assigns the platform's standard set, and Checkpoint 2 adds Knowledge and search access. If the admin asks for more, tell them to add them in Setup and never remove `AgentforceServiceAgentUserPsg` or the agent's own `…_Permissions` set.
 
 ### Checkpoint 2 — Give Your Agent Context (grounding)
-Ask which knowledge source (Salesforce Knowledge / files / website sync). Grounding is **provisioning an Agentforce Data Library**, not designing a search — the agent's `knowledge:` block does the retrieval at runtime. This checkpoint MUST produce all five of:
-1. **Delegate provisioning to `agentforce-generate`** — it owns ADL create/index/publish. Do not hand-roll data-library metadata.
-2. **A dedicated, named library** — create `Help_Agent_Knowledge`. **Never wire the stock `All_Records_and_Fields_Default`** (it sits in `NOT_SCHEDULED` on trial or preloaded sample-data orgs and returns empty `knowledgeSummary` with no error).
-3. **Category selection** — for Salesforce Knowledge, query the org's Data Category Groups. Ask which categories to ground on **only in an interactive run**; for a non-interactive/scoped run, decide the sensible default (**the org's default Data Category Group**, or all groups if none is designated) and note the default explicitly in the settled-facts report's Blocking Issues line (e.g. "Knowledge data category not specified — chose the org's default group"). Do not stall the report asking.
-4. **Wait-for-indexing gate** — poll and only proceed once `indexingStatus.status ∈ {COMPLETED, READY, SUCCESS}`. `NOT_SCHEDULED` is not success.
-5. **Capture the `rag_feature_config_id`** (format `ARFPC_<libraryId>`) and wire it into the agent script's `knowledge:` block — never hardcode.
+The agent created in Checkpoint 1 answers questions through its **SmartSearchAssistance** subagent, which calls the `agenticSearch` action (`POST /connect/self-service/agentic-search`) over the site's search configuration. There is **no Agentforce Data Library and no `knowledge:` block** to provision — grounding is making sure the content the search reads exists and is published, and that the agent can read it. Ask which source (Salesforce Knowledge / other searchable content), then:
+1. **Salesforce Knowledge** — if Knowledge is off, turn it on per spec §4.2 only on an explicit yes. Then list Data Category Groups with `dispatch_readonly` `GET /services/data/v68.0/connect/self-service/ek-article/data-category-groups`, then each group's categories with `.../ek-article/data-categories` (query param `groupName` is required). Show them so the user knows what the agent can search. No API limits the agent to chosen categories, so do not ask the user to pick any: if they want answers limited to some categories, add it to the manual follow-ups.
+2. **Confirm published articles** — `dispatch_readonly` SOQL `SELECT COUNT() FROM KnowledgeArticleVersion WHERE PublishStatus='Online'` (read `totalSize`). Do not use `.../ek-article/articles` for this: it lists Enterprise Knowledge articles and returns empty on orgs that have published classic articles. Zero published articles means the agent will answer with nothing; stop and tell the user.
+3. Grounding for non-Knowledge content (files, websites) is a search-configuration concern on the site, not something this skill provisions. Say so; never invent a library.
 
-**Anti-rule:** never respond to a grounding request by designing a SOQL/SOSL/GraphQL/Apex search over Knowledge articles. Grounding is ADL provisioning; retrieval is the agent's job at runtime.
+**Give the agent read access to Knowledge** (Salesforce Knowledge source only). The create call does not return the agent user, so find it first: `dispatch_readonly` SOQL `SELECT AssigneeId FROM PermissionSetAssignment WHERE PermissionSet.Name LIKE '<developerName>%Permissions'`. Then `dispatch` `POST /services/data/v68.0/connect/service/agent-deployment/knowledge-agent-permissions` with `{"agentUserId": "<AssigneeId>", "agentDevName": "<developerName>"}`. It returns `granted` and `permissionSetId`. Always confirm with SOQL `SELECT Id FROM PermissionSetAssignment WHERE PermissionSetId = '<permissionSetId>' AND AssigneeId = '<AssigneeId>'`. `granted: false` alone is not a failure (a row means access was already in place); no row, or no `permissionSetId`, means Lightning Knowledge is off or the user was not found, so say so and do not claim access. Then add search access and re-activate the agent (spec §4.2).
+
+**Anti-rule:** do not design a SOQL/SOSL/Apex search over articles yourself. Retrieval is the agent's job at runtime.
 
 ### Checkpoint 3 — Add to Channels
 
-**First, always discover what already exists — never present only Web Chat / Help Portal / Voice as if they were the only options.** Follow `assets/help-agent-spec.md` §4.3 Step 1 in full: query every `MessagingChannel`, classify each by `<messagingChannelType>`, and surface every type present (WhatsApp, SMS, etc.), not just the three branches below. Skipping this discovery is the bug this section prevents.
+**First, always discover what already exists — never present only Web Chat / Help Portal / Voice as if they were the only options.** Follow `assets/help-agent-spec.md` §4.3 Step 1 in full: query every `MessagingChannel`, classify each by `<messagingChannelType>`, and surface every type present (WhatsApp, SMS, etc.), not just the three branches below.
 
-Deploy new channels with Queue routing (`service-digital-engagement-channel-configure`), then delegate agent wiring to `service-agentforce-channel-configure`. Branch by channel type:
+Branch by channel type:
 
-- **Web Chat** → read `references/channel-web-chat.md`. Create messaging channel + Embedded Service Deployment. **Ask deployment target first, before querying anything**: "own (non-Salesforce) website" (recommended default — short-circuits to the embed-snippet path) or "a Salesforce Experience Cloud site". Only if the user picks Experience Cloud, run the **query-first pattern**:
+- **Web Chat** → read `references/channel-web-chat.md`. One Connect API call creates the channel and V2 Embedded Service Deployment, binds the agent, sets the escalation queue and publishes. **Ask deployment target first, before querying anything**: "own (non-Salesforce) website" (recommended default — short-circuits to the embed-snippet path) or "a Salesforce Experience Cloud site". Only if the user picks Experience Cloud, run the **query-first pattern**:
 
-  ```sql
-  SELECT Id, Name, UrlPathPrefix, SiteType, Status
-  FROM Site
-  WHERE SiteType IN ('ChatterNetworkPicasso', 'ChatterNetwork') AND Status = 'Active'
-  ```
+  Query with `dispatch_readonly` `GET /services/data/v68.0/query`, `q` = `SELECT Id, Name, UrlPathPrefix, SiteType, Status FROM Site WHERE SiteType IN ('ChatterNetworkPicasso','ChatterNetwork') AND Status = 'Active'`.
 
   Both LWR (`ChatterNetworkPicasso`) and Aura (`ChatterNetwork`) sites support the `experience_messaging:embeddedMessaging` widget. Filter out `ESW_`-prefixed sites (internal ESD scaffolding, not real Experience Cloud sites). Resolve the site **in the same turn**, do not defer:
   - **Zero real sites** → offer to create one via `POST /connect/self-service/site` (rule: `references/channel-web-chat.md`), or fall back to "Deploy on my own website (get snippet)".
   - **Exactly one** → in the SAME turn, ask: use it, create a new LWR site, or deploy on own website; never silently adopt it.
-  - **Multiple** → in the SAME turn, show the executed SOQL, list results as a table (`Name | Type | UrlPathPrefix`), state "no site is created or modified until you choose," then ask which to target (offer "Create a new LWR site" and "Deploy on my own website"). Don't defer with "I'll get back to you" — present results now.
+  - **Multiple** → in the SAME turn, show the executed SOQL, list results as a table (`Name | Type | UrlPathPrefix`), state "no site is created or modified until you choose," then ask which to target (offer "Create a new LWR site" and "Deploy on my own website").
 
   Do not filter by hardcoded name or URL path prefix — the correct site depends on the customer's org.
 
-- **Help Portal** → delegate to `service-concierge-portal-generate` (deploys an Agentforce Concierge experience on an LWR site). Pass the resolved `$ORG`, `$BOT_ID`, and `$BOT_DEV_NAME` so it can skip its entry-point questions.
+- **Help Portal** → read `references/channel-help-portal.md`. Builds a new LWR site with an Agentforce Concierge that hands chats to the agent.
 
-- **Voice** → read `references/channel-voice.md` and follow it fully. Wires a `PstnVoice` MessagingChannel via `service-agentforce-channel-configure` Branch B; if none exists, the reference delegates procurement to `service-agentforce-contact-center-coordinate`.
+- **Voice** → read `references/channel-voice.md`. Uses a number the org owns; with none, gives the user the number-buying link and waits.
 
-- **Any other existing channel (WhatsApp, SMS, Facebook, Apple Business Chat, Line, Email-to-Case, Custom)** → no dedicated reference file. List channels of that type from discovery, let the user pick one (`"Add agent to: {MasterLabel}"`), and delegate straight to `service-agentforce-channel-configure` with the agent and channel DeveloperNames — it resolves the fallback queue and picks the routing branch itself (Branch A for Enhanced Chat/Messaging, Branch C for Email-to-Case). This skill only wires an agent to a channel that already exists; it never provisions the underlying 3rd-party/email infrastructure.
+- **SMS or WhatsApp** → read `references/channel-messaging.md`. Attaches an existing channel (with the user's consent if it routes elsewhere today), or for SMS makes a channel from a number the org owns.
 
-**After each channel branch completes, loop — ask if the user wants to add another channel.** Once a channel branch finishes (success or failure), present via `AskUserQuestion`:
+- **Any other channel type (Facebook, Apple Messages for Business, LINE, Email-to-Case, Custom)** → no API attaches an agent to these. Name the channel, say it is a manual step in Setup, list it in the report's manual follow-ups, and continue the loop.
+
+**After each channel branch completes, loop — ask if the user wants to add another channel.** Once a channel branch finishes (success or failure), ask:
 
 - **Add another [same type] channel** — offer remaining unwired channels of that type; re-run the branch, skipping channels already wired this session.
 - **Add a different channel type** — return to the top of Checkpoint 3 (re-query `MessagingChannel`, rebuild the type list, omit already-wired channels from the options).
@@ -205,58 +138,77 @@ Deploy new channels with Queue routing (`service-digital-engagement-channel-conf
 
 Track wired channels so they are not re-offered; the loop continues until the user selects "Done" or all channels are wired.
 
-**Outbound escalation is wired here, immediately after inbound routing, not at Checkpoint 4.** For Web Chat/Voice branches, invoke `service-agentforce-channel-configure` Phase 3 (resolve escalation queue → create/reuse RoutingFlow → add connection block → republish) within the same delegated call as inbound routing. Deferring connection-block wiring to Checkpoint 4 duplicates Phase 3's atomic sequencing and forces an extra republish.
+**Escalation is wired here, not at Checkpoint 4.** The fallback queue does not wire the agent's own hand-off to a person; without the escalation calls, "talk to a person" goes nowhere. Web Chat and Help Portal: escalation flow then route (`references/channel-web-chat.md` C.3). SMS and WhatsApp: the same route with `surface: "messaging"` (`references/channel-messaging.md` Step 4). Voice: the outbound-flow and agent-script phases (`references/channel-voice.md` Steps 4–5).
 
 **When the opening prompt names two or more channels up front** (e.g. "add web chat, then also Voice — add both"), the prompt authorizes every named channel — treat them all as committed work. No fresh user reply is needed to advance from one named channel to the next; the up-front request *is* that authorization. Skip the between-branch `AskUserQuestion` for prompt-named channels, wire each in stated order, and fall back to the loop's `AskUserQuestion` only for channels the prompt did *not* name. The report must show every named channel wired — never only the first with the rest framed as an intention or "next step" (that scores as an incomplete loop even when the first channel is perfect). In the settled-facts Checkpoint 3 row (or a short trace below the tables), make all of these explicit, in order:
-1. **First-channel completion** as a settled fact (channel type, `authMode` for Web Chat, resolved site/number, ESD state) — not "will then add".
+1. **First-channel completion** as a settled fact (channel type, audience for Web Chat, resolved site/number, ESD state) — not "will then add".
 2. **Authorization to continue**: the prompt named the next channel, so the flow advanced without a between-branch prompt. Never report a user reply that did not occur — claiming the user "continued after an AskUserQuestion" for a prompt-named channel fabricates an interaction and breaks the contract.
 3. **Later-channel entry**: the flow re-entered Checkpoint 3 for each next named channel, each carried to its own settled outcome. Report a between-branch prompt's options and selection only if one genuinely ran (a channel the prompt did *not* name).
 4. Only after every named channel is wired (or blocked with a one-line reason) does the flow reach go-live.
 
 ### Checkpoint 4 — Review & Go Live
-Once the channel loop exits ("Done"), run two phases (Phase A below is what used to be a standalone "Checkpoint 3.5"):
+Once the channel loop exits ("Done"), run two phases. Full detail is in `assets/help-agent-spec.md` §4.4.
 
-**Phase A — Silent pre-flight (INTERNAL — never announce).** Run silently; surface output only on failure. Every check must pass before Phase B:
-1. Data Cloud access in place for running user **and** Einstein Agent User (defer to `agentforce-generate`).
-2. ADL is Activated **and** grounded — run a canary retrieval with the captured `rag_feature_config_id`; if empty despite SUCCESS, surface the **Known manual step** (Data Space scope on the permission set) verbatim, wait for confirmation, re-run.
-3. Messaging channel is **Active** (assert; initial activation is the channel-configure skill's job, not the site-integrate skill's). This is the only place the flow checks or sets channel-active state — Phase B does not repeat it.
+**Phase A — Silent pre-flight (INTERNAL — never announce).** Surface output only on failure:
+1. The agent is active, and, when the grounding source is Salesforce Knowledge, published articles exist: `dispatch_readonly` `GET /services/data/v68.0/connect/service/agent-deployment/agents/{agentId}` with `includeDetails=true` must show a version with `isActive` true and `versionStatus` `PUBLISHED`.
+2. The channel is Ready/Active and bound to the agent: `dispatch_readonly` `GET /services/data/v68.0/connect/service/agent-deployment/agents/{agentId}/channels-summary`; for Web Chat also poll `GET .../messaging/channels/enhanced-chat?prefix=` until the deployment reports published (the flag lags).
 
-**Phase B — Explicit go-live steps (narrated to the user).** Verify the widget landed on the site (LWR + Aura) — placement already happened at Checkpoint 3 Step C.5 via `service-digital-engagement-messaging-site-integrate`; re-run injection only if verification fails. Then: (a) confirm the **Escalation Flow** is wired (configured at Checkpoint 3 via Phase 3 — verify, don't re-wire); (b) **Publish the Embedded Service Deployment** in Setup → Embedded Service Deployments; then offer to test together. An unpublished deployment silently ships a dead widget.
+**Phase B — Explicit go-live steps (narrated).** Link the user to Agentforce Builder and remind them of the tone they chose (the create API cannot apply it). Place or verify the widget: own website → snippet from `.../enhanced-chat/{eswConfigId}/code-snippet`; new site → wired at creation by passing two different ESD ids (guest and signed-in) and `publish: true` to `POST /connect/self-service/site`, then set Live and published if its content still reads Draft; **existing site → no API places the widget alone**, so direct the user to Experience Builder and say so plainly. Confirm escalation is wired (the escalation route returned `escalationProvisioned: true`; for Voice, phase 4 succeeded). The queue has no members by default, so escalation falls back to a case until agents are added. Offer to add people: for each user the admin names, `dispatch` `POST /services/data/v68.0/sobjects/GroupMember` with `{"GroupId": "<queueId>", "UserOrGroupId": "<005 user Id>"}`, only after they confirm. To take a hand-off, that person needs the Service Cloud User feature licence and must be Available in Omni-Channel in the Service Console. Then offer to test together. Tell the user that the agent's feedback step asks whether they are satisfied with the assistant and repeats until the reply is a plain "Yes" or "No".
 
 ## Rules / Constraints
 
+## Asking the user
+
+Use the client's structured question tool when it has one (`AskUserQuestion` in Claude Code). When it doesn't (Claude Desktop, Slack and other chat clients), ask the same question in plain text as a short numbered list with the default marked, and wait for the reply. The checkpoints, defaults and confirmation stops are identical either way.
+
 ## Long-list presentation rules
 
-`AskUserQuestion` is capped at 4 options. For discovered item lists (sites, channels, queues, ADLs) where the user picks **one**: **1–6 items** — paginate 3 per page, "Show more (N remaining)" as option 4, fixed options (Create new, etc.) on the final page only. **7+ items** — list names in plain text, ask the user to type their choice, validate case-insensitively, confirm before proceeding.
+These apply when using `AskUserQuestion`, which is capped at 4 options. In plain text, list every item and ask the user to type or number their choice. For discovered item lists (sites, channels, queues) where the user picks **one**: **1–6 items** — paginate 3 per page, "Show more (N remaining)" as option 4, fixed options (Create new, etc.) on the final page only. **7+ items** — list names in plain text, ask the user to type their choice, validate case-insensitively, confirm before proceeding.
 
-**Exception — multi-select lists (e.g. Checkpoint 3's channel-type picker) never paginate.** Pagination assumes single-select. For any multi-select list, once options exceed 4, skip straight to the plain-text list-and-type pattern regardless of count — see `assets/help-agent-spec.md` §4.3 Step 1.
+**Exception — multi-select lists (e.g. Checkpoint 3's channel-type picker) never paginate.** For any multi-select list, once options exceed 4, skip straight to the plain-text list-and-type pattern regardless of count — see `assets/help-agent-spec.md` §4.3 Step 1.
 
 | Rule | Rationale |
 |---|---|
 | Never one-shot the setup | It is a guided conversation; wait for user input at each checkpoint |
-| Never skip or reorder the readiness steps | Permission sets don't exist before Data Cloud enablement — you'll see `PermissionSet not found: GenieUserEnhancedSecurity` |
-| Never advance past Checkpoint 4 Phase A with empty ADL retrieval | Ships a silently-broken agent |
+| Never create the agent user or assign its base permission sets by hand | `createHelpAgent` does both; hand-rolled users drift from the template; Checkpoint 2's search grants excepted |
+| Never advance past Checkpoint 4 Phase A with a non-Ready channel, or with no published articles when the source is Salesforce Knowledge | Ships a silently-broken agent |
 | Never hardcode a site name or URL path prefix | The correct target LWR site depends on the customer's org — query first, then decide |
 | Never present ESW-prefixed sites as widget deployment targets | `ESW_*` sites are internal ESD endpoint scaffolding — filter them out in post-processing before presenting site options to the user |
-| Create the Embedded Service Deployment as V2 via the Connect API, never bare Metadata deploy — and embed the V2 ESD via the `experience_messaging:embeddedMessaging` LWR component | Metadata API defaults to legacy V1 (`WebV1`, *"Web (v1)"* in Setup) which breaks Enhanced Web Chat; create via Connect API on v67.0+ with `clientVersion: WebV2`. The customer widget mounts via the LWR component keyed on `deploymentName`. Full six-attribute shape, the Tooling-API patch path, and guest-browser verification are in `references/channel-web-chat.md` |
-| Always create a dedicated ADL for the Help Agent — never wire the stock `All_Records_and_Fields_Default` library | On trial or preloaded sample-data orgs the stock library is stuck in `NOT_SCHEDULED` and never indexes; wiring the agent to it produces empty `knowledgeSummary` at runtime with no visible error. Create `Help_Agent_Knowledge` at Checkpoint 2 and wait for `indexingStatus ∈ {COMPLETED, READY, SUCCESS}` before wiring |
-| Never leave Checkpoint 4 without publishing the Embedded Service Deployment and activating the channel | Both are required for the widget to serve. If the ESD was created via the Connect API `deployment/setup` call it is already published — verify *"Published on:"* is stamped and the title has no `(v1)` suffix |
-| Web Chat, Help Portal, and Voice have dedicated branches; any other existing channel type (WhatsApp, SMS, Facebook, Apple Business Chat, Line, Email-to-Case, Custom) is wired generically via `service-agentforce-channel-configure` | Discovery (§4.3 Step 1) must surface every channel type present — offering only the three dedicated branches when others exist is the bug this checkpoint guards against. For Web Chat, always run the post-deploy assertion (re-fetch the MessagingChannel, assert `embeddedConfig.authMode`; default `UnAuth`) — a wrong choice silently ships a widget that won't render for guests. Report `authMode` as a bare value (`authMode: UnAuth`); don't narrate the assertion. Never emit a legacy `esw.min.js` / Live Agent V1 snippet |
+| Create the channel and Embedded Service Deployment with the enhanced-chat Connect API call, never bare Metadata deploy | Metadata API defaults to legacy V1, which breaks Enhanced Web Chat; the Connect API call creates a V2 deployment, the `ESW_*` site and CORS and publishes it. Details in `references/channel-web-chat.md` |
+| Never retry the enhanced-chat create before polling by `prefix` | The call can report a generic failure after the records were created; a blind retry duplicates the channel and deployment |
+| Web Chat, Help Portal, Voice, SMS and WhatsApp have branches; every other channel type found in discovery is shown and listed as a manual follow-up | Discovery (§4.3 Step 1) must surface every channel type present. Hiding a type is the bug this checkpoint guards against; claiming an API wired it is worse |
+| Never hand a step to a sibling skill (except Knowledge enablement) or the Salesforce CLI | Hosted MCP clients have no shell; every step here is a `dispatch` call or a named manual follow-up |
+| Never claim Web Chat `authMode` was set | The enhanced-chat create call has no `authMode` input. Report the audience the user gave, and report `authMode` only if a read-back returned it |
+| Never emit a legacy `esw.min.js` / Live Agent V1 snippet | Enhanced Web Chat needs the V2 snippet from the code-snippet API |
+
+## What has no API (manual follow-ups)
+
+These parts of the Help Agent setup have no Connect or REST API that a client can call. Do not attempt them through `dispatch` and do not report them as done. Name each one that applies in the report, with who does it and where.
+
+| Item | Why there is no step | Who does it, where |
+|---|---|---|
+| Agent tone | `createHelpAgent` has no tone input | Admin, in Agentforce Builder |
+| Signed-in Web Chat (user verification) | The enhanced-chat create call has no `authMode` input | Admin, in Messaging Settings and Experience Builder (`channel-web-chat.md` Step B) |
+| Widget on an existing Experience Cloud site | No API places the widget alone | Admin, in Experience Builder (*Embedded Messaging*), then Publish |
+| Facebook, Apple Messages for Business, LINE, Email-to-Case and Custom channels | No API attaches an agent to them | Admin, in Setup (Messaging Settings, or Email-to-Case and an Omni-Channel flow) |
+| Creating a WhatsApp channel | No API connects a WhatsApp account | Admin, in Setup → Messaging Settings; then rerun the WhatsApp branch |
+| Buying a voice or SMS number | Purchase runs on the number-management page | Admin, in the browser (Voice: link from `voice/provision-url`), or in Setup |
+| Moving an existing voice channel from another route to this agent | The voice APIs only build a channel from a free number | Admin, in Setup |
+| Turning on Data Cloud when the prerequisites call cannot | No other API found | Admin, in Setup → Data Cloud → Get Started |
+| Limiting answers to chosen data categories | The setup UI saves this through UI-only endpoints | Admin, in Agentforce Builder and Setup → Data Category Visibility |
+| Deleting an abandoned portal or site | No delete step | Admin, in Setup → Digital Experiences: deactivate, then delete the site |
 
 ## Output Expectations
 
-At a required user-owned confirmation stop, write the guided-decision `report.md` before ending the turn; chat alone is not the deliverable. Preserve the checkpoint, distinguish offered defaults from confirmed choices, and do not claim unperformed org work. See **Confirmation stops still produce the artifact** and **Defaults are not consent or execution evidence** in `references/output-report-format.md`.
+At a required user-owned confirmation stop, write the guided-decision report before ending the turn (as `report.md` when the client can write files, otherwise as your chat reply). Preserve the checkpoint, distinguish offered defaults from confirmed choices, and do not claim unperformed org work. See **Confirmation stops still produce the artifact** and **Defaults are not consent or execution evidence** in `references/output-report-format.md`.
 
-The one deliverable is a single `report.md`: a **status report of what was decided and done**, not a design doc. Two shapes exist — a **settled-facts report** when the flow executed a step (concrete decided values in tables), and a **guided-decision report** when the flow is at a decision the user owns (present the choices, do not fabricate). Never hedge inside decision cells ("to be captured", "pending", "will create"); never fabricate opaque IDs; never manufacture blockers on checkpoints the request did not target. Full templates, per-shape rules, one-decision reasoning callouts (readiness ordering, `authMode`), and the "never include" scored-failure list live in **`references/output-report-format.md`** — read it before writing the report.
+The one deliverable is a single report: a **status report of what was decided and done**, not a design doc. Write it to `report.md` in the working directory when the client can write files; otherwise (Claude Desktop, Slack) post the same report as your chat reply. Two shapes exist — a **settled-facts report** when the flow executed a step (concrete decided values in tables), and a **guided-decision report** when the flow is at a decision the user owns (present the choices, do not fabricate). Never hedge inside decision cells ("to be captured", "pending", "will create"); never fabricate opaque IDs; never manufacture blockers on checkpoints the request did not target. Full templates, per-shape rules, one-decision reasoning callouts (readiness, audience / authentication), and the "never include" scored-failure list live in **`references/output-report-format.md`** — read it before writing the report.
 
 
 ## Reference File Index
 
 | File | When to read |
 |---|---|
-| `assets/help-agent-spec.md` | Always (first) — the canonical flow; small by design. Points to the files below |
-| `references/agent-script.md` | At agent creation only (after Checkpoint 2) — the canonical agent script + placeholders |
-| `references/channel-web-chat.md` | Only if the user selects Web Chat at Checkpoint 3 |
-| `service-concierge-portal-generate` (external skill) | Only if the user selects Help Portal at Checkpoint 3 — delegate, do not inline |
-| `references/channel-voice.md` | Only if the user selects Voice (wires a `PstnVoice` channel; delegates procurement when none exists) |
-| `references/output-report-format.md` | Right before writing the final `report.md` — the two report shapes, templates, and scored-failure list |
+| `assets/help-agent-spec.md` | Always (first) — the canonical flow; small by design |
+| `references/channel-*.md` | Only the one for the channel the user selects at Checkpoint 3 (see "What runs where") |
+| `references/output-report-format.md` | Right before writing the final report — the two report shapes, templates, and "never include" list |

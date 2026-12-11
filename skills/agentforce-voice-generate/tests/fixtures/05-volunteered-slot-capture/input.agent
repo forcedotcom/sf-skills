@@ -1,0 +1,12 @@
+topic Book_Installation:
+    label: "Book Installation"
+    description: "Collect the details needed to book a service visit."
+
+    reasoning:
+        instructions: ->
+            | Ask for the street address, then the preferred time, then the gate code, then whether an adult over eighteen will be present. Ask for each one, one at a time.
+
+        actions:
+            save_address: @utils.setVariables
+                description: "Store the caller's street address."
+                with street_address = ...

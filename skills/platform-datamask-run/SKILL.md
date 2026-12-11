@@ -49,7 +49,7 @@ guessing here is what turns a 3-second job into a 30-minute dead end.
 
 | Entity | What it is | How you reach it |
 |--------|-----------|------------------|
-| `DataMaskPolicy` | The masking policy shell (config) | **Tooling API** or **Metadata API** (thin shell: `<label>`/`<description>`/`<runOnRefresh>` only) — NOT standard SOQL/`sobject describe` |
+| `DataMaskPolicy` | The masking policy shell (config) | **Tooling API** or **Metadata API** (thin shell: `<label>`/`<description>`/`<runOnRefresh>`/`<policyType>`/`<locale>` only) — NOT standard SOQL/`sobject describe` |
 | `DataMaskPolicyObject` | An object targeted by a policy (holds the optional row filter) | **Tooling API only** — query AND insert; row-subset "sample" runs set `FilterEnabled`+`WhereCriteria` here (no `sampleSize` on the policy) |
 | `DataMaskPolicyField` | A field + its masking treatment | **Tooling API only** — query AND insert; treatment cols are `MaskingCategory` + `MaskValue` |
 | `DataMaskPolicyJobRun` | The **job** (one masking run) | **Standard SOQL** — `sf data query` works |
@@ -119,8 +119,9 @@ Then author one with the **two-step** recipe (the
 `DataMaskPolicy` Metadata shape is a thin shell; membership is Tooling-inserted):
 1. **Metadata-deploy the thin shell** in **mdapi format** (`--metadata-dir` + `package.xml`; a
    source-format `--source-dir` deploy fails "Could not infer a metadata type"). The shell carries
-   only `<label>`, `<description>`, `<runOnRefresh>`. This creates the policy *with an active
-   revision*, which the Tooling inserts in the next step require.
+   only `<label>`, `<description>`, `<runOnRefresh>`, `<policyType>` (`dataMask`) and the optional
+   `<locale>`. This creates the
+   policy *with an active revision*, which the Tooling inserts in the next step require.
 2. **Tooling-insert** the `DataMaskPolicyObject` (one per object) then its `DataMaskPolicyField`
    rows. Each field row's treatment is `MaskingCategory` + `MaskValue`. For `library`, `MaskValue` is a
    snake_case token like `first_name`, `email`, `phone`. For `characters` and `replaceRandom`, `MaskValue`
@@ -128,6 +129,11 @@ Then author one with the **two-step** recipe (the
 
 > Insert order matters: a Tooling-created parent (no active revision) makes the child insert fail
 > `INSUFFICIENT_ACCESS_ON_CROSS_REFERENCE_ENTITY`. Metadata-deploy the shell first.
+
+If the user asks for a non-English masking **locale**, add `<locale>` (a `DataMaskLocale` value such as
+`fr_FR`) to the shell, then query `DataMaskPolicy.Locale` to confirm it stuck: when masking
+locale is not enabled for the org, the policy is silently saved with `en_US`. See "Setting the masking
+locale" in `references/policy-authoring.md`.
 
 See `references/policy-authoring.md` for the full recipe and the `MaskValue` token table. Choose a
 `MaskValue` appropriate to each field; do **not** blanket-replace.

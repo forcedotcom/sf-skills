@@ -29,7 +29,12 @@ metadata:
 
 ## If `MESSAGE_TYPE=Line`
 - `{LINE_CHANNEL_ID}` — numeric LINE channel id
-- `{LINE_CHANNEL_SECRET}`, `{LINE_ACCESS_TOKEN}`
+- `{LINE_CREDENTIALS_FILE}` — path to a local file the user creates that holds the LINE channel
+  secret and access token. Forward **only the path**. Never ask for, accept, or repeat the secret
+  or token in chat, and never read the file in this orchestrator — `service-de-channel-create`
+  reads it at the moment it builds the request. If the user pastes either value, don't echo or
+  forward it; tell them to reissue it in the LINE Developers Console and put the new value in the
+  file. File format and setup prompt: `service-de-channel-create` → `references/line.md`.
 - `{CHANNEL_NAME}` — optional
 
 ## If `MESSAGE_TYPE=AppleBusinessChat`
@@ -47,6 +52,27 @@ metadata:
 - `{ISO_COUNTRY_CODE}` — optional, default `US`. Pass the real country if the number is non-US.
 
 The orchestrator validates type-specific inputs upfront; missing ones raise a prompt before we burn a Stage 0 SOQL.
+
+## Input formats (checked in Stage 0, before any query)
+
+Stage 1 puts `{PLATFORM_KEY}`, `{MESSAGE_TYPE}`, and `{CHANNEL_ID}` straight into SOQL string
+literals, and `{ORG_ALIAS}` into every command. Check each value against this table. If it doesn't
+match exactly, re-prompt for it (or halt with `{ok:false, kind:"invalid-input", field, hint}` when
+running unattended). Don't trim, escape, or reformat a bad value to make it fit.
+
+| Input | Required format (whole value) |
+| --- | --- |
+| `{MESSAGE_TYPE}` | exactly one of `WhatsApp`, `Line`, `AppleBusinessChat`, `Facebook`, `Text` |
+| `{ORG_ALIAS}` | `^[A-Za-z0-9._@-]+$` (an alias or a username) |
+| `{PHONE_NUMBER_ID}`, `{WABA_ID}` | `^[0-9]{5,20}$` |
+| `{LINE_CHANNEL_ID}` | `^[0-9]{5,20}$` |
+| `{APPLE_BC_ID}` | a GUID: `^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$` |
+| `{PAGE_ID}` | `^[0-9]{5,20}$` |
+| `{SMS_NUMBER}` | `^\+?[0-9]{3,15}$` — ask for the number exactly as provisioned rather than rewriting it |
+| `{ISO_COUNTRY_CODE}` | `^[A-Z]{2}$` |
+| `{CHANNEL_ID}`, `{MCU_ID}` (read back from the org) | a Salesforce id: `^[A-Za-z0-9]{15}([A-Za-z0-9]{3})?$` |
+
+`service-de-channel-create` repeats these checks (Stage 0.1) so it stays safe when invoked directly.
 
 ## Optional, any type
 

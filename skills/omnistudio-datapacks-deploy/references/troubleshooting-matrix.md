@@ -3,8 +3,8 @@
 | Symptom | Quick checks | Typical fix |
 |---|---|---|
 | `No match found for ...` | Is referenced key present in exported folder and target org? | Deploy missing dependency first, then `packRetry` |
-| `Duplicate Results found for ... GlobalKey` | Query target org for duplicate GlobalKey values | Remove duplicates in target, rerun deploy |
-| `Multiple Imported Records ... same Salesforce Record` | Check source for duplicate matching-key combinations | Clean source data, re-export, then redeploy |
+| `Duplicate Results found for ... GlobalKey` | Query target org for duplicate GlobalKey values (read-only); list Id, CreatedDate, CreatedBy | Show the records to the user; remove only record Ids the user confirms they own and approves deleting in the named org, then rerun deploy. Prefer fixing the source key. |
+| `Multiple Imported Records ... same Salesforce Record` | Check source for duplicate matching-key combinations | Fix the duplicate keys in source files the user owns, re-export, then redeploy. Do not delete org records to resolve this. |
 | `No Configuration Found` | Was `packUpdateSettings` run recently? | Run `packUpdateSettings` (or keep `autoUpdateSettings: true`) |
 | `Some records were not processed` | Compare settings and package versions across orgs | Refresh settings in both orgs, then `packRetry` |
 | SASS/template compile errors | Are referenced UI templates exported? | Export missing templates by key and redeploy |

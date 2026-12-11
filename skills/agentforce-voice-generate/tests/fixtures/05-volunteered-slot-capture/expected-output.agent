@@ -1,0 +1,28 @@
+variables:
+    street_address: mutable string = ""
+        description: "The service street address."
+    time_preference: mutable string = ""
+        description: "Morning or afternoon."
+    gate_code: mutable string = ""
+        description: "Gate or entry code."
+    adult_present: mutable boolean
+        description: "Whether an adult over 18 will be present. Unset means unasked."
+
+subagent Book_Installation:
+    label: "Book Installation"
+    description: "Collect the details needed to book a service visit."
+
+    reasoning:
+        instructions: ->
+            | Ask for exactly one missing detail per turn, echoing the previous answer inside the next question ("14 Rosemary Lane. Morning or afternoon?").
+            | If the caller volunteers several details in one turn, keep all of them; never ask again for something already stored.
+            if @variables.street_address != "" and @variables.time_preference != "" and @variables.adult_present is not None:
+                | Summarize {!@variables.street_address}, {!@variables.time_preference} and gate code {!@variables.gate_code} in one sentence, then ask for explicit confirmation.
+
+        actions:
+            capture_details: @utils.setVariables
+                description: "Store every detail the caller gives, even several volunteered in one turn. Never re-ask for something already stored correctly."
+                with street_address = ...
+                with time_preference = ...
+                with gate_code = ...
+                with adult_present = ...

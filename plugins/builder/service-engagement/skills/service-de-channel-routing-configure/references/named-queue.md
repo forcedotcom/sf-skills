@@ -21,6 +21,14 @@ Match `{QUEUE}` against the Stage 3-Queue eligible list by `Id`, `DeveloperName`
 
   If `{QUEUE}` is an Id (15 or 18 chars starting with `00G`), filter on `Id='{QUEUE}'` instead. Don't combine the two: comparing `Id` to a name fails the whole query with `INVALID_QUERY_FILTER_OPERATOR` ("invalid ID field").
 
+  **Encode `{QUEUE}` before it goes into the query.** It is free text the user typed, and it lands inside a SOQL string literal, so an unencoded `'` would end the literal and let the rest of the value change the query. Before substituting:
+
+  1. Reject a value containing a line break or other control character — ask the user for the queue name again.
+  2. Id form: use it only if it matches `^00G[A-Za-z0-9]{12}([A-Za-z0-9]{3})?$` exactly; otherwise treat it as a name.
+  3. Name form: escape every backslash as `\\` first, then every single quote as `\'`. Substitute the escaped value, never the raw one. For example `Bob's Queue` becomes `Bob\'s Queue`.
+
+  The same rule applies to any other name the user types that this skill puts in a query (a flow, agent, digital worker, or user name). Prefer matching a typed name against an already-fetched list over querying for it.
+
   If it exists, tell the user exactly what's missing. Never silently accept it, and never silently fall through to "create new":
 
   ```text

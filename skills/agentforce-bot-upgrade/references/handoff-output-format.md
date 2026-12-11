@@ -70,18 +70,48 @@ When generating the Agent Spec, do not retain raw bot-only entities. Translate t
    - user goal summaries
    - behavioral routing intent
    - reasoning instructions for when/how to route or invoke actions
-3. Menu redirections must be translated by:
-   - capturing the user intent behind each menu option
-   - converting each option into an equivalent reasoning-based LLM instruction
-   - preserving functional outcomes without reproducing rigid bot menu mechanics
+3. Menu redirections must be translated according to the menu structure strategy chosen in [Menu Hierarchy Strategy Decision](#menu-hierarchy-strategy-decision-required-when-menus-exist). With either strategy:
+   - capture the user intent behind each menu option
+   - convert each option into an equivalent reasoning-based LLM instruction
+   - preserve the functional outcome of every option path
 4. Evaluate every bot return message/response shown to users:
-   - if a message contains no actionable information and is only small talk, ignore it
+   - keep every message of a dialog's reply with its text, in the bot's order, including short messages such as "Thank you." (see [Mapping Rules](mapping-rules.md), Dialog Reply Order Mapping Rule)
+   - if a message is not part of a dialog's reply, contains no actionable information and is only small talk, ignore it
    - otherwise, preserve equivalent user-facing messaging in the relevant subagent behavior
    - do not miss messages containing information about next steps, required actions, documentation, policy, or handoff guidance
 5. For each subagent, evaluate whether menu translation is necessary at all:
    - prefer direct intent/reasoning behavior when menus are unnecessary
-   - retain a lightweight guided-choice pattern only when it materially improves clarity or control
-6. If menu translation approach is ambiguous, ask the user and record the decision in open questions before finalizing. When `--interactive=false`, do not ask — apply the recommended translation, record it in open questions as an auto-applied decision, and continue.
+   - retain a lightweight guided-choice pattern only when it materially improves clarity or control, or when the user chose **User selection per menu**
+6. If menu translation for a specific option is still ambiguous after the strategy decision, ask the user and record the decision in open questions before finalizing. When `--interactive=false`, do not ask — apply the recommended translation, record it in open questions as an auto-applied decision, and continue.
+
+### Menu Hierarchy Strategy Decision (required when menus exist)
+
+A bot's menus can redirect to other menus, and those can be nested to any depth (for example, main menu → sub-menu → next sub-menu → leaf dialog). Before mapping dialogs to subagents, detect menu redirections in the extracted dialog graph: a menu dialog is one that presents options (static `Collect` options, a menu or button `Message` with choices) and whose options transition with `Redirect`/`Call` to other dialogs. Trace every menu chain from its entry menu down to each leaf dialog, which is the first dialog that does real work instead of presenting another menu.
+
+If the bot has at least one menu redirection, ask the user this question once per bot, before mapping (ask it even if the menus are not nested):
+
+> **How should this bot's menu hierarchy be converted?**
+> 1. **Flattened menu structure (Recommended)** — Every set of user selections in the menu hierarchy (each complete path from the top-level menu to a leaf) is handled by a subagent. One subagent can handle several sets of selections. The agent works out what the customer wants from what they type and routes straight to the subagent that handles it, without walking them through each menu level.
+> 2. **User selection per menu** — The agent keeps the bot's behavior: at each menu level it shows that menu's options, waits for the customer to choose, and moves to the next sub-menu or leaf until the path is complete.
+
+Rules:
+
+1. Always present both options, in this order, and mark option 1 as **(Recommended)**. Show the bot's menu hierarchy (menu → options → sub-menus → leaves) in the question so the user can see what each option will produce.
+2. Ask the question once per bot and apply the answer to every menu hierarchy in that bot. Do not ask once per menu.
+3. When `--interactive=false`, do not ask. Apply **Flattened menu structure**, record it in open questions as an auto-applied decision, and continue.
+4. Record the chosen strategy in `<run_project_dir>/<AgentName>-open-questions.md` (resolved), in `<run_project_dir>/extraction-summary.json`, and in the Agent Spec, then carry it into the run report.
+5. **Flattened menu structure** mapping:
+   - Make sure every complete selection path (the full set of choices from the top-level menu to a leaf) is handled by a subagent. This is not one subagent per path: group related paths into one subagent when it can handle them together, for example paths that reach the same or closely related leaf dialogs or serve the same customer goal. Create separate subagents only when the paths serve clearly different goals or need different actions and instructions.
+   - When one subagent handles several paths, its instructions must cover each path. Where the selections along a path change what the leaf does (for example, a variable set by an earlier menu choice), state how the subagent tells the paths apart and what it does for each.
+   - Name and describe each subagent by the customer goals it handles, not by menu or dialog names.
+   - Write router instructions that identify the customer's goal from what they type and move directly to the matching subagent. Ask a clarifying question only when the goal is ambiguous between paths. Do not re-create the menu levels.
+   - Keep the values that the bot's menu choices set or collected (for example, a category or product variable). Set them from the customer's request or the routing decision, so that downstream actions get the same inputs.
+   - Flattening changes only how the customer reaches a dialog, not what the dialog says. When the subagent handles a dialog, it gives the dialog's reply as in the bot: its messages, links and options, in the bot's order (see [Mapping Rules](mapping-rules.md), Dialog Reply Order Mapping Rule). This includes the options the dialog shows after its messages and links.
+6. **User selection per menu** mapping:
+   - At each menu level, the agent shows that menu's options (as option buttons where supported; see the Start-of-Run Disclaimer limit on option count), waits for the customer's choice, and moves to the matching sub-menu or leaf. Keep the bot's order of menus and options.
+   - Represent each menu level as agent behavior (a subagent or a guided-choice step in its parent subagent, with transitions to the next level), not as raw `Redirect`/`Call` constructs (see rule 10 under `## Behavioral Intent` below).
+   - Keep `Call` (return to the menu) vs `Redirect` (no return) behavior between menu levels.
+   - If the customer states a goal that skips levels, the agent may route straight to it. Otherwise it follows the menu flow.
 
 ### Action Invocation Optimization Rules
 
@@ -167,6 +197,7 @@ Apply changes only after user approval.
    - If the ordering of actions is strictly enforced, retain the same ordering in the agent. For example, the user can check their bookings only after logging in: enforce this with variable-based conditions (via `available when`) in `## Deterministic Controls (When Needed)`, in `## Behavioral Intent`, or both.
 9. Final behavioral intent must include:
    - ordered events for one or more workflows
+   - for each dialog that the agent reproduces, its reply as an ordered list: the exact message texts, each link as `<label>: <URL>` with the action that builds the URL, and the options in order (see [Mapping Rules](mapping-rules.md), Dialog Reply Order Mapping Rule)
    - action invocation scope and sequencing
    - variable usage scope (reads/writes and gating variables)
    - escalation/routing behavior

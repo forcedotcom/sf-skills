@@ -1,0 +1,57 @@
+variables:
+    order_number: mutable string = ""
+        description: "The caller's order number."
+    person_offer_made: mutable boolean = False
+        description: "True once the caller has heard the one offer to help before a transfer."
+    person_offer_opt_out: mutable boolean = False
+        description: "Client policy: transfer person requests at once, with no offer. Set by the program, not the caller."
+
+start_agent router:
+    description: "Route the caller."
+    model_config:
+        model: "model://sfdc_ai__DefaultEinsteinHyperClassifier"
+    reasoning:
+        actions:
+            to_person: @utils.transition to @subagent.person_request
+                description: "Caller asks for a person or a human, in any words, with or without a topic."
+            to_orders: @utils.transition to @subagent.order_status
+                description: "Caller has a question about an order or a delivery."
+
+subagent person_request:
+    description: "Handle a request for a person: one offer to help, then transfer."
+    reasoning:
+        instructions: ->
+            if @variables.person_offer_opt_out == True:
+                | The caller asked for a person. Transfer now. Your reply is only a short acknowledgment, like "Sure." The handover line plays next and says you're putting them through.
+            if @variables.person_offer_opt_out == False and @variables.person_offer_made == False:
+                | The caller asked for a person. If they're upset, in danger or complaining, transfer now.
+                | If they gave no topic, make one offer, in one short turn with one question: "Sure. I can often sort it out right here. What's it about?"
+                | If they gave a topic you can help with, name it in their words and offer the choice, person first: "Okay. I can connect you with a colleague, or I can look into your order right now."
+                | If they gave a topic you can't help with, transfer now.
+                | Don't list what you can do. Don't ask for anything else.
+            if @variables.person_offer_opt_out == False and @variables.person_offer_made == True:
+                | You've already made your one offer. Don't make another.
+                | If they ask for a person again or say no, transfer now, even if they also name something you can help with ("No, someone about my refund").
+                | If they name something you can't help with, or their answer is unclear (a bare "yes" or "sure"), transfer now.
+                | Route only when they pick your help or answer your question without asking for a person again.
+                | When you transfer, your reply is only a short acknowledgment, like "Okay." The handover line plays next.
+        actions:
+            to_human: @utils.escalate
+                description: "Transfer the caller to a person."
+            to_orders: @utils.transition to @subagent.order_status
+                description: "After the offer, the caller names an order question."
+    after_reasoning:
+        if @variables.person_offer_made == False:
+            set @variables.person_offer_made = True
+
+subagent order_status:
+    description: "Answer order status questions."
+    reasoning:
+        instructions: ->
+            | Ask for the order number and tell the caller where the order is.
+
+connection telephony:
+    adaptive_response_allowed: True
+    outbound_route_type: "OmniChannelFlow"
+    outbound_route_name: "flow://Route_To_Agent"
+    escalation_message: "I'll put you through to a colleague now. Please stay on the line."

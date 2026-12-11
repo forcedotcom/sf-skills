@@ -236,6 +236,7 @@ Then: sf data import bulk --file accounts.csv --sobject Account --target-org myo
 
 /*
 CLEANUP via Bulk API:
+Prefer deleting by IDs captured during the creation run rather than by name pattern.
 
 # Step 1: Export IDs to delete
 sf data query \
@@ -249,14 +250,6 @@ sf data delete bulk \
   --file delete-accounts.csv \
   --sobject Account \
   --target-org myorg \
-  --wait 30
-
-# For hard delete (permanent, requires permission):
-sf data delete bulk \
-  --file delete-accounts.csv \
-  --sobject Account \
-  --target-org myorg \
-  --hard-delete \
   --wait 30
 */
 

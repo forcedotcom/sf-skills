@@ -46,7 +46,19 @@ sf data query --target-org '{ORG_ALIAS}' \
   --json > /tmp/ccr-flows.json
 ```
 
-Keep only rows where `DurableId` starts with `300`. That `DurableId` is `{TARGET_ID}`. Present the list, let the user pick, resolve a FallbackQueue, then Stage 5 PATCH (`SessionHandlerId={TARGET_ID} FallbackQueueId={FALLBACK_QUEUE_ID}`).
+Keep only rows where `DurableId` starts with `300`. That `DurableId` is `{TARGET_ID}`. Present the list with each flow's `ActiveVersionId`, let the user pick, and record the picked row's `ActiveVersionId` as `{FLOW_VERSION_ID}`. Resolve a FallbackQueue, then run the version check below, then Stage 5 PATCH (`SessionHandlerId={TARGET_ID} FallbackQueueId={FALLBACK_QUEUE_ID}`).
+
+**Version check (right before the Stage 5 PATCH).** The channel routes to whatever version of the flow is active when a session arrives, so the user must approve the version that is actually active. Re-read the picked flow just before the PATCH:
+
+```bash
+sf data query --target-org '{ORG_ALIAS}' \
+  --query "SELECT DurableId, IsActive, ActiveVersionId FROM FlowDefinitionView WHERE DurableId = '{TARGET_ID}'" \
+  --json
+```
+
+`{TARGET_ID}` came from the list above and must match `^300[A-Za-z0-9]{12}([A-Za-z0-9]{3})?$`. Proceed only if exactly one row comes back with `IsActive = true` and `ActiveVersionId = {FLOW_VERSION_ID}`. Otherwise don't PATCH: tell the user the flow's active version changed (or the flow was deactivated) since they picked it, show the new `ActiveVersionId`, and ask them to confirm again or pick another flow. When running unattended, halt with `{ok:false, kind:"flow-version-changed", target:"{TARGET_ID}", expected:"{FLOW_VERSION_ID}", actual:"<ActiveVersionId or null>"}`.
+
+This skill only points the channel at a flow that is already active. It never activates, deploys, or edits a flow or a flow version.
 
 If 0 eligible rows: `{ok:false, kind:"no-eligible-target", routingType:"flow", hint:"no active Omni-Channel RoutingFlow found — build one in Setup → Flows (template 'Route Work Item' / process type Routing Flow) and activate it, then re-run this skill"}`.
 
