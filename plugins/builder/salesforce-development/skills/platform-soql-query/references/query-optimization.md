@@ -4,10 +4,11 @@
 
 ## Indexing Strategy
 
-**Indexed Fields** (Always Selective):
-- Id, Name, OwnerId, CreatedDate, LastModifiedDate, RecordTypeId
-- External ID fields, Master-Detail relationship fields
-- Lookup fields (when unique)
+**Indexed by default** (selective when the filter matches few enough rows):
+- Id, Name, OwnerId, CreatedDate, SystemModstamp, RecordTypeId
+- Lookup and Master-Detail relationship fields
+- Custom fields marked External ID or Unique
+- LastModifiedDate is not indexed by default; filter on SystemModstamp instead
 
 **Standard Indexed Fields by Object**:
 - Account: AccountNumber, Site
