@@ -369,11 +369,17 @@
     {
       "name": "dx-devops",
       "source": "./plugins/builder/dx-devops",
-      "description": "Operate Salesforce DevOps Center pipelines and work items and configure their automated testing: manage pipeline definitions and work items, configure test pipelines and suite assignments, run stage test suites, and analyze test failures. Use for DevOps Center pipeline administration, work-item tracking, test-stage configuration, suite execution, quality-gate reruns, or pipeline failure analysis.",
+      "description": "Operate Salesforce DevOps Center projects, pipelines, and work items and configure their automated testing: create/list/update projects, manage pipeline definitions and work items, promote or combine work items, poll promotion and deploy request status, diagnose and resolve merge conflicts and deployment failures, configure test pipelines and suite assignments, run stage test suites, and analyze test failures. Use for DevOps Center project setup, pipeline administration, work-item tracking, promotion, status polling, conflict resolution, test-stage configuration, suite execution, quality-gate reruns, or pipeline failure analysis.",
       "keywords": [
         "devops center",
+        "devops project",
         "devops pipeline",
         "work item",
+        "promotion",
+        "promote work item",
+        "request status",
+        "conflict resolution",
+        "merge conflict",
         "test pipeline",
         "test suite",
         "suite assignment",
@@ -388,7 +394,10 @@
             "run the test suite for this DevOps Center pipeline stage",
             "analyze why my DevOps Center pipeline tests failed",
             "manage a DevOps Center work item",
-            "assign test suites to a DevOps Center stage"
+            "assign test suites to a DevOps Center stage",
+            "promote a DevOps Center work item to the next stage",
+            "check the status of a DevOps Center promotion",
+            "resolve a DevOps Center merge conflict"
           ],
           "anchorTerms": [
             "devops",
