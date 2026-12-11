@@ -29,7 +29,7 @@
       "type": "boolean",
       "description": "Indicates whether encryption policy tasks, such as enabling encryption on fields, also require the Manage Encryption Keys permission (true) or not (false), in addition to those tasks’ baseline permissions."
     },
-    "enableDeterministEncryption": {
+    "enableDeterministicEncryption": {
       "type": "boolean",
       "description": "Indicates whether customers apply the deterministic encryption scheme to supported fields (true) or not (false). The deterministic encryption scheme lets customers filter on encrypted data.."
     },
@@ -45,7 +45,7 @@
   "wsdl_segment": "```xml\n<xsd:complexType name=\"PlatformEncryptionSettings\">\n  <xsd:complexContent>\n    <xsd:extension base=\"tns:Metadata\">\n      <xsd:sequence>\n        <xsd:element name=\"canEncryptManagedPackageFields\" minOccurs=\"0\" type=\"xsd:boolean\"/>\n        <xsd:element name=\"enableDeterministicEncryption\" minOccurs=\"0\" type=\"xsd:boolean\"/>\n        <xsd:element name=\"enableEncryptFieldHistory\" minOccurs=\"0\" type=\"xsd:boolean\"/>\n        <xsd:element name=\"enableEncryptionSearchEnabled\" minOccurs=\"0\" type=\"xsd:boolean\"/>\n        <xsd:element name=\"enableEventBusEncryption\" minOccurs=\"0\" type=\"xsd:boolean\"/>\n        <xsd:element name=\"isMEKForEncryptionRequired\" minOccurs=\"0\" type=\"xsd:boolean\"/>\n        <xsd:element name=\"isUseHighAssuranceKeysRequired\" minOccurs=\"0\" type=\"xsd:boolean\"/>\n      </xsd:sequence>\n    </xsd:extension>\n  </xsd:complexContent>\n</xsd:complexType>\n```",
   "declarative_metadata_sample_definition": [
     {
-      "code": "<?xml version=\"1.0\" encoding=\"UTF-8\"  standalone=\"yes\"?>\n<PlatformEncryptionSettings xmlns=\"http://soap.sforce.com/2006/04/metadata\">\n    <canEncryptManagedPackageFields>true</canEncryptManagedPackageFields>\n    <isUseHighAssuranceKeysRequired>true</isUseHighAssuranceKeysRequired>\n    <isMEKForEncryptionRequired>true</isMEKForEncryptionRequired>\n    <enableDeterministEncryption>true</enableDeterministEncryption>\n    <enableEncryptFieldHistory>true</enableEncryptFieldHistory></PlatformEncryptionSettings>"
+      "code": "<?xml version=\"1.0\" encoding=\"UTF-8\"  standalone=\"yes\"?>\n<PlatformEncryptionSettings xmlns=\"http://soap.sforce.com/2006/04/metadata\">\n    <canEncryptManagedPackageFields>true</canEncryptManagedPackageFields>\n    <isUseHighAssuranceKeysRequired>true</isUseHighAssuranceKeysRequired>\n    <isMEKForEncryptionRequired>true</isMEKForEncryptionRequired>\n    <enableDeterministicEncryption>true</enableDeterministicEncryption>\n    <enableEncryptFieldHistory>true</enableEncryptFieldHistory></PlatformEncryptionSettings>"
     }
   ]
 }
