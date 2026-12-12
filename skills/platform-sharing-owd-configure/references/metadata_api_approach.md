@@ -4,7 +4,9 @@ When the Tooling API approach is not suitable or the user prefers a metadata-dri
 
 ## Step-by-Step Procedure
 
-### 1. Create a project directory (if not already in an SFDX project)
+### 1. Create a scratch project directory
+
+Retrieve into a scratch project, not into the user's own project. Retrieving writes the object, its fields, and its list views, and deploying them later would replace the user's versioned files with the org's copies.
 
 ```bash
 sf project generate --name owd-update --template empty
@@ -48,7 +50,9 @@ Example for a custom object (Invoice__c):
 
 Update the `<sharingModel>` (internal access) and/or `<externalSharingModel>` (external access) to the desired access level. See `access_levels.md` for valid values per object.
 
-### 5. Deploy the changes
+### 5. Confirm and deploy the changes
+
+Show the user the before and after values of `<sharingModel>` and `<externalSharingModel>` and wait for explicit confirmation before deploying.
 
 ```bash
 sf project deploy start --metadata CustomObject:<ObjectName> --target-org <org>
@@ -56,7 +60,12 @@ sf project deploy start --metadata CustomObject:<ObjectName> --target-org <org>
 
 ### 6. Verify
 
-Re-query using the Tooling API to confirm the change took effect:
+The deploy returns before the OWD change is applied. Wait until a new `owdUpdateFinished` row appears, polling for up to a few minutes:
+```bash
+sf data query --query "SELECT CreatedDate, Action, Display FROM SetupAuditTrail WHERE Action LIKE 'owd%' ORDER BY CreatedDate DESC LIMIT 5" --target-org <org>
+```
+
+Then re-query using the Tooling API to confirm the change took effect. For a standard object, also read the value from `Organization` (for example `DefaultContactAccess` for Contact):
 ```bash
 sf data query --query "SELECT QualifiedApiName, InternalSharingModel, ExternalSharingModel FROM EntityDefinition WHERE QualifiedApiName = '<ObjectName>'" --use-tooling-api --target-org <org>
 ```
