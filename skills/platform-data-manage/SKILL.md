@@ -151,6 +151,12 @@ Prefer one of:
 - delete-by-created-date window
 - rollback / savepoint patterns for script-based test runs
 
+Before deleting records:
+- limit queries and deletes to the object(s) requested (do not match parent `Account.Name` unless asked)
+- check wildcard patterns carefully (`Test%` also matches real records whose name starts with `Test`)
+- export matching record IDs and filter fields to CSV as a backup
+- compare per-object preview counts against the request and confirm with the user before deleting
+
 ---
 
 ## Common Failure Patterns
