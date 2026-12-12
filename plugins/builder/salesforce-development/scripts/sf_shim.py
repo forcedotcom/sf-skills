@@ -11,12 +11,14 @@ excuse that motivated the duplication. The bash deploy gate keeps the SAME arg s
 It also holds the one lexical shell scanner (`scan_sf`) that both the Codex shell hook
 and the deploy gate use to find literal CLI calls, their verb and their target org.
 """
+
 from __future__ import annotations
 
 import os
 import re
 import shlex
-from typing import NamedTuple, Optional
+from dataclasses import dataclass
+from typing import NamedTuple
 
 # A resolved path ending in one of these is a Windows batch shim that must be
 # launched through cmd.exe rather than exec'd directly.
@@ -48,7 +50,7 @@ def is_windows_shim(path: str) -> bool:
     return path.lower().endswith(_WINDOWS_SHIM_SUFFIXES)
 
 
-def build_argv(resolved: str, args: Optional[list] = None) -> Optional[list]:
+def build_argv(resolved: str, args: list | None = None) -> list | None:
     """Given an ALREADY-RESOLVED executable path, return the spawnable argv, or None
     (fail closed) on the shim path when a cmd metacharacter would be reparsed.
 
@@ -79,8 +81,9 @@ def build_argv(resolved: str, args: Optional[list] = None) -> Optional[list]:
 _HOST_SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
 
-def host_session_id(explicit: object = "", client: str = "claude",
-                    environ: Optional[dict] = None) -> str:
+def host_session_id(
+    explicit: object = "", client: str = "claude", environ: dict | None = None
+) -> str:
     """Resolve one host session identity with a single precedence order.
 
     An explicit event/argument id wins. Otherwise Codex uses the per-thread
@@ -92,12 +95,19 @@ def host_session_id(explicit: object = "", client: str = "claude",
     if isinstance(explicit, str) and explicit:
         return explicit
     env = os.environ if environ is None else environ
-    names = ("CODEX_THREAD_ID", "CODEX_SESSION_ID") if client == "codex" else (
-        "CLAUDE_CODE_SESSION_ID",)
+    names = (
+        ("CODEX_THREAD_ID", "CODEX_SESSION_ID")
+        if client == "codex"
+        else ("CLAUDE_CODE_SESSION_ID",)
+    )
     for name in names:
         value = env.get(name, "")
         if value:
-            return value if isinstance(value, str) and _HOST_SESSION_ID.fullmatch(value) else ""
+            return (
+                value
+                if isinstance(value, str) and _HOST_SESSION_ID.fullmatch(value)
+                else ""
+            )
     return ""
 
 
@@ -153,7 +163,7 @@ _ENV_SPLIT_OPTION = re.compile(r'-[A-Za-z]*S[A-Za-z]*|--split-string(?:=.*)?')
 _FIND_EXEC_OPTION = re.compile(r'-(?:exec|execdir|ok|okdir)')
 _COMMAND_ID = re.compile(r'[A-Za-z][A-Za-z0-9-]*(?::[A-Za-z][A-Za-z0-9-]*)+')
 _NPX_CLI = re.compile(r'@salesforce/cli(?:@\S*)?')
-_LITERAL_ORG = re.compile(r'[^\s$`\'"\\]+')
+_LITERAL_ORG = re.compile(r'[^$`\'"\\\x00\r\n]+')
 _TARGET_FLAGS = ('--target-org', '--targetusername')
 
 # Alternate spellings of the deploy/delete commands, longest first.
@@ -281,10 +291,10 @@ def _lex_protected(text: str) -> list:
 
 
 def _fallback_tokens(text: str) -> list:
-    tokens = []
-    for line in text.split('\n'):
-        tokens.extend(word.strip('\'"') for word in line.split())
-        tokens.append(';')
+    tokens: list[str] = []
+    for line in text.split("\n"):
+        tokens.extend(word.strip("'\"") for word in line.split())
+        tokens.append(";")
     return [token for token in tokens if token]
 
 
@@ -298,19 +308,20 @@ class _State:
 def _add_segments(tokens: list, state: _State) -> list:
     """Split one logical line into segments; return its pending heredocs."""
     heredocs = []
-    current, fed = [], False
+    current: list[str] = []
+    fed = False
     redirect = heredoc = False
-    for token in [*tokens, ';']:
+    for token in [*tokens, ";"]:
         if _REDIRECT.fullmatch(token):
             if current and current[-1].isdigit():
                 current.pop()
-            if token == '<<<':
+            if token == "<<<":
                 state.opaque = True
-            redirect, heredoc = True, token == '<<'
+            redirect, heredoc = True, token == "<<"
             continue
         if redirect:
             if heredoc:
-                strip_tabs = token.startswith('-')
+                strip_tabs = token.startswith("-")
                 heredocs.append((token[1:] if strip_tabs else token, strip_tabs))
                 fed = True
             redirect = False
@@ -561,75 +572,90 @@ def _at_command_start(text: str, index: int, pattern_close: int = -1) -> bool:
         index = last + 1 - len(keyword)  # that keyword must be in command position too
 
 
-def _backtick_walk(text: str, index: int, bodies: list, depth: int) -> Optional[int]:
+def _backtick_walk(text: str, index: int, bodies: list, depth: int) -> int | None:
     """Record the backtick substitution opening at `index`; return the index past its close."""
     end = index + 1
-    while end < len(text) and text[end] != '`':
-        end += 2 if text[end] == '\\' else 1
+    while end < len(text) and text[end] != "`":
+        end += 2 if text[end] == "\\" else 1
     if end >= len(text):
         return None
-    body = text[index + 1:end]
+    body = text[index + 1 : end]
     bodies.append(body)
     if depth < _MAX_SUBSTITUTION_DEPTH:
         _substitution_walk(body, 0, None, bodies, depth + 1)
     return end + 1
 
 
-def _paren_walk(text: str, index: int, bodies: list, depth: int) -> Optional[int]:
+def _paren_walk(text: str, index: int, bodies: list, depth: int) -> int | None:
     """Record the `$(...)`, `<(...)` or `>(...)` opening at `index`; return the index past its `)`."""
     if depth >= _MAX_SUBSTITUTION_DEPTH:
         return None
-    end = _substitution_walk(text, index + 2, ')', bodies, depth + 1)
+    end = _substitution_walk(text, index + 2, ")", bodies, depth + 1)
     if end is not None:
-        bodies.append(text[index + 2:end - 1])
+        bodies.append(text[index + 2 : end - 1])
     return end
 
 
-def _double_quoted_walk(text: str, index: int, bodies: list, depth: int) -> Optional[int]:
+def _double_quoted_walk(text: str, index: int, bodies: list, depth: int) -> int | None:
     """Walk a double-quoted string from just past its `"`; return the index past its close."""
     while index < len(text):
         char = text[index]
-        if char == '\\':
+        if char == "\\":
             index += 2
         elif char == '"':
             return index + 1
-        elif char == '`':
-            index = _backtick_walk(text, index, bodies, depth)
-        elif text.startswith('$(', index):
-            index = _paren_walk(text, index, bodies, depth)
+        elif char == "`":
+            next_index = _backtick_walk(text, index, bodies, depth)
+            if next_index is None:
+                return None
+            index = next_index
+        elif text.startswith("$(", index):
+            next_index = _paren_walk(text, index, bodies, depth)
+            if next_index is None:
+                return None
+            index = next_index
         else:
             index += 1
-        if index is None:
-            return None
     return None
 
 
-def _substitution_walk(text: str, index: int, closer: Optional[str], bodies: list,
-                       depth: int) -> Optional[int]:
+@dataclass
+class _CaseState:
+    phase: str
+    depth: int = 0
+
+
+def _substitution_walk(
+    text: str, index: int, closer: str | None, bodies: list, depth: int
+) -> int | None:
     """Walk shell text in command context, appending each command substitution body.
 
     `closer` is `)` inside a `$(...)` body, whose index-past-the-close is returned, or
     None at the top level. Returns None when a quote, substitution or the closer never
     terminates. Heredoc bodies are skipped line by line, the way bash reads them, so an
     apostrophe or `)` in one cannot unbalance the walk. A `case` pattern's `)` is not the
-    closer: `cases` tracks each open `case` as [state, extglob depth], where the state is
+    closer: `cases` tracks each open `case` by phase and extglob depth; the phase is
     `head` (before `in`), `pattern` (up to the pattern's `)`) or `body` (up to `;;`/`esac`).
     `case`, and `esac` inside a body, count only in command position, so an argument such
     as `echo then case in` or `echo esac` leaves the tracking alone.
     """
-    length, parens, pending, cases, pattern_close = len(text), 0, [], [], -1
+    length, parens, pattern_close = len(text), 0, -1
+    pending: list[tuple[str, bool]] = []
+    cases: list[_CaseState] = []
     while index < length:
         char = text[index]
-        heredoc = _HEREDOC_OPERATOR.match(text, index) if char == '<' else None
-        word = (_CASE_WORD.match(text, index)
-                if char in 'cie' and (index == 0 or text[index - 1] in _CASE_WORD_BOUNDARY)
-                else None)
-        if char == '\\':
+        heredoc = _HEREDOC_OPERATOR.match(text, index) if char == "<" else None
+        word = (
+            _CASE_WORD.match(text, index)
+            if char in "cie" and (index == 0 or text[index - 1] in _CASE_WORD_BOUNDARY)
+            else None
+        )
+        if char == "\\":
             index += 2
         elif text.startswith("$'", index):
             index += 2  # ANSI-C quoting: a backslash escapes the next character
             while index < length and text[index] != "'":
-                index += 2 if text[index] == '\\' else 1
+                index += 2 if text[index] == "\\" else 1
             if index >= length:
                 return None
             index += 1
@@ -639,50 +665,69 @@ def _substitution_walk(text: str, index: int, closer: Optional[str], bodies: lis
                 return None
             index = end + 1
         elif char == '"':
-            index = _double_quoted_walk(text, index + 1, bodies, depth)
-        elif char == '`':
-            index = _backtick_walk(text, index, bodies, depth)
-        elif text.startswith(('$(', '<(', '>('), index):
-            index = _paren_walk(text, index, bodies, depth)
-        elif heredoc and not text.startswith('<<<', index):
-            delimiter = next(group for group in heredoc.groups()[1:] if group is not None)
+            next_index = _double_quoted_walk(text, index + 1, bodies, depth)
+            if next_index is None:
+                return None
+            index = next_index
+        elif char == "`":
+            next_index = _backtick_walk(text, index, bodies, depth)
+            if next_index is None:
+                return None
+            index = next_index
+        elif text.startswith(("$(", "<(", ">("), index):
+            next_index = _paren_walk(text, index, bodies, depth)
+            if next_index is None:
+                return None
+            index = next_index
+        elif heredoc and not text.startswith("<<<", index):
+            delimiter = next(
+                group for group in heredoc.groups()[1:] if group is not None
+            )
             pending.append((delimiter, bool(heredoc.group(1))))
             index = heredoc.end()
-        elif char == '\n':
+        elif char == "\n":
             index = _skip_heredoc_bodies(text, index, pending) if pending else index + 1
-        elif char == '#' and (index == 0 or text[index - 1] in ' \t\n;&|('):
-            end = text.find('\n', index)
+        elif char == "#" and (index == 0 or text[index - 1] in " \t\n;&|("):
+            end = text.find("\n", index)
             index = length if end < 0 else end
         elif word:
             keyword, index = word.group(1), word.end()
             top = cases[-1] if cases else None
-            if keyword == 'case':
+            if keyword == "case":
                 if _at_command_start(text, word.start(), pattern_close):
-                    cases.append(['head', 0])
-            elif keyword == 'in':
-                if top and top[0] == 'head':
-                    top[0] = 'pattern'
+                    cases.append(_CaseState("head"))
+            elif keyword == "in":
+                if top and top.phase == "head":
+                    top.phase = "pattern"
             elif top and (
-                    (top[0] == 'pattern' and not _PATTERN_CONTINUES.match(text, index))
-                    or (top[0] == 'body'
-                        and _at_command_start(text, word.start(), pattern_close))):
+                (top.phase == "pattern" and not _PATTERN_CONTINUES.match(text, index))
+                or (
+                    top.phase == "body"
+                    and _at_command_start(text, word.start(), pattern_close)
+                )
+            ):
                 cases.pop()
-        elif char == ';' and cases and cases[-1][0] == 'body' and text.startswith((';;', ';&'), index):
-            cases[-1][0] = 'pattern'
-            index += 3 if text.startswith(';;&', index) else 2
-        elif char == '(':
-            if not (cases and cases[-1][0] == 'pattern'):
+        elif (
+            char == ";"
+            and cases
+            and cases[-1].phase == "body"
+            and text.startswith((";;", ";&"), index)
+        ):
+            cases[-1].phase = "pattern"
+            index += 3 if text.startswith(";;&", index) else 2
+        elif char == "(":
+            if not (cases and cases[-1].phase == "pattern"):
                 parens += 1
-            elif index and text[index - 1] in '@?*+!':
-                cases[-1][1] += 1  # extglob group inside the pattern
+            elif index and text[index - 1] in "@?*+!":
+                cases[-1].depth += 1  # extglob group inside the pattern
             index += 1  # any other `(` there is the pattern's optional leading one
-        elif char == ')':
+        elif char == ")":
             top = cases[-1] if cases else None
-            if top and top[0] == 'pattern':
-                if top[1]:
-                    top[1] -= 1
+            if top and top.phase == "pattern":
+                if top.depth:
+                    top.depth -= 1
                 else:
-                    top[0], pattern_close = 'body', index
+                    top.phase, pattern_close = "body", index
             elif not parens and closer:
                 return index + 1
             else:
@@ -690,8 +735,6 @@ def _substitution_walk(text: str, index: int, closer: Optional[str], bodies: lis
             index += 1
         else:
             index += 1
-        if index is None:
-            return None
     return None if closer else length
 
 
@@ -788,25 +831,25 @@ def _ps_subexpression(text: str, index: int, bodies: list, depth: int) -> int:
     return index
 
 
-def _ps_here_string(text: str, index: int, bodies: list, depth: int) -> Optional[int]:
+def _ps_here_string(text: str, index: int, bodies: list, depth: int) -> int | None:
     """Skip a here-string (`@'`/`@"` then a newline) at `index`; return the next index.
 
     Its body is data. In an `@"` here-string a `$(...)` still runs, so its body is
     collected, unless a backtick escapes its `$` (`` `$(...) `` is literal text).
     Returns None when `index` does not open a here-string.
     """
-    quote = text[index + 1:index + 2]
-    if quote not in ('"', "'") or text[index + 2:index + 3] not in ('\n', '\r'):
+    quote = text[index + 1 : index + 2]
+    if quote not in ('"', "'") or text[index + 2 : index + 3] not in ("\n", "\r"):
         return None
-    close = re.compile(r'(?m)^[ \t]*' + re.escape(quote) + '@')
+    close = re.compile(r"(?m)^[ \t]*" + re.escape(quote) + "@")
     match = close.search(text, index + 3)
     end = match.start() if match else len(text)
     if quote == '"':
         position = index + 3
         while position < end:
-            if text[position] == '`':
+            if text[position] == "`":
                 position += 2
-            elif text.startswith('$(', position):
+            elif text.startswith("$(", position):
                 position = _ps_subexpression(text, position + 1, bodies, depth)
             else:
                 position += 1
@@ -815,7 +858,10 @@ def _ps_here_string(text: str, index: int, bodies: list, depth: int) -> Optional
 
 def _ps_statements(text: str, depth: int = 0) -> list:
     """Split PowerShell text into statements of words, recursing into `$(...)` bodies."""
-    statements, words, word, bodies = [], [], None, []
+    statements: list[list[str]] = []
+    words: list[str] = []
+    word: str | None = None
+    bodies: list[str] = []
     index, length = 0, len(text)
 
     def end_word():
@@ -833,61 +879,73 @@ def _ps_statements(text: str, depth: int = 0) -> list:
 
     while index < length:
         char = text[index]
-        if char == '`':
+        if char == "`":
             # The escape character; at a line end it continues the line.
-            following = text[index + 1:index + 2]
-            if following not in ('\n', '\r', ''):
-                word = (word or '') + following
+            following = text[index + 1 : index + 2]
+            if following not in ("\n", "\r", ""):
+                word = (word or "") + following
             index += 2
-        elif char == '<' and text.startswith('<#', index):
-            close = text.find('#>', index + 2)
+        elif char == "<" and text.startswith("<#", index):
+            close = text.find("#>", index + 2)
             index = length if close < 0 else close + 2
-        elif char == '#' and word is None:
-            close = text.find('\n', index)
+        elif char == "#" and word is None:
+            close = text.find("\n", index)
             index = length if close < 0 else close
-        elif char == '@' and word is None and text[index + 1:index + 2] in ('"', "'"):
+        elif char == "@" and word is None and text[index + 1 : index + 2] in ('"', "'"):
             skipped = _ps_here_string(text, index, bodies, depth)
             if skipped is None:
                 content, index = _ps_quoted(text, index + 1, bodies, depth)
                 word = _PS_QUOTED + content
             else:
                 word, index = _PS_QUOTED, skipped
-        elif char in '\'"':
+        elif char in "'\"":
             content, index = _ps_quoted(text, index, bodies, depth)
             # A word that opens with a quote is an expression, not a command name,
             # unless `&` runs it; mark it so the caller can tell.
             word = (word if word is not None else _PS_QUOTED) + content
-        elif char in ('$', '@') and text.startswith('(', index + 1):
+        elif char in ("$", "@") and text.startswith("(", index + 1):
             index = _ps_subexpression(text, index + 1, bodies, depth)
-            word = (word or '') + '$'
-        elif word is None and text.startswith('--%', index) and text[index + 3:index + 4] in _PS_WORD_END:
+            word = (word or "") + "$"
+        elif (
+            word is None
+            and text.startswith("--%", index)
+            and text[index + 3 : index + 4] in _PS_WORD_END
+        ):
             # The stop-parsing token: PowerShell drops it and hands the rest of the line,
             # up to a newline or `|`, to the command as literal text (`;` does not end it).
-            end = min((found for found in (text.find(stop, index + 3) for stop in '\n\r|')
-                       if found >= 0), default=length)
-            words.extend(part.replace('"', '') for part in text[index + 3:end].split())
+            end = min(
+                (
+                    found
+                    for found in (text.find(stop, index + 3) for stop in "\n\r|")
+                    if found >= 0
+                ),
+                default=length,
+            )
+            words.extend(
+                part.replace('"', "") for part in text[index + 3 : end].split()
+            )
             index = end
-        elif char in _PS_SEPARATORS or char == '\r':
+        elif char in _PS_SEPARATORS or char == "\r":
             end_statement()
             index += 1
-        elif char == '&':
+        elif char == "&":
             # `&&`/`||` chain pipelines; a single `&` is the call operator at the start of
             # a statement (`& sf ...`) and a background job at its end.
-            if text.startswith('&&', index) or not words and word is None:
-                if text.startswith('&&', index):
+            if text.startswith("&&", index) or not words and word is None:
+                if text.startswith("&&", index):
                     end_statement()
                     index += 2
                 else:
-                    words.append('&')
+                    words.append("&")
                     index += 1
             else:
                 end_statement()
                 index += 1
-        elif char in ' \t':
+        elif char in " \t":
             end_word()
             index += 1
         else:
-            word = (word or '') + char
+            word = (word or "") + char
             index += 1
     end_statement()
     for body in bodies:
@@ -936,15 +994,17 @@ def powershell_sf_commands(command: str) -> list:
     return found
 
 
-def mutation_verb(argv: list) -> Optional[str]:
+def mutation_verb(argv: list) -> str | None:
     """Classify a normalized argv: deploy-start, deploy-quick, deploy-other, delete or None."""
-    if argv[1:3] == ['project', 'deploy']:
-        sub = argv[3] if len(argv) > 3 else ''
-        if sub.startswith('-'):
-            return 'deploy-start'
-        return {'start': 'deploy-start', 'quick': 'deploy-quick'}.get(sub, 'deploy-other')
-    if argv[1:3] == ['project', 'delete']:
-        return 'delete'
+    if argv[1:3] == ["project", "deploy"]:
+        sub = argv[3] if len(argv) > 3 else ""
+        if sub.startswith("-"):
+            return "deploy-start"
+        return {"start": "deploy-start", "quick": "deploy-quick"}.get(
+            sub, "deploy-other"
+        )
+    if argv[1:3] == ["project", "delete"]:
+        return "delete"
     return None
 
 
@@ -954,18 +1014,18 @@ def target_orgs(argv: list) -> tuple:
     index = 1
     while index < len(argv):
         token, value = argv[index], None
-        if token in _TARGET_FLAGS or token in ('-o', '-u'):
-            if index + 1 < len(argv) and not argv[index + 1].startswith('-'):
+        if token in _TARGET_FLAGS or token in ("-o", "-u"):
+            if index + 1 < len(argv) and not argv[index + 1].startswith("-"):
                 value = argv[index + 1]
                 index += 1
             else:
                 ambiguous = True
-        elif any(token.startswith(flag + '=') for flag in _TARGET_FLAGS):
-            value = token.split('=', 1)[1]
-        elif token[:2] in ('-o', '-u') and not token.startswith('--'):
-            value = token[3:] if token[2:3] == '=' else token[2:]
+        elif any(token.startswith(flag + "=") for flag in _TARGET_FLAGS):
+            value = token.split("=", 1)[1]
+        elif token[:2] in ("-o", "-u") and not token.startswith("--"):
+            value = token[3:] if token[2:3] == "=" else token[2:]
         if value is not None:
-            if _LITERAL_ORG.fullmatch(value):
+            if value.strip() and _LITERAL_ORG.fullmatch(value):
                 targets.append(value)
             else:
                 ambiguous = True
