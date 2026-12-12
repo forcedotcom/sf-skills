@@ -11,6 +11,7 @@
  * ⚠️  WARNING:
  * Always PREVIEW records before deleting!
  * Be careful with date ranges - you might delete production data!
+ * Name patterns like 'Test%' can match real records starting with 'Test'.
  *
  * ═══════════════════════════════════════════════════════════════════════════════
  */
@@ -19,6 +20,10 @@
 // CONFIGURATION
 // ═══════════════════════════════════════════════════════════════════════════════
 
+// Target only the object(s) you want to clean up
+// Supported: 'Account', 'Contact', 'Opportunity', 'Task', 'Lead'
+Set<String> targetObjects = new Set<String>{ 'Lead' };
+
 // Time window for records to delete
 DateTime startTime = DateTime.now().addHours(-2);  // 2 hours ago
 DateTime endTime = DateTime.now();                  // Now
@@ -26,6 +31,7 @@ DateTime endTime = DateTime.now();                  // Now
 // Optional: Add name pattern for extra safety
 String namePattern = 'Test%';  // Set to null to skip name filter
 Boolean useNameFilter = true;  // Set to false to delete ALL records in time window
+Boolean matchParentAccountName = false;  // Set to true only if Contact/Opportunity should also match Account.Name
 
 Boolean previewOnly = true;    // Set to false to actually delete
 Integer maxRecords = 10000;    // Safety limit per object
@@ -53,8 +59,8 @@ System.debug('');
 // STEP 1: PREVIEW ACCOUNTS
 // ═══════════════════════════════════════════════════════════════════════════════
 
-List<Account> accountsToDelete;
-if (useNameFilter) {
+List<Account> accountsToDelete = new List<Account>();
+if (targetObjects.contains('Account') && useNameFilter) {
     accountsToDelete = [
         SELECT Id, Name, CreatedDate, CreatedBy.Name
         FROM Account
@@ -64,7 +70,7 @@ if (useNameFilter) {
         ORDER BY CreatedDate DESC
         LIMIT :maxRecords
     ];
-} else {
+} else if (targetObjects.contains('Account')) {
     accountsToDelete = [
         SELECT Id, Name, CreatedDate, CreatedBy.Name
         FROM Account
@@ -75,7 +81,7 @@ if (useNameFilter) {
     ];
 }
 
-System.debug('📋 ACCOUNTS in time window: ' + accountsToDelete.size());
+if (targetObjects.contains('Account')) System.debug('📋 ACCOUNTS in time window: ' + accountsToDelete.size());
 if (!accountsToDelete.isEmpty()) {
     System.debug('   Records:');
     for (Integer i = 0; i < Math.min(10, accountsToDelete.size()); i++) {
@@ -92,8 +98,18 @@ System.debug('');
 // STEP 2: PREVIEW CONTACTS
 // ═══════════════════════════════════════════════════════════════════════════════
 
-List<Contact> contactsToDelete;
-if (useNameFilter) {
+List<Contact> contactsToDelete = new List<Contact>();
+if (targetObjects.contains('Contact') && useNameFilter && !matchParentAccountName) {
+    contactsToDelete = [
+        SELECT Id, FirstName, LastName, Account.Name, CreatedDate, CreatedBy.Name
+        FROM Contact
+        WHERE CreatedDate >= :startTime
+        AND CreatedDate <= :endTime
+        AND LastName LIKE :namePattern
+        ORDER BY CreatedDate DESC
+        LIMIT :maxRecords
+    ];
+} else if (targetObjects.contains('Contact') && useNameFilter) {
     contactsToDelete = [
         SELECT Id, FirstName, LastName, Account.Name, CreatedDate, CreatedBy.Name
         FROM Contact
@@ -103,7 +119,7 @@ if (useNameFilter) {
         ORDER BY CreatedDate DESC
         LIMIT :maxRecords
     ];
-} else {
+} else if (targetObjects.contains('Contact')) {
     contactsToDelete = [
         SELECT Id, FirstName, LastName, Account.Name, CreatedDate, CreatedBy.Name
         FROM Contact
@@ -114,7 +130,7 @@ if (useNameFilter) {
     ];
 }
 
-System.debug('📋 CONTACTS in time window: ' + contactsToDelete.size());
+if (targetObjects.contains('Contact')) System.debug('📋 CONTACTS in time window: ' + contactsToDelete.size());
 if (!contactsToDelete.isEmpty()) {
     System.debug('   Records:');
     for (Integer i = 0; i < Math.min(5, contactsToDelete.size()); i++) {
@@ -128,8 +144,18 @@ System.debug('');
 // STEP 3: PREVIEW OPPORTUNITIES
 // ═══════════════════════════════════════════════════════════════════════════════
 
-List<Opportunity> opportunitiesToDelete;
-if (useNameFilter) {
+List<Opportunity> opportunitiesToDelete = new List<Opportunity>();
+if (targetObjects.contains('Opportunity') && useNameFilter && !matchParentAccountName) {
+    opportunitiesToDelete = [
+        SELECT Id, Name, Account.Name, StageName, Amount, CreatedDate
+        FROM Opportunity
+        WHERE CreatedDate >= :startTime
+        AND CreatedDate <= :endTime
+        AND Name LIKE :namePattern
+        ORDER BY CreatedDate DESC
+        LIMIT :maxRecords
+    ];
+} else if (targetObjects.contains('Opportunity') && useNameFilter) {
     opportunitiesToDelete = [
         SELECT Id, Name, Account.Name, StageName, Amount, CreatedDate
         FROM Opportunity
@@ -139,7 +165,7 @@ if (useNameFilter) {
         ORDER BY CreatedDate DESC
         LIMIT :maxRecords
     ];
-} else {
+} else if (targetObjects.contains('Opportunity')) {
     opportunitiesToDelete = [
         SELECT Id, Name, Account.Name, StageName, Amount, CreatedDate
         FROM Opportunity
@@ -150,15 +176,15 @@ if (useNameFilter) {
     ];
 }
 
-System.debug('📋 OPPORTUNITIES in time window: ' + opportunitiesToDelete.size());
+if (targetObjects.contains('Opportunity')) System.debug('📋 OPPORTUNITIES in time window: ' + opportunitiesToDelete.size());
 System.debug('');
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // STEP 4: PREVIEW TASKS
 // ═══════════════════════════════════════════════════════════════════════════════
 
-List<Task> tasksToDelete;
-if (useNameFilter) {
+List<Task> tasksToDelete = new List<Task>();
+if (targetObjects.contains('Task') && useNameFilter) {
     tasksToDelete = [
         SELECT Id, Subject, Status, CreatedDate
         FROM Task
@@ -168,7 +194,7 @@ if (useNameFilter) {
         ORDER BY CreatedDate DESC
         LIMIT :maxRecords
     ];
-} else {
+} else if (targetObjects.contains('Task')) {
     tasksToDelete = [
         SELECT Id, Subject, Status, CreatedDate
         FROM Task
@@ -179,15 +205,15 @@ if (useNameFilter) {
     ];
 }
 
-System.debug('📋 TASKS in time window: ' + tasksToDelete.size());
+if (targetObjects.contains('Task')) System.debug('📋 TASKS in time window: ' + tasksToDelete.size());
 System.debug('');
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // STEP 5: PREVIEW LEADS
 // ═══════════════════════════════════════════════════════════════════════════════
 
-List<Lead> leadsToDelete;
-if (useNameFilter) {
+List<Lead> leadsToDelete = new List<Lead>();
+if (targetObjects.contains('Lead') && useNameFilter) {
     leadsToDelete = [
         SELECT Id, FirstName, LastName, Company, Status, CreatedDate
         FROM Lead
@@ -197,7 +223,7 @@ if (useNameFilter) {
         ORDER BY CreatedDate DESC
         LIMIT :maxRecords
     ];
-} else {
+} else if (targetObjects.contains('Lead')) {
     leadsToDelete = [
         SELECT Id, FirstName, LastName, Company, Status, CreatedDate
         FROM Lead
@@ -208,7 +234,7 @@ if (useNameFilter) {
     ];
 }
 
-System.debug('📋 LEADS in time window: ' + leadsToDelete.size());
+if (targetObjects.contains('Lead')) System.debug('📋 LEADS in time window: ' + leadsToDelete.size());
 System.debug('');
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -222,11 +248,11 @@ Integer totalRecords = accountsToDelete.size() + contactsToDelete.size() +
 System.debug('═══════════════════════════════════════════════════════════════');
 System.debug('SUMMARY - Records in time window');
 System.debug('═══════════════════════════════════════════════════════════════');
-System.debug('  Accounts:      ' + accountsToDelete.size());
-System.debug('  Contacts:      ' + contactsToDelete.size());
-System.debug('  Opportunities: ' + opportunitiesToDelete.size());
-System.debug('  Tasks:         ' + tasksToDelete.size());
-System.debug('  Leads:         ' + leadsToDelete.size());
+if (targetObjects.contains('Account'))     System.debug('  Accounts:      ' + accountsToDelete.size());
+if (targetObjects.contains('Contact'))     System.debug('  Contacts:      ' + contactsToDelete.size());
+if (targetObjects.contains('Opportunity')) System.debug('  Opportunities: ' + opportunitiesToDelete.size());
+if (targetObjects.contains('Task'))        System.debug('  Tasks:         ' + tasksToDelete.size());
+if (targetObjects.contains('Lead'))        System.debug('  Leads:         ' + leadsToDelete.size());
 System.debug('  ─────────────────────────────────');
 System.debug('  TOTAL:         ' + totalRecords);
 System.debug('═══════════════════════════════════════════════════════════════');
@@ -235,7 +261,10 @@ System.debug('══════════════════════
 // STEP 6: DELETE (if not preview mode)
 // ═══════════════════════════════════════════════════════════════════════════════
 
-if (!previewOnly && totalRecords > 0) {
+if (!previewOnly && totalRecords > 10000) {
+    System.debug('');
+    System.debug('ABORTED: ' + totalRecords + ' records exceeds the 10,000 DML rows/transaction limit. Export IDs and use sf data delete bulk.');
+} else if (!previewOnly && totalRecords > 0) {
     System.debug('');
     System.debug('⚠️  DELETING RECORDS...');
 
@@ -279,7 +308,7 @@ if (!previewOnly && totalRecords > 0) {
 } else if (previewOnly) {
     System.debug('');
     System.debug('ℹ️  PREVIEW MODE - No records deleted');
-    System.debug('   To delete, set previewOnly = false and run again');
+    System.debug('   Export matching IDs + filter fields (sf data query --result-format csv) and confirm counts before setting previewOnly = false');
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -289,7 +318,14 @@ if (!previewOnly && totalRecords > 0) {
 /*
 Using SOQL date literals:
 
-# Records created today
+# Backup matching records first (Id + filter fields)
+sf data query \
+  --query "SELECT Id, Name, CreatedDate FROM Account WHERE CreatedDate = TODAY AND Name LIKE 'Test%'" \
+  --target-org myorg \
+  --result-format csv \
+  > backup-today.csv
+
+# Records created today (Id only for sf data delete bulk)
 sf data query \
   --query "SELECT Id FROM Account WHERE CreatedDate = TODAY AND Name LIKE 'Test%'" \
   --target-org myorg \
