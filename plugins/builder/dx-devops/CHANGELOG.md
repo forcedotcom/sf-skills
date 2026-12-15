@@ -7,6 +7,13 @@ and this plugin adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-11
+
+### Added
+
+- Packaged `dx-devops-promote` to validate, prepare, combine, promote, and complete DevOps Center work item promotions.
+- Packaged `dx-devops-request-status` to poll asynchronous promotion and deploy requests and report their true outcome.
+
 ## [0.4.0] — 2026-11-20
 
 ### Changed
