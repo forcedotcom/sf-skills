@@ -62,7 +62,7 @@ Validation Rules are declarative metadata components used to enforce data qualit
 - MONTH - MONTH() function should only be used with Date fields. If a Datetime field is being used as a parameter to the MONTH() function, convert it into a Date first.
 - DATEVALUE - DATEVALUE() function should only be used with DateTime fields. If a Date is being used as a parameter to the DATEVALUE() function, remove the DATEVALUE() function.
 - ISPICKVAL - If checking equality of a picklist type field, the function ISPICKVAL() MUST be used.
-- ISCHANGE - Use ISCHANGE() function to check the value of a record has changed.
+- ISCHANGED - Use ISCHANGED() function to check whether a field's value has changed from its previous value.
 
 ### Critical Rules
 1. Formula XML Handling(MOST COMMON ERROR)
