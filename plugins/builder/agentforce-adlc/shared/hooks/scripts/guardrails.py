@@ -195,6 +195,10 @@ MEDIUM_PATTERNS = [
 
 def is_output_only_command(command: str) -> bool:
     """Check if command is just outputting text (not executing DML)."""
+    # A separator, command substitution, or newline can start another command,
+    # so only an entire command line that just outputs text may skip the rules.
+    if re.search(r"[;&|`\n]|\$\(", command):
+        return False
     patterns = [r'^\s*echo\s+', r'^\s*printf\s+', r'^\s*cat\s*<<', r'^\s*print\s+']
     return any(re.search(p, command, re.IGNORECASE) for p in patterns)
 
