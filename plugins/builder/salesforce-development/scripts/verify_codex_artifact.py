@@ -29,6 +29,7 @@ REQUIRED_FILES = frozenset({
     "bin/lsp-precheck.bundled.js",
     "scripts/sf-context",
     "scripts/sf_context.py",
+    "scripts/find-python.sh",
     "scripts/sf-mcp-proxy.bundled.js",
     "bin/sf-lsp-host.bundled.js",
     "catalog/plugins.json",

@@ -24,6 +24,9 @@
 
 set -uo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$SCRIPT_DIR/find-python.sh"
+
 # --- Org classification ------------------------------------------------------
 # Pure classifier: reads a {"result": <org>} document on stdin, prints one bucket.
 # Kept as a standalone python block so it can be exercised offline with fixtures
@@ -32,7 +35,7 @@ set -uo pipefail
 # Buckets: production | sandbox | scratch | trial | unknown
 # Only `production` is gated; everything else is a non-prod target.
 classify_org_json() {
-  python3 -c "
+  "${PYTHON_CMD[@]}" -c "
 import datetime, json, sys
 try:
     data = json.load(sys.stdin).get('result', {})
@@ -103,7 +106,7 @@ else:
 # `sf project delete`, but reaches the gate as an ordinary deploy (#407).
 # Echoes "true" when the command is a destructive deploy, "false" otherwise.
 is_destructive_deploy() {
-  python3 -c "
+  "${PYTHON_CMD[@]}" -c "
 import json, sys
 try:
     cmd = json.loads(sys.argv[1]).get('tool_input', {}).get('command', '')
@@ -143,7 +146,7 @@ print('true' if any(m in cmd.lower() for m in markers) else 'false')
 # start\\nEOF') tokenizes with the delimiter word shielding the real command — the
 # scan now also runs per physical line so the deploy is seen in command position.
 command_matches() {
-  python3 -c "
+  "${PYTHON_CMD[@]}" -c "
 import json, re, shlex, sys
 try:
     cmd = json.loads(sys.argv[1]).get('tool_input', {}).get('command', '')
@@ -321,7 +324,7 @@ sf_cli() {
 UNRESOLVED_TARGET="__sf_gate_unresolved__"
 MULTIPLE_TARGETS="__sf_gate_multiple__"
 extract_target_org_from_command() {
-  python3 -c "
+  "${PYTHON_CMD[@]}" -c "
 import json, re, sys
 unresolved, multiple = sys.argv[3], sys.argv[5]
 try:
@@ -371,7 +374,7 @@ except Exception:
 # CONFIRM_PROD=1 assignment or a --I-CONFIRM-PROD argument. Comments, echo text and
 # other commands in the same line do not count.
 inline_confirmation() {
-  python3 -c "
+  "${PYTHON_CMD[@]}" -c "
 import json, sys
 try:
     cmd = json.loads(sys.argv[1]).get('tool_input', {}).get('command', '') or ''
@@ -389,7 +392,7 @@ except Exception:
 # payload (tool_input.file_path). Falls back to the CLAUDE_TOOL_INPUT_FILE_PATH
 # env var (set by some Claude Code versions) when stdin carries no path.
 get_edited_file() {
-  python3 -c "
+  "${PYTHON_CMD[@]}" -c "
 import json, sys
 try:
     ti = json.loads(sys.argv[1]).get('tool_input', {})
@@ -404,7 +407,7 @@ get_default_org() {
     printf '%s\n' "${SF_TARGET_ORG:-${SFDX_TARGET_ORG:-}}"
     return
   fi
-  sf_cli config get target-org --json 2>/dev/null | python3 -c "
+  sf_cli config get target-org --json 2>/dev/null | "${PYTHON_CMD[@]}" -c "
 import json, sys
 try:
     data = json.load(sys.stdin)
@@ -438,7 +441,7 @@ get_org_bucket() {
 # alias, username, or org ID equals $1 (case-insensitively), or nothing when there's no
 # match or the input won't parse.
 pick_org_record() {
-  python3 -c "
+  "${PYTHON_CMD[@]}" -c "
 import json, sys
 target = sys.argv[1].lower()
 try:
@@ -462,7 +465,7 @@ GATE_TAG="[salesforce-development · deploy-gate]"
 
 deny() {
   local reason="$1"
-  python3 -c "
+  "${PYTHON_CMD[@]}" -c "
 import json, sys
 print(json.dumps({
     'hookSpecificOutput': {
@@ -480,7 +483,7 @@ print(json.dumps({
 allow() {
   local note="${1:-}" spent="${2:-}"
   if [ -n "$note" ]; then
-    python3 -c "
+    "${PYTHON_CMD[@]}" -c "
 import json, sys
 out = {'continue': True, 'systemMessage': sys.argv[1] + ' ' + sys.argv[2]}
 if sys.argv[3]:
@@ -502,7 +505,6 @@ if [ "${BASH_SOURCE[0]}" != "${0}" ]; then
 fi
 
 COMMAND="${1:-prod-check}"
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MATCHED=false
 CLIENT=claude
 CONFIRMED=false
@@ -531,7 +533,7 @@ fi
 # break silently — this matches the existing "unresolvable org info -> unknown
 # -> allow" behavior (see classify_org_json), just triggered by a missing
 # interpreter instead of missing org data.
-if ! command -v python3 &> /dev/null; then
+if ! find_python; then
   if [ "$MATCHED" = "true" ] || [ "$CLIENT" = "codex" ] || [ -n "$BAD_OPTION" ]; then
     # A caller that already classified the command as a mutation gets a decision.
     echo "sf-deploy-gate: python3 not found on PATH — denying the matched command" >&2
