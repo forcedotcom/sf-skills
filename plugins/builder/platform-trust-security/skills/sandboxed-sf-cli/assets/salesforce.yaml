@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: Apache-2.0
+# Import this example explicitly after replacing MYDOMAIN with your org's
+# My Domain host and adapting binaries to your sandbox image.
+# One Salesforce org per profile. The gateway mints a short-lived access token
+# with the OAuth 2.0 client credentials flow of an External Client App, using
+# client_id and client_secret material (secret). Salesforce returns no
+# expires_in for this flow, so max_lifetime sets the refresh cadence; keep it
+# below the org session timeout. The token runs as the app's Run As user, so
+# grant that user only the permission sets the agent needs.
+# Pin exactly one My Domain host. A wildcard such as *.my.salesforce.com would
+# let a sandboxed process send the token to an org it controls.
+# Hosts: production MYDOMAIN.my.salesforce.com, Developer Edition
+# MYDOMAIN-dev-ed.develop.my.salesforce.com, sandbox
+# MYDOMAIN--SANDBOX.sandbox.my.salesforce.com.
+# The sf CLI is a node script, so the binary that connects is node. Any node
+# program in the sandbox can use this credential at the pinned host.
+# sf org login access-token accepts only tokens shaped like 00D...! or a JWT.
+# Wrap the issued placeholder in a JWT-shaped alias before calling it:
+#   H=$(printf '{"alg":"none","typ":"JWT"}' | base64 -w0 | tr '+/' '-_' | tr -d '=')
+#   export SF_ACCESS_TOKEN="$H.e30.OPENSHELL-RESOLVE-ENV-${SF_ACCESS_TOKEN#openshell:resolve:env:}"
+#   sf org login access-token --instance-url https://MYDOMAIN.my.salesforce.com --no-prompt
+# Smoke test: sf api request rest /services/data/v64.0/limits
+id: salesforce
+display_name: Salesforce
+description: One Salesforce org with a gateway-minted access token
+category: data
+credentials:
+  - name: access_token
+    description: Salesforce access token minted with OAuth client credentials
+    env_vars: [SF_ACCESS_TOKEN]
+    required: true
+    auth_style: bearer
+    header_name: authorization
+    refresh:
+      strategy: oauth2_client_credentials
+      token_url: https://MYDOMAIN.my.salesforce.com/services/oauth2/token
+      refresh_before: 300s
+      max_lifetime: 3600s
+      material:
+        - name: client_id
+          description: External Client App consumer key
+          required: true
+          secret: false
+        - name: client_secret
+          description: External Client App consumer secret
+          required: true
+          secret: true
+# The sandbox never calls the token endpoint; only the gateway does.
+endpoints:
+  - host: MYDOMAIN.my.salesforce.com
+    port: 443
+    protocol: rest
+    enforcement: enforce
+    rules:
+      - allow: { method: GET, path: "/services/data/**" }
+      - allow: { method: POST, path: "/services/data/**" }
+      - allow: { method: PATCH, path: "/services/data/**" }
+      - allow: { method: GET, path: "/services/oauth2/userinfo" }
+    deny_rules:
+      - { method: "*", path: "/services/oauth2/token" }
+      - { method: "*", path: "/services/oauth2/revoke" }
+binaries: [/usr/bin/node, /usr/local/bin/node, /usr/bin/curl]
