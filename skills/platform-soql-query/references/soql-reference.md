@@ -194,7 +194,7 @@ SELECT Id, (SELECT Id FROM Children__r) FROM Parent__c
 - `Name`
 - `OwnerId`
 - `CreatedDate`
-- `LastModifiedDate`
+- `SystemModstamp` (not `LastModifiedDate`)
 - `RecordTypeId`
 - External ID fields
 - Master-Detail fields

@@ -70,7 +70,7 @@ AND OwnerId = :UserInfo.getUserId()
 ```
 
 **Indexed Fields** (Always use these in WHERE):
-- `Id`, `Name`, `OwnerId`, `CreatedDate`, `LastModifiedDate`
+- `Id`, `Name`, `OwnerId`, `CreatedDate`, `SystemModstamp` (not `LastModifiedDate`)
 - `RecordTypeId`, External ID fields, Master-Detail fields
 - Standard indexed fields: `Account.AccountNumber`, `Contact.Email`, `Case.CaseNumber`
 
@@ -317,7 +317,7 @@ A filter is SELECTIVE when:
 ```
 
 **Always Indexed Fields**:
-- `Id`, `Name`, `OwnerId`, `CreatedDate`, `LastModifiedDate`
+- `Id`, `Name`, `OwnerId`, `CreatedDate`, `SystemModstamp` (not `LastModifiedDate`)
 - `RecordTypeId`, External ID fields, Master-Detail relationship fields
 
 **Request Custom Index**: Contact Salesforce Support with:

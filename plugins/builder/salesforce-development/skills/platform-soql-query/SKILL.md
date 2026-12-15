@@ -154,4 +154,4 @@ Next step: <run in platform-data-manage or embed in Apex>
 | `assets/optimization-patterns.soql` | Selective filter and index-aware query patterns |
 | `assets/bulkified-query-pattern.cls` | Apex Map-based bulk query pattern for trigger contexts |
 | `assets/selector-class.cls` | Full selector class implementation template |
-| `scripts/post-tool-validate.py` | Post-write hook — runs static SOQL validation and live query plan analysis after `.soql` file edits |
+| `scripts/post-tool-validate.py` | Post-write hook — runs static SOQL validation after `.soql` file edits |
