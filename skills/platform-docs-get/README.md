@@ -4,11 +4,11 @@
 
 `platform-docs-get` is a **prompt-only skill**.
 
-It gives a practical retrieval playbook for official Salesforce docs on the public web, especially when:
+It gives a practical retrieval playbook for official Salesforce docs on the public web. It reads the Markdown (`.md`) copy of a page first, and finds pages through the `llms.txt` indexes on `developer.salesforce.com` and `architect.salesforce.com`. It falls back to browser-rendered extraction, especially when:
 - `developer.salesforce.com` pages are JS-heavy
 - `help.salesforce.com` pages return shell content
-- `architect.salesforce.com` / `admin.salesforce.com` pages need browser-rendered extraction
-- `lightningdesignsystem.com` pages contain official SLDS guidance
+- `admin.salesforce.com` pages need browser-rendered extraction
+- `v1.lightningdesignsystem.com` (SLDS 1) pages and the `www.lightningdesignsystem.com` home page have no Markdown copy
 - the real answer is on a child page, not the guide homepage
 
 ## What it is not
@@ -60,7 +60,7 @@ python3 skills/platform-docs-get/scripts/extract_help_salesforce.py \
 
 Keep retrieval:
 - **official-source-first**
-- **HTML-only**
+- **Markdown-copy-first**, then HTML
 - **targeted**
 - **child-link aware**
 - **strict about exact concept matching**
