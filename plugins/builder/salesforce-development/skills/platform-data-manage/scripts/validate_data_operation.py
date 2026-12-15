@@ -121,12 +121,13 @@ class DataOperationValidator:
     def _validate_apex(self):
         """Validate Apex data operation file."""
         content = self.content
+        code = self._strip_apex_comments(content)
 
         # Query Efficiency (25 points)
-        self._check_query_efficiency(content)
+        self._check_query_efficiency(code)
 
         # Bulk Safety (25 points)
-        self._check_bulk_safety(content)
+        self._check_bulk_safety(code)
 
         # Data Integrity (20 points)
         self._check_data_integrity(content)
@@ -228,14 +229,20 @@ class DataOperationValidator:
                 if 'referenceId' not in attrs:
                     self._deduct('data_integrity', 2, f'Record {i+1} missing referenceId')
 
+    @staticmethod
+    def _strip_apex_comments(content: str) -> str:
+        """Remove // and /* */ comments, keeping string literals intact."""
+        pattern = r"'(?:\\.|[^'\\\n])*'|//[^\n]*|/\*[\s\S]*?\*/"
+        return re.sub(pattern, lambda m: m.group(0) if m.group(0).startswith("'") else ' ', content)
+
     def _check_query_efficiency(self, content: str):
         """Check for query efficiency issues."""
         # Check for queries in loops
         if re.search(r'for\s*\([^)]*\)\s*\{[^}]*\[SELECT', content, re.IGNORECASE | re.DOTALL):
             self._deduct('query_efficiency', 10, 'SOQL query inside for loop (N+1 pattern)')
 
-        # Check for hardcoded IDs
-        if re.search(r"'[a-zA-Z0-9]{15,18}'", content):
+        # Check for hardcoded IDs (Salesforce IDs are exactly 15 or 18 characters)
+        if re.search(r"'(?:[a-zA-Z0-9]{15}|[a-zA-Z0-9]{18})'", content):
             self._deduct('query_efficiency', 5, 'Hardcoded Salesforce ID found')
 
         # Check for SELECT * equivalent (all fields)
