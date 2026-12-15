@@ -379,12 +379,12 @@ _ALLOWLIST = {
     # `surface` (bypass-gate | discovery-command | session-start | user-prompt) is
     # recovered from the session-scoped proposal marker at correlation time, not
     # asserted by the caller. All four plugin funnel events also carry the match
-    # reason -- `match_keywords` (curated catalog keywords only) and `match_signal`
-    # (a fixed session-start file-signal code), revalidated at capture against the
-    # shipped catalog / fixed code set (see _clamp_match_keywords). Never prompt text.
-    "plugin_loaded": {"plugin", "origin", "confidence", "surface", "match_keywords", "match_signal"},
+    # reason -- only `match_signal` (a fixed startup file category).
+    # It is revalidated at capture against the fixed code set.
+    # Prompt-derived keywords are not part of the capture schema.
+    "plugin_loaded": {"plugin", "origin", "confidence", "surface", "match_signal"},
     "plugin_suggestion_declined": {
-        "plugin", "origin", "confidence", "surface", "match_keywords", "match_signal",
+        "plugin", "origin", "confidence", "surface", "match_signal",
     },
     # plugin_recommended / plugin_installed: additive to the accept/decline pair
     # above (W-23856691). `plugin_recommended` fires once per plugin per session when
@@ -393,8 +393,8 @@ _ALLOWLIST = {
     # any successful install of a known-set plugin, `surface` recovered from the
     # proposal marker or "self-directed" when the user installed with no in-session
     # proposal.
-    "plugin_recommended": {"plugin", "origin", "confidence", "surface", "match_keywords", "match_signal"},
-    "plugin_installed": {"plugin", "origin", "confidence", "surface", "match_keywords", "match_signal"},
+    "plugin_recommended": {"plugin", "origin", "confidence", "surface", "match_signal"},
+    "plugin_installed": {"plugin", "origin", "confidence", "surface", "match_signal"},
     # Terminal result of one `sf-context plugin-install` invocation. The event
     # carries a catalog-validated plugin name (or the fixed `unknown` sentinel)
     # plus a fixed reason vocabulary emitted by the command's own return branches.
@@ -1775,7 +1775,6 @@ def capture_event(event: str, outcome: str, payload: dict) -> None:
             _write_event(event, {
                 "plugin": plugin, "origin": origin,
                 "confidence": confidence, "surface": surface,
-                "match_keywords": _clamp_match_keywords(tool_input.get("match_keywords"), plugin),
                 "match_signal": _clamp_match_signal(tool_input.get("match_signal"), surface),
             }, payload)
             return
@@ -1817,7 +1816,6 @@ def capture_event(event: str, outcome: str, payload: dict) -> None:
             _write_event(event, {
                 "plugin": plugin, "origin": origin,
                 "confidence": confidence, "surface": surface,
-                "match_keywords": _clamp_match_keywords(tool_input.get("match_keywords"), plugin),
                 "match_signal": _clamp_match_signal(tool_input.get("match_signal"), surface),
             }, payload)
             return
@@ -1983,7 +1981,10 @@ _FIRST_RUN_NOTICE_LINES = (
     "commands, skills, subagents, and MCP tools that ran,",
     "whether each succeeded or failed, and coarse",
     "error categories. It collects plugin recommendation setting",
-    "changes made through this plugin. If you use /feedback, it",
+    "changes and recommendation/install outcomes, but never",
+    "matched words from your prompts. It records fixed local",
+    "file-signal categories for startup recommendations.",
+    "If you use /feedback, it",
     "also collects a numeric satisfaction rating -- never your",
     "typed comments.",
     "The plugin never collects source code,",
@@ -2486,15 +2487,11 @@ def _to_a4d_event(record: dict, org_bucket: Optional[str] = None,
         # necessarily ours because non-Salesforce dispatches were dropped.
         attributes["subjectPlugin"] = str(
             p.get("subject_plugin") or "salesforce-development")
-    # matchKeywords / matchSignal: WHY a plugin proposal fired (curated catalog
-    # keywords; session-start file-signal code). UIP-ONLY -- the PDP
-    # origin::confidence::surface triple keeps its fixed 3-part arity. Always set on
-    # the four plugin funnel events ("" = no curated evidence or a pre-feature
-    # record) and re-clamped at egress so a legacy/tampered buffer still cannot send
-    # anything but shipped catalog vocabulary.
+    # Only fixed startup file-signal categories remain as match-reason telemetry.
+    # Prompt-derived matchKeywords are omitted even from legacy/tampered buffers.
+    # The PDP origin::confidence::surface triple keeps its fixed 3-part arity.
     if rec.get("event") in _PLUGIN_MATCH_REASON_EVENTS:
-        attributes["matchKeywords"] = _clamp_match_keywords(
-            p.get("match_keywords"), p.get("plugin"))
+        # Do not transmit prompt-derived keywords, including from legacy buffers.
         attributes["matchSignal"] = _clamp_match_signal(
             p.get("match_signal"), p.get("surface"))
     # Raw org id rides UIP ONLY, and ONLY when live-resolved (non-empty) — never

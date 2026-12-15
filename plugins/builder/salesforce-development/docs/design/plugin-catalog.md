@@ -48,8 +48,9 @@ Two properties are load-bearing and easy to erode by accident during future edit
   bar above. The live decision flow is a narrower set. The **install-consent invariant** governs it:
   **an install follows only an offer painted to the person (the SessionStart `systemMessage`, the
   in-project UserPromptSubmit `systemMessage`, the test-drive pointer, or a `/discover plugins <text>` the
-  person typed) or a request that names the plugin.** A bare "yes" can answer only
-  such an offer. Consequences:
+   person typed) followed by an affirmative named install request, or a single
+   structured question/answer pair affirmatively requesting that exact install.**
+   A bare "yes" or plugin name is never install consent. Consequences:
   - The **bypass gate opens no flow.** `permissionDecisionReason` is shown to the model only (`emit()`
     sets no `systemMessage` on deny), so the person never sees the deny. The deny reason tells the
     model to ask the person to reply `install <name>`; a bare yes installs nothing.
@@ -63,8 +64,7 @@ Two properties are load-bearing and easy to erode by accident during future edit
     flow consumes it, and it expires after 300 s. No CLI flag writes it. A model-initiated run (for example
     `skills/platform-capability-search`) passes no flag and opens no flow. `--surface` only selects scoring and ledger surface; `--surface session-start` opens no flow (SessionStart calls `_open_plugin_flow` directly). Without the marker the run still renders
     the list and writes the ledger, so `install <name>` works. With it, the flow
-    narrows to the high-band subset when one exists (so a bare "yes" is not ambiguous against
-    matches the person was never told were part of the ask, a PR-1696 review finding) and falls
+     narrows to the high-band subset when one exists and falls
     back to every match when none is high, since the person asked and sees the list.
   - A named match, any band, stays selectable: `_select_plugin_flow`'s ledger fallback re-derives it
     from the proposal ledger, written for every match regardless of band or surface, so
@@ -263,22 +263,13 @@ Two properties are load-bearing and easy to erode by accident during future edit
   state. This matters most for proactive paths: once the user has already seen an install choice
   at startup or before the model answers, a lifecycle replay, next prompt, or tool gate must not
   turn that same choice into another interruption.
-- **The ledger records why a proposal fired, in curated vocabulary only.** Beside `confidence` and
-  `surface`, an entry may carry `match_keywords`: the sorted, comma-joined tokens of the match
-  evidence that belong to that plugin's own curated `keywords`/`anchorTerms`, capped at 8 tokens and
-  120 characters. `plugin_catalog.curated_match_terms` computes that subset, so the privacy step
-  lives next to the scorer and `sf_context` only forwards it; `anchorCompanions` qualify an anchor
-  rather than name a capability and are deliberately not part of it. A `session-start` entry may
-  also carry `match_signal`, one fixed file-signal code (`lwc`, `react`, `agentforce`, `cms`) —
-  never a file name, path, or the human signal label, which stays paint/model copy. Both keys are
-  written once, with the first recorded surface: a repeat match updates `confidence` but never
-  overwrites them, a decline carries them forward beside `decision: "declined"`, and the later
-  `plugin_loaded`/`plugin_installed`/`plugin_suggestion_declined` events report them from the entry.
-  They are additive and best-effort: omitted when there was no curated evidence (the deterministic
-  test-drive writers, or a match carried only by description/example-prompt words), and shed from
-  every entry first if the encoded marker would exceed its 8192-byte cap, so they never cost the
-  first-occurrence ledger itself. `sf_telemetry` keeps its own copy of the signal codes, so a new
-  `_PLUGIN_SIGNALS` code must be added there too or capture drops it. The analytics contract is in
+- **The ledger retains only fixed startup match signals.** Beside `confidence` and `surface`,
+  a `session-start` entry may carry `match_signal`: `lwc`, `react`, `agentforce`, or `cms`, never
+  paths, file contents, or matched prompt words. Historical `match_keywords` are stripped on
+  reads and writes; new code never persists them. The signal is written with the first surface,
+  survives declines, and is the only match evidence recovered for later funnel telemetry.
+  Signals are best-effort and shed before the ledger exceeds its 8192-byte cap. Telemetry
+  independently validates the fixed signal vocabulary. The analytics contract is in
   [`dynamic-plugins-funnel.md`](./dynamic-plugins-funnel.md).
 
 ## Unicode matching and denial audit (W-24445750)
@@ -369,18 +360,12 @@ matcher copy), and the generator fails fast if that pairing is missing. Every en
 relative-path string pointing at the plugin's own directory in this repo; the catalog generator
 rejects any other shape.
 
-**What may be recorded about a match.** The same boundary decides what the proposal ledger and
-telemetry may record about *why* a proposal fired. The scorer's `matched_terms` are query ∩
-document tokens, and the query is normally the user's own prompt or discovery text, so they are
-fragments of what the user typed; they are never persisted or sent verbatim. Only their
-intersection with the plugin's curated `keywords`/`anchorTerms` is, so every recorded token is
-first-party, owner-approved, already-public vocabulary, and a word the catalog does not curate can
-never surface. The SessionStart file scan scores a fixed per-signal query and records a fixed
-signal code, never what file matched. `sf_telemetry` does not trust its in-process caller: at
-capture and again at egress it keeps only tokens of *that* plugin's vocabulary re-derived from the
-shipped `catalog/plugins.json`, and only the fixed signal codes, only on `session-start`. The
-residual disclosure — which curated words a prompt contained — is bounded by that finite
-dictionary; whether the first-run telemetry notice must say so is an open copy review.
+**What may be recorded about a match.** Matched prompt words must not be captured or
+transmitted as telemetry, even when they also occur in curated catalog vocabulary.
+`matchKeywords` is removed from capture and outbound projection, including legacy buffered
+records. Scoring remains local. Only fixed SessionStart file-signal codes (`matchSignal`)
+remain as match-reason telemetry, never paths or file contents. The first-run notice discloses
+these categories and the recommendation/install outcomes.
 
 ## Accepted-proposal install mechanic
 
@@ -427,7 +412,7 @@ paths. Agreeing values work as before.
 An explicit codex selector (`--client codex` or `SF_AGENT_CLIENT=codex`, which Codex hooks always
 set) is still honored under conflicting markers so a Codex session with leaked Claude markers keeps
 working, but it is unverified and never gets the trusted-source `--accept-proposed` fast path: it
-goes through the source preview and nonce, and the Codex confirm requires the user's own recorded
+goes through the source preview and nonce. Both hosts require the user's own recorded
 confirmation reply. `--decline` still works. With no markers at all the host is
 `claude` (the legacy default, kept deliberately).
 
@@ -437,38 +422,26 @@ candidate and routes one fixed command: `plugin-install <name> --accept-proposed
 independently requires a valid same-session proposal, the same selected plugin in `selected` state,
 and a **trusted install target** (`_plugin_install_is_trusted_source` — the exact local
 `./plugins/builder/<name>` source; see the trust predicate below). If all three checks hold, it installs in
-that call; no dry run, nonce, second prose confirmation, or ordinary Bash approval is added. The
-PreToolUse hook can return `allow` only for that complete standalone command and those same checks.
-Appending shell syntax, changing the name, omitting the selected workflow, or targeting an
-untrusted source falls outside the allowance. Claude Code's user, project, and managed ask/deny
-policy remains authoritative over hook output.
+that call; no dry run, nonce, or second prose confirmation is added. Install consent does not
+grant shell permission: neither the PreToolUse hook nor the command declaration auto-approves
+the install. Claude Code applies its ordinary user, project, and managed permission policy.
 
-Three ways a user acceptance reaches `selected` — all funnel through the same
-`--accept-proposed` command and the same trust split, so none can bypass the nonce for an untrusted
-source: (1) a **typed** bare/named affirmative in the live flow; (2) a **late bare affirmative**,
-which re-arms the single candidate a topic change just cleared from the live flow — but *only* on
-the very next prompt, via a short-lived, one-shot marker (`_PLUGIN_LAST_OFFER_DIR`,
-`_save_plugin_last_offer`/`_load_plugin_last_offer`) written at the moment the flow is cleared, not
-the durable, un-timestamped proposal ledger (an earlier design let any surviving ledger entry
-re-arm at any later, unrelated "yes" — a PR-1696 review finding, since fixed). It never re-arms a
-proposal the user declined (a declined flow is terminal, not `"recommended"`, so it is never
-snapshotted), and never snapshots a still-undecided *multi*-candidate recommendation (so a bare
-"yes" can never auto-pick among several); and (3) an **AskUserQuestion selection** whose chosen
-option names exactly one open proposal, bridged by a PostToolUse `AskUserQuestion` hook
-(`cmd_post_ask_question`). The bridge only advances the flow — it never installs, mints a nonce, or
-applies trust — so a generic "Yes"/"No" option (which names no plugin) is a no-op and a structured
-answer can never auto-install. The bridge reads the answer text via
-`_ask_question_selected_texts`, which must specifically walk the real result's `answers` field (a
-mapping from arbitrary, model-authored question text to the answer string, multi-select
-comma-joined) rather than only descending through a fixed allowlist of generic field names — the
-mapping's own keys are never one of those names, so a plain "descend only when the key matches"
-walk can never reach it (also a PR-1696 review finding, since fixed).
+Two acceptance paths reach `selected`: a typed affirmative install request naming one
+previously proposed plugin, or an affirmative named install answer to one single-select
+`AskUserQuestion` question asking to install that exact plugin. The bridge preserves the exact
+question/answer mapping; negative answers, mere mentions, multiple questions, multi-select,
+and unknown shapes authorize nothing. Generic replies never select a plugin, including from
+a live banner or an old grace marker. Topic changes clear the offer without rearming it.
+Both paths retain the same source trust split and nonce requirements.
 
 An accepted source that is not the exact reviewed `./plugins/builder/<name>` path does
 **not** inherit that fast path. The first
 call prints the plugin name and concrete source, adds a trust warning, and returns a nonce derived
 from the exact `{name, source}` lookup. It installs nothing. Only a subsequent explicit source
-confirmation routed as `--confirm <nonce>` proceeds. The comparison is constant-time
+confirmation recorded by the user prompt hook and routed as `--confirm <nonce>` proceeds.
+Both Claude Code and Codex require that single-use confirmation stamp. Failed confirmation
+clears pending/selected state and can never manufacture consent for `--accept-proposed`.
+The comparison is constant-time
 (`hmac.compare_digest`), and any source change invalidates the nonce and forces a fresh preview.
 A bare self-directed `plugin-install <name>` call retains this preview/confirmation behavior for
 compatibility; it cannot claim the accepted-proposal trust boundary.
@@ -482,16 +455,12 @@ path with the same validation.
 Every visible recommendation surface opens one private, bounded, expiring session workflow. Its
 state advances from `recommended` to `selected`, then directly to `installed` for a trusted source
 or through `awaiting-confirmation` for an untrusted/self-directed source, and finally to `installed`
-or `declined`. A SessionStart batch can hold several candidates, but a generic reply can select one
-only when exactly one candidate remains unambiguous; an explicitly named valid proposal can always
-select itself. When a generic acceptance arrives against more than one open proposal, the runtime
-neither picks one nor falls silent: it returns a disambiguation instruction that names the open
-candidates and asks the user to name the single plugin they mean (a named acceptance then selects
-itself). This preserves the direct-leaf "no best pick" rule while keeping a terse `yes` from
-dead-ending in a bare missing-selection refusal that a model would otherwise be tempted to retry. The marker contains only plugin names, state, and one boolean stating whether the
+or `declined`. A SessionStart batch can hold several candidates, but a generic reply never
+selects any of them. Ask for `install <name>` instead. The marker contains only plugin names,
+state, and one boolean stating whether the
 recommendation interrupted a concrete task. Marketplace instructions and the user's prompt/task
 text are never persisted — not in this marker, and not in the proposal ledger, whose only match
-evidence is curated catalog tokens and a fixed signal code (see the security boundary above).
+evidence is a fixed startup signal code (see the security boundary above).
 
 If SessionStart or an explicit discovery query opened a recommendation-only flow and the user then
 submits an explicit action request matching one of those candidates, UserPromptSubmit promotes it
@@ -499,10 +468,10 @@ to a task-backed flow and surfaces it for the task. This promotion intentionally
 proposal ledger's first-occurrence display deduplication; it does not bypass source classification
 or the same-session selected-proposal checks.
 
-UserPromptSubmit resolves that workflow before any catalog scoring. A terse reply such as `OK`,
-`Go`, or `ok install it` can therefore accept the sole/selected plugin without rescoring the prompt.
-A trusted marketplace entry installs from that acceptance; an untrusted entry writes a separate
-content-bound nonce marker, after which confirmation routes only that exact `--confirm` command.
+UserPromptSubmit resolves that workflow before any catalog scoring. Only a named affirmative
+install request accepts a proposal. A trusted marketplace entry installs from that acceptance;
+an untrusted entry writes a separate content-bound nonce marker, after which another named
+install request confirms only that exact preview and routes the `--confirm` command.
 Declines are recorded directly for only the selected proposal. Install/reload continuations and
 plugin questions stay inside the workflow, and the PreToolUse fallback also stays silent while it
 is active. The workflow remains after a
@@ -551,9 +520,8 @@ and would only pin the wrong moment.
 ### Which sources may skip the nonce (the trust predicate)
 
 `_plugin_install_is_trusted_source(name, entry)` is the single predicate that decides whether a
-source may be accepted with looser confirmation (the accepted-proposal fast path, a late bare
-affirmative, or an AskUserQuestion selection — see below). It grants trust on exactly one ground,
-**explicit**, never inferred from source shape alone: the exact local source
+source may be accepted with looser confirmation (the accepted-proposal fast path or an
+AskUserQuestion selection — see below). It grants trust on exactly one ground, **explicit**, never inferred from source shape alone: the exact local source
 `./plugins/builder/<name>` (`_plugin_install_is_same_marketplace`). Everything else stays on the
 nonce + trust-warning path.
 

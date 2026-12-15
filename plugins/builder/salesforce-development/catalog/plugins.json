@@ -2,7 +2,7 @@
   "schemaVersion": "1.0",
   "generatedFrom": {
     "marketplace": ".claude-plugin/marketplace.json",
-    "marketplaceSha256": "31ef0dc5a4127f5f622a01d6b380adbcb9a93da65bb2ca4b0dc88d3cb76398e7"
+    "marketplaceSha256": "bdd0089e51d88c0787a0fcd213f1a6876b4b505a07c53ed861b8dbc594faa321"
   },
   "plugins": [
     {
@@ -56,6 +56,54 @@
           "commerce",
           "storefront"
         ]
+      }
+    },
+    {
+      "name": "compute",
+      "source": "./plugins/builder/compute",
+      "match": {
+        "description": "Scaffold, deploy, invoke, observe, scale, retrieve, and tear down Salesforce Compute apps using the sf compute CLI. Covers: generating a new Compute app from a template, deploying and promoting to an org with an async fire-and-poll loop, invoking deployed operations from Apex, observing app status and runtime logs, scaling dyno capacity in response to load symptoms, retrieving source metadata from an org, and removing an app and its org metadata. Use when working with Compute apps — scaffolding, deploying, invoking, monitoring, tuning, or removing them.",
+        "keywords": [
+          "compute app",
+          "sf compute",
+          "compute deploy",
+          "compute scale",
+          "compute observe",
+          "compute retrieve",
+          "compute generate",
+          "custom app",
+          "python app",
+          "java service",
+          "node app",
+          "offload apex",
+          "dyno scaling"
+        ],
+        "examplePrompts": [
+          "scaffold a new Compute app",
+          "check if the Compute plugin is installed",
+          "deploy my Compute app to production",
+          "observe my Compute app logs",
+          "scale my Compute app to handle more traffic",
+          "retrieve Compute source metadata from my org",
+          "set up a Python app on Compute",
+          "offload this Apex logic to a custom Compute service"
+        ],
+        "anchorTerms": [
+          "compute"
+        ],
+        "anchorCompanions": {
+          "compute": [
+            "app",
+            "apps",
+            "deploy",
+            "scale",
+            "observe",
+            "retrieve",
+            "generate",
+            "plugin",
+            "dyno"
+          ]
+        }
       }
     },
     {

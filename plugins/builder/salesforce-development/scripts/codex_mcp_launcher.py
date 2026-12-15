@@ -359,7 +359,9 @@ def _prepare_launch(server_name: str, environment: dict[str, str], plugin_root: 
         result.update(status="off", reason="disabled", guidance="Off; no tools exposed.")
         return result
     if server_name == "salesforce-headless-360":
-        environment["SF_HEADLESS_360_ENABLED"] = "enabled" if enabled else "disabled"
+        # Normalize legacy environment/saved preferences for the shared wrapper.
+        # Claude passes a boolean option; its wrapper intentionally rejects enabled.
+        environment["SF_HEADLESS_360_ENABLED"] = "true" if enabled else "false"
     if enabled:
         try:
             cwd = Path.cwd()

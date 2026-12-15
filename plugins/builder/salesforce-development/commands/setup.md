@@ -1,7 +1,7 @@
 ---
 description: Validate the local Salesforce development environment — scan required tools (SF CLI, Code Analyzer, Node, NPM, Git, MCP, Source Tracking) with 🔴/🟡/🟢 status and offer guided install/update.
 allowed-tools:
-  - Bash
+  - Bash(${CLAUDE_PLUGIN_ROOT}/scripts/sf-context check-tools:*)
   - Read
 ---
 

@@ -15,7 +15,8 @@ metadata:
     - tool: ["git"]
       semver: "*"
 allowed-tools:
-  - Bash
+  - Bash(${CLAUDE_PLUGIN_ROOT}/scripts/sf-context check-tools:*)
+  - Bash(${CLAUDE_PLUGIN_ROOT}/scripts/sf-context readiness-banner:*)
   - Read
 ---
 

@@ -7,6 +7,12 @@ and this plugin adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-14
+
+### Changed
+
+- Updated skills: `experience-ui-bundle-localize`, `experience-ui-bundle-site-generate`.
+
 ## [0.5.0] — 2026-12-04
 
 ### Changed

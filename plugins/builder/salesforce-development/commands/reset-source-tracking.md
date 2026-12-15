@@ -1,7 +1,8 @@
 ---
 description: Reset source tracking for the target org — tells the CLI to forget all tracked changes so the next push/pull treats the full org as new state. Destructive on shared sandboxes. Requires explicit confirmation before executing.
 allowed-tools:
-  - Bash
+  - Bash(sf config get target-org:*)
+  - Bash(sf project reset tracking:*)
 argument-hint: "[--target-org <alias>]"
 ---
 
