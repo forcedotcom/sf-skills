@@ -189,7 +189,7 @@ sf apex get log \
 | `--detailed-coverage` | Line-by-line coverage (slower) |
 | `--result-format` | Output format (human, json, junit, tap) |
 | `--output-dir` | Save results to directory |
-| `--synchronous` | Wait for completion (default) |
+| `--synchronous` | Run tests in one Apex class synchronously. Runs are asynchronous by default. |
 | `--wait` | Max minutes to wait |
 | `--async` | Return immediately with run ID |
 | `--verbose` | Show additional details |
@@ -240,21 +240,24 @@ fi
 ### Coverage Validation
 
 ```bash
-# Run tests and check minimum coverage
-sf apex run test \
+# Wait for this run and capture its JSON response.
+result=$(sf apex run test \
   --test-level RunLocalTests \
   --code-coverage \
-  --result-format json \
-  --output-dir ./test-results \
-  --target-org my-sandbox
+  --wait 30 \
+  --json \
+  --target-org my-sandbox) || exit 1
 
-# Parse coverage from JSON (requires jq)
-coverage=$(jq '.result.summary.orgWideCoverage' ./test-results/*.json | tr -d '"' | tr -d '%')
-if [ "$coverage" -lt 75 ]; then
-  echo "Coverage $coverage% is below 75% threshold!"
+# Require numeric org-wide coverage from the completed run (requires jq).
+if ! jq -e '.result.summary.orgWideCoverage | rtrimstr("%") | tonumber | . >= 75 and . <= 100' <<< "$result" > /dev/null; then
+  echo "Org-wide coverage must be available and at least 75%. Check the test run result." >&2
   exit 1
 fi
 ```
+
+If the wait expires, retrieve the completed run with `sf apex get test --test-run-id`.
+Use `RunLocalTests` for this org-wide check. A single-class run does not provide
+the same coverage measurement.
 
 ## Troubleshooting
 
