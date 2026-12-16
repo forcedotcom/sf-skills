@@ -34,10 +34,10 @@ Request: "Run all tests and show coverage report for org dev"
 
 ```bash
 # Run single test class
-sf apex run test --class-names MyClassTest --code-coverage --result-format json --target-org [alias]
+sf apex run test --class-names MyClassTest --synchronous --code-coverage --result-format json --target-org [alias]
 
 # Run all local tests
-sf apex run test --test-level RunLocalTests --code-coverage --result-format json --target-org [alias]
+sf apex run test --test-level RunLocalTests --wait 30 --code-coverage --result-format json --target-org [alias]
 
 # Run specific methods
 sf apex run test --tests MyClassTest.testMethod1 --target-org [alias]
