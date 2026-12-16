@@ -77,6 +77,7 @@ Plugins bundle skills with other components that the coding client installs and 
 - [Salesforce Development plugin README](plugins/builder/salesforce-development/README.md) — prerequisites, quick start, and component inventory
 - [Salesforce Development plugin documentation](https://developer.salesforce.com/docs/platform/salesforce-skills-plugins/guide/salesforce-development-overview.html) — installation, project and org setup, workflows, and troubleshooting; use the plugin README for Codex-specific setup
 - [Claude Code plugin documentation](https://code.claude.com/docs/en/plugins) — plugin components and how plugins work
+- [Agent-agnostic marketplace catalog](.agents/plugins/marketplace.json) — lists the same 23 builder plugins, names, and source paths as the Salesforce marketplace manifest, in the generic `.agents/plugins` layout used by other agent clients
 
 Check the [plugin changelog](plugins/builder/salesforce-development/CHANGELOG.md) and installed version for release availability. Other clients, including Cursor, can use standalone skills where supported; full plugin support depends on the client and plugin manifest.
 
