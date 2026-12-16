@@ -1,0 +1,311 @@
+{
+  "name": "salesforce",
+  "description": "Salesforce Headless 360 — Salesforce agent skills marketplace.",
+  "owner": {
+    "name": "Salesforce"
+  },
+  "interface": {
+    "displayName": "Salesforce"
+  },
+  "plugins": [
+    {
+      "name": "education-cloud",
+      "description": "Configure Salesforce Education Cloud domains; generate academic years, semester terms, sessions and registration windows; migrate courses into LearningCourse records; configure multi-campus institutional hierarchies and BusinessProfile records; set up the packaged StudentRecruitmentAgent for prospective-student admissions FAQs, campus tours and enrollment.",
+      "source": {
+        "source": "local",
+        "path": "./plugins/builder/education-cloud"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    },
+    {
+      "name": "salesforce-development",
+      "description": "Foundation layer for Salesforce platform development — 38 skills for environment validation, project scaffolding, scratch-org lifecycle, declarative metadata, Apex (author, run anonymous, test, debug), flow automation, SOQL, deploy/retrieve, manifest generation, security, reporting, and generated installed-versus-available capability discovery, plus org-context detection, a production deploy-safety gate, and a bundled Apex + SOQL language server (MCP).",
+      "source": {
+        "source": "local",
+        "path": "./plugins/builder/salesforce-development"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    },
+    {
+      "name": "salesforce-code-quality",
+      "description": "Analyze and govern Salesforce code quality with Salesforce Code Analyzer and the Well-Architected framework: set up and troubleshoot Code Analyzer, run security/performance/best-practice/style scans across engines (PMD, ESLint, CPD, RetireJS, Flow, SFGE, ApexGuru), author custom Regex/PMD/ESLint rules, and run a multi-pillar Well-Architected architecture review with file:line evidence. Use for static analysis, code scanning, quality gates, custom lint rules, or a holistic architecture/Well-Architected audit — includes a read-only architecture-review agent.",
+      "source": {
+        "source": "local",
+        "path": "./plugins/builder/salesforce-code-quality"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    },
+    {
+      "name": "agentforce-adlc",
+      "description": "Author, discover, scaffold, deploy, test, secure, and optimize Agentforce .agent files",
+      "source": {
+        "source": "local",
+        "path": "./plugins/builder/agentforce-adlc"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    },
+    {
+      "name": "salesforce-test-drive",
+      "description": "Take a Salesforce capability for a test drive — pick a curated end-to-end build from a menu (e.g. a Service help agent delivered as a website chat widget) and watch it run start to finish. A guided, rehearsable walkthrough and learning engine that checks readiness, helps connect or provision an org, then choreographs the salesforce-development skills to build the real thing.",
+      "source": {
+        "source": "local",
+        "path": "./plugins/builder/salesforce-test-drive"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    },
+    {
+      "name": "experience-lwc",
+      "description": "Build and validate Lightning Web Components (LWC): generate components with the PICKLES methodology and 165-point scoring, scaffold a fresh LWC from a Figma design or a PRD, wire-service and Jest test patterns, SLDS styling, WCAG/ARIA accessibility validation, and RTL/TypeScript migration. Use when creating, editing, or reviewing LWC components — touching lwc/**/*.js, .html, .css, or .js-meta.xml files, or asking about wire service, base components, SLDS, Jest LWC tests, or component accessibility. Also use when migrating legacy Aura components or Lightning Out apps to LWC.",
+      "source": {
+        "source": "local",
+        "path": "./plugins/builder/experience-lwc"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    },
+    {
+      "name": "experience-react",
+      "description": "Build Salesforce React UI Bundle apps: scaffold a new React UI bundle SFDX starter project from a template, generate and edit pages, components, layout, styling, navigation, and branding with shadcn/ui and Tailwind CSS, configure ui-bundle metadata, host the app on a Digital Experience Site, and deploy it to an org. Use when creating or editing a React frontend under uiBundles/*/src for a Salesforce site — appLayout.tsx, routes.tsx, src/pages/, src/components/, or when starting, scaffolding, hosting, or deploying a React UI bundle app. Also scaffold, configure features for, host, and deploy Angular UI Bundle apps.",
+      "source": {
+        "source": "local",
+        "path": "./plugins/builder/experience-react"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    },
+    {
+      "name": "experience-cms",
+      "description": "Author and source media for Experience Cloud content: apply CMS branding, generate CMS content, search existing Salesforce CMS or Data 360 media, and search and download ethically licensed stock imagery through Salesforce media-management tooling. Use when producing or branding CMS content for a Digital Experience site, locating an existing content asset, or finding a stock image for a page. Also render accessible CMS-managed images, video, audio, and documents in React experiences.",
+      "source": {
+        "source": "local",
+        "path": "./plugins/builder/experience-cms"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    },
+    {
+      "name": "dx-org-lifecycle",
+      "description": "Administer Salesforce environments, Dev Hubs, and sandbox lifecycle: manage or inspect Dev Hub status and scratch allocation, configure and refresh sandboxes, run post-copy automation, provision trials, inspect expiration, assign permission sets, and set the default target. Use for environment setup and maintenance, especially Dev Hub administration, sandbox refresh, post-copy configuration, time-limited provisioning, access assignment, or target selection.",
+      "source": {
+        "source": "local",
+        "path": "./plugins/builder/dx-org-lifecycle"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    },
+    {
+      "name": "dx-devops",
+      "description": "Operate Salesforce DevOps Center pipelines and work items and configure their automated testing: manage pipeline definitions and work items, configure test pipelines and suite assignments, run stage test suites, and analyze test failures. Use for DevOps Center pipeline administration, work-item tracking, test-stage configuration, suite execution, quality-gate reruns, or pipeline failure analysis.",
+      "source": {
+        "source": "local",
+        "path": "./plugins/builder/dx-devops"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    },
+    {
+      "name": "platform-trust-security",
+      "description": "Protect and govern Salesforce data with Shield Platform Encryption and Salesforce Archive: configure encrypted fields and key-management options, search or restore archived records, monitor ArchiveActivity jobs, analyze retained storage, and mask or erase archived data. Use for encryption metadata and guidance or trusted-services archival and retention workflows.",
+      "source": {
+        "source": "local",
+        "path": "./plugins/builder/platform-trust-security"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    },
+    {
+      "name": "commerce-b2b",
+      "description": "Customize an existing Salesforce B2B Commerce storefront with the Salesforce Open Code storefront library: bring the official open-source library into site metadata, map out-of-the-box commerce definitions to storefront equivalents, and swap selected definitions. Use for B2B Commerce library integration, mapping lookup, or replacement work in storefront site metadata.",
+      "source": {
+        "source": "local",
+        "path": "./plugins/builder/commerce-b2b"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    },
+    {
+      "name": "mobile-development",
+      "description": "Build and extend native Salesforce mobile apps on iOS and Android. Bundles skills for scaffolding new Mobile SDK apps, adding Mobile SDK to existing apps, Salesforce authentication, offline storage (SmartStore) and sync (MobileSync), biometric login, native device capabilities, and embedding Agentforce.",
+      "source": {
+        "source": "local",
+        "path": "./plugins/builder/mobile-development"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    },
+    {
+      "name": "platform-observability",
+      "description": "Configure Salesforce tracing metadata: generate EventSettings that turn TraceSpanEvent publishing on or off, and generate AgentforcePlatformTracingSettings that forward execution spans into the required Data Cloud ingestion pipeline. Use for API 68 tracing preferences and the two singleton metadata types that control span publication and ingestion.",
+      "source": {
+        "source": "local",
+        "path": "./plugins/builder/platform-observability"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    },
+    {
+      "name": "dx-isv-partner",
+      "description": "Support focused Salesforce ISV and partner operations: submit AppAnalyticsQueryRequest records for PackageUsageSummary or SubscriberSnapshot data, configure AppAnalyticsSettings, and set TransactableMarketplaceReceivePartnerOffers for partner-offer reception. Use for managed-package telemetry requests or partner-offer preference changes.",
+      "source": {
+        "source": "local",
+        "path": "./plugins/builder/dx-isv-partner"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    },
+    {
+      "name": "service-engagement",
+      "description": "Configure Service Cloud digital engagement channels: set up messaging and web chat channels, configure channel deployments, and connect an existing Agentforce channel binding. Use when setting up messaging, web chat, digital engagement deployments, or messaging-site integration.",
+      "source": {
+        "source": "local",
+        "path": "./plugins/builder/service-engagement"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    },
+    {
+      "name": "integration",
+      "description": "Build Salesforce integrations and event-driven flows: generate connectivity (Named Credentials, External Services, REST/SOAP callouts), configure a Connected App or External Client App for secure OAuth, configure Change Data Capture, and configure event subscriptions. Use when wiring external systems or event-driven architecture — connectivity, connected apps and OAuth, CDC, or event subscription configuration.",
+      "source": {
+        "source": "local",
+        "path": "./plugins/builder/integration"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    },
+    {
+      "name": "platform-lightning-widgets",
+      "description": "Build Lightning Types and Agentforce action widgets: generate type definitions, coordinate Apex-backed widgets and MCP tool result widgets, and generate rich display widgets for these actions. Use when defining a Lightning Type or coordinating its widget for an Agentforce/MCP action.",
+      "source": {
+        "source": "local",
+        "path": "./plugins/builder/platform-lightning-widgets"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    },
+    {
+      "name": "service-omni",
+      "description": "Configure Salesforce Omni-Channel work routing: queues, presence statuses, agent capacity, Case and VoiceCall routing flows, skills-based and attribute routing, agent work sharing, classic Omni Supervisor surface setup, and read-only Omni Command Center readiness analysis.",
+      "source": {
+        "source": "local",
+        "path": "./plugins/builder/service-omni"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    },
+    {
+      "name": "consumer-goods",
+      "description": "Set up Consumer Goods Cloud Trade Promotion Management (TPM) liability accruals and its summary Lightning component, plus Trade Promotion Effectiveness (TPE): deploy accrual and TPE data kits, configure Real Time Reporting (RTR) promotion-measure export to Data Cloud, prepare TPE dashboards and optional custom KPI measures, and manage supported Consumer Goods sync configurations and user assignments.",
+      "source": {
+        "source": "local",
+        "path": "./plugins/builder/consumer-goods"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    },
+    {
+      "name": "service-itsm",
+      "description": "Set up Agentforce for IT Service: enable Studio, configure Employee and Fulfiller agents, assign ITSM permissions, and grant runtime access.",
+      "source": {
+        "source": "local",
+        "path": "./plugins/builder/service-itsm"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    },
+    {
+      "name": "dx-packaging",
+      "description": "Set up managed packages after installation, operate subscriber push upgrades, and finalize the 2GP cutover for converted 1GP managed packages: automate configuration after installation, plan and schedule controlled rollouts, monitor or abort package push jobs across subscriber fleets, and check eligibility and plan the 2GP cutover, which is finalized only after explicit confirmation.",
+      "source": {
+        "source": "local",
+        "path": "./plugins/builder/dx-packaging"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    },
+    {
+      "name": "compute",
+      "description": "Scaffold, deploy, invoke, observe, scale, retrieve, and tear down Salesforce Compute apps using the sf compute CLI. Covers: generating a new Compute app from a template, deploying and promoting to an org with an async fire-and-poll loop, invoking deployed operations from Apex, observing app status and runtime logs, scaling dyno capacity in response to load symptoms, retrieving source metadata from an org, and removing an app and its org metadata. Use when working with Compute apps — scaffolding, deploying, invoking, monitoring, tuning, or removing them.",
+      "source": {
+        "source": "local",
+        "path": "./plugins/builder/compute"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}
