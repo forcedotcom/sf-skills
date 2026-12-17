@@ -44,7 +44,7 @@ Gather or infer before proceeding:
 
 Defaults unless specified:
 - Use the default connected org
-- If only one access level is provided, assume it applies to internal access
+- If only one access level is provided, assume it applies to internal access, except when moving an object off `ControlledByParent`: then also set the external level in the same change and confirm it with the user
 
 ---
 
@@ -57,10 +57,12 @@ All steps are sequential. Do not skip or reorder.
 1. **Query current OWD settings** using the Salesforce CLI Tooling API:
    `sf data query --query "SELECT QualifiedApiName, InternalSharingModel, ExternalSharingModel FROM EntityDefinition WHERE QualifiedApiName = '<ObjectName>'" --use-tooling-api --target-org <org>`
 
+   For standard objects, also read the real value from `Organization` and use it as the "before" value, for example for Contact: `sf data query --query "SELECT DefaultContactAccess FROM Organization" --target-org <org>`. `EntityDefinition.InternalSharingModel` has no `ControlledByParent` value, so for a child object it returns the parent's value (for example `ReadWrite` from Account), which is not the object's own OWD.
+
 2. **For retrieving all OWD settings at once:**
    `sf data query --query "SELECT QualifiedApiName, InternalSharingModel, ExternalSharingModel FROM EntityDefinition WHERE IsCustomizable = true ORDER BY QualifiedApiName" --use-tooling-api --target-org <org>`
 
-3. **Present results clearly** — read `references/access_levels.md` for valid values and display a formatted table to the user.
+3. **Present results clearly** — read `references/access_levels.md` for valid values and display a formatted table to the user. For standard objects, show the `Organization` value where it differs from `EntityDefinition`.
 
 ### Phase 2 — Update Settings (if requested)
 
@@ -68,7 +70,14 @@ All steps are sequential. Do not skip or reorder.
 
 5. **Validate the requested access level** — read `references/access_levels.md` to confirm the value is valid for the target object. If the value is not in the allowed set for that object, explain what values are valid and ask the user to choose one. Do not guess alternative values.
 
-6. **Retrieve the object metadata** using the Metadata API (same command for both standard and custom objects): `sf project retrieve start --metadata CustomObject:<ObjectName> --target-org <org>`. This retrieves `<ObjectName>.object-meta.xml` containing `<sharingModel>` and `<externalSharingModel>`. See `references/metadata_api_approach.md` for the full procedure.
+6. **Retrieve the object metadata** using the Metadata API (same command for both standard and custom objects), into a scratch SFDX project so the user's own project files are not overwritten. Create the scratch project, move into it, then retrieve:
+
+   ```bash
+   SCRATCH=$(mktemp -d) && cd "$SCRATCH" && sf project generate --name owd-scratch && cd owd-scratch
+   sf project retrieve start --metadata CustomObject:<ObjectName> --target-org <org>
+   ```
+
+   Run the remaining edit, deploy and verify steps from inside this scratch project; do not touch the user's project. This retrieves `<ObjectName>.object-meta.xml` containing `<sharingModel>` and `<externalSharingModel>`, plus the object's fields and list views. See `references/metadata_api_approach.md` for the full procedure.
 
 7. **Modify the sharing settings** — update the `<sharingModel>` (internal access) and/or `<externalSharingModel>` (external access) in the object's `.object-meta.xml`. Read `references/metadata_api_approach.md` for details.
 
@@ -78,16 +87,19 @@ All steps are sequential. Do not skip or reorder.
    - [ ] The requested access level is valid for the target object (see `references/access_levels.md`)
    - [ ] Cross-object constraints are satisfied (see "Cross-Object Constraints" in `references/access_levels.md`)
    - [ ] The target field is not listed as immutable/fixed in `references/access_levels.md`
+   - [ ] When moving an object off `ControlledByParent`, `<externalSharingModel>` is set explicitly, because leaving it `ControlledByParent` while `<sharingModel>` is `Private` fails
 
-9. **Deploy the updated settings:** `sf project deploy start --metadata CustomObject:<ObjectName> --target-org <org>`.
+   Then show the user the before and after values of `<sharingModel>` and `<externalSharingModel>` and wait for explicit confirmation. An OWD change applies org-wide and triggers sharing recalculation, so do not deploy without it.
+
+9. **Deploy the updated settings:** `sf project deploy start --metadata CustomObject:<ObjectName> --target-org <org>`. Immediately before running the deploy, record the current UTC time (for example `date -u +%Y-%m-%dT%H:%M:%SZ`) as `<deploy-time-UTC>`; step 11 uses it.
 
 10. **Handle deploy failure (max 2 attempts):** If the deploy fails:
     - Read the error message and identify the root cause.
     - If the error indicates the value is invalid or unsupported for the object, **stop** — report the failure to the user with the exact error message and explain what is and isn't possible. Do not try alternative values unless the user explicitly requests a different valid value.
     - If the error is transient (network timeout, auth expired), retry **once**.
-    - **Never attempt more than 2 total deploys for the same change.** After 2 failures, report the error, discard local edits (`sf project retrieve start --metadata CustomObject:<ObjectName> --target-org <org>`), and ask the user how to proceed.
+    - **Never attempt more than 2 total deploys for the same change.** After 2 failures, report the error, discard local edits (`sf project retrieve start --metadata CustomObject:<ObjectName> --target-org <org>`), and ask the user how to proceed. A deploy that reports `Succeeded` is not a failure, even if the old value is still returned straight afterwards (see step 11).
 
-11. **Verify the change** by re-running the query from Phase 1, Step 1.
+11. **Verify the change** only after the background OWD change has finished. The deploy returns before the change is applied, and queries can keep returning the old value for a minute or more. Poll until a **new** `owdUpdateFinished` row appears with a `CreatedDate` after the deploy time recorded in step 9 (for example every 15 seconds, for up to 5 minutes): `sf data query --query "SELECT CreatedDate, Action, Display FROM SetupAuditTrail WHERE Action = 'owdUpdateFinished' AND CreatedDate > <deploy-time-UTC> ORDER BY CreatedDate DESC LIMIT 1" --target-org <org>`. Ignore rows from before the deploy, since they belong to earlier changes. Then re-run the queries from Phase 1, Step 1. If no new `owdUpdateFinished` row appears in that time, tell the user the change may still be applying and do not redeploy or discard edits.
 
 ---
 
@@ -116,6 +128,8 @@ All steps are sequential. Do not skip or reorder.
 | Custom object not found in query | Use the full API name including `__c` suffix |
 | `ControlledByParent` not available | Object has no Master-Detail relationship — use Private, Public Read Only, or Public Read/Write |
 | External access field not showing | External sharing model only appears when external org-wide defaults are enabled |
+| Deploy fails with "Cannot set externalSharingModel to ControlledByParent when sharingModel is set to Private" | Set `<externalSharingModel>` explicitly together with `<sharingModel>` |
+| Verification still shows the old value after a successful deploy | The OWD change runs in the background — wait for `owdUpdateFinished` in `SetupAuditTrail` (step 11) before judging the result |
 | Query returns no results | Object may not be customizable or API name may be incorrect — verify spelling |
 | Deploy fails with invalid value for Price Book | Price Book only accepts `Use`/`None` (internal) and external is fixed at `None` — do not retry with other values, explain to user |
 
