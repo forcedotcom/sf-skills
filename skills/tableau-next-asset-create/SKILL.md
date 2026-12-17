@@ -151,6 +151,19 @@ guardrails that overlap between steps live in exactly one place —
 **`references/shared-gates.md`** (gates G1–G8) — and each task guide opens with
 the gates it must assert. Read the gate file once; every guide points back to it.
 
+## MCP Server — Two Distinct Servers
+
+There are two Tableau Next MCP servers relevant to this skill:
+
+1. **Public read-only server: `analytics/tableau-next`** (https://developer.salesforce.com/docs/platform/hosted-mcp-servers/guide/tableau-next.html)
+   - Exposes 8 read-only tools: `analyze_data`, `list_dashboards`, `get_dashboard`, `list_visualizations`, `get_visualization`, `list_semantic_models`, `get_semantic_model`, `list_semantic_model_data_objects`
+   - **NOT sufficient** for this skill, which requires authoring tools
+
+2. **Pilot authoring server: `tableau-next-pilot-*` or `tableau-next-self-service`**
+   - Exposes 123 tools including authoring tools: `create_semantic_model`, `add_semantic_model_*`, `create_dashboard`, `create_data_stream`, and all 18 task guides under `references/tasks/`
+   - **Required** for this skill to function
+   - Server names vary (`tableau-next-pilot-production`, `tableau-next-self-service`, etc.) — match the `tableau-next` stem, not an exact name
+
 **The MCP tools are exposed under a `tableau-next-*` server** (Claude Code, for
 example, advertises them as `mcp__tableau-next-pilot-production__add_semantic_model_relationship`).
 Every tool name in this skill — router and reference/task files alike — is written
@@ -166,6 +179,11 @@ tools include one prefixed `mcp__tableau-next-*__` (e.g.
 `mcp__tableau-next-pilot-production__browse_data_assets`,
 `mcp__tableau-next-self-service__create_semantic_model`). Server names vary — match
 the `tableau-next` stem, not an exact name.
+
+**Important:** The publicly available `analytics/tableau-next` server only exposes
+8 read-only tools and is **not sufficient** for this skill. You must connect a
+pilot authoring server (`tableau-next-pilot-*` or `tableau-next-self-service`) that
+exposes the full set of 123 tools including create/add operations.
 
 **If NO such tool is present, STOP.** Do not attempt the workflow, do not describe
 payloads as if you had run them, and never fabricate tool calls, results, or IDs.
