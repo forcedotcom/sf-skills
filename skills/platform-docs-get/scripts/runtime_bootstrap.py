@@ -40,9 +40,13 @@ def maybe_reexec_in_sf_docs_runtime(script_path: str) -> bool:
         return False
 
     try:
-        current_python = Path(sys.executable).resolve()
-        target_python = runtime_python.resolve()
-        if current_python == target_python:
+        # The venv interpreter is a symlink to the interpreter that created
+        # it. Comparing resolved executable paths therefore also matches a
+        # plain invocation of that base interpreter, which has no Playwright.
+        # sys.prefix is the venv directory inside the venv and the base
+        # installation otherwise, so it tests the condition we actually need.
+        runtime_venv = (sf_docs_runtime_root() / "venv").resolve()
+        if Path(sys.prefix).resolve() == runtime_venv:
             os.environ["SF_DOCS_RUNTIME_ACTIVE"] = "1"
             return False
     except OSError:
