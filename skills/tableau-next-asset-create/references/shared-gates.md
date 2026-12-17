@@ -41,6 +41,19 @@ not restate it.
 connected there is nothing to call. Never fabricate a tool call or a result
 against a server that is not there.
 
+**Which server.** This skill requires the **pilot authoring server** —
+`tableau-next-pilot-*` or `tableau-next-self-service` — which exposes the 123
+authoring + read tools (`create_semantic_model`, `add_semantic_model_*`,
+`create_dashboard`, `create_data_stream`, …). The publicly documented
+`analytics/tableau-next` hosted server
+(https://developer.salesforce.com/docs/platform/hosted-mcp-servers/guide/tableau-next.html)
+exposes only 8 read-only tools (`analyze_data`, `list_dashboards`, `get_dashboard`,
+`list_visualizations`, `get_visualization`, `list_semantic_models`,
+`get_semantic_model`, `list_semantic_model_data_objects`) and is **not sufficient**
+for this skill. Availability of the authoring server is pilot-gated — check with
+your Salesforce/Tableau Next account team or the Tableau Next pilot program for
+access, provisioning, and authentication details.
+
 **CHECK.** Confirm the available tools include one prefixed `mcp__tableau-next-*__`
 (e.g. `mcp__tableau-next-pilot-production__browse_data_assets`,
 `mcp__tableau-next-self-service__create_semantic_model`). Server names vary
@@ -51,6 +64,7 @@ against a server that is not there.
 do not describe payloads as if you had run them, and never invent tool
 calls/results/IDs. Tell the user the skill requires a connected Tableau Next MCP
 server, name concrete examples (`tableau-next-pilot-*`, `tableau-next-self-service`),
+note that the public `analytics/tableau-next` server is read-only and insufficient,
 and ask them to connect one and re-invoke. This is the difference between "I built
 your dashboard" and a hallucinated transcript of one.
 
