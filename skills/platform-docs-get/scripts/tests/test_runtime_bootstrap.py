@@ -82,6 +82,26 @@ class MaybeReexecTests(unittest.TestCase):
             execve.assert_not_called()
             self.assertEqual(os.environ["SF_DOCS_RUNTIME_ACTIVE"], "1")
 
+    def test_windows_scripts_layout_inside_venv_does_not_reexec(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            venv = root / "runtime" / "venv"
+            scripts_dir = venv / "Scripts"
+            scripts_dir.mkdir(parents=True)
+            runtime_python = scripts_dir / "python.exe"
+            runtime_python.touch()
+
+            execve = mock.Mock()
+            with mock.patch.object(rb, "sf_docs_runtime_root", return_value=venv.parent), \
+                 mock.patch.object(rb, "sf_docs_runtime_python", return_value=runtime_python), \
+                 mock.patch.object(sys, "executable", str(runtime_python)), \
+                 mock.patch.object(sys, "prefix", str(venv)), \
+                 mock.patch.object(rb.os, "execve", execve):
+                reexeced = rb.maybe_reexec_in_sf_docs_runtime(str(root / "script.py"))
+
+            self.assertFalse(reexeced)
+            execve.assert_not_called()
+
     def test_missing_runtime_python_does_not_reexec(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
