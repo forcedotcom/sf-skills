@@ -111,7 +111,36 @@ Anything else is **production** — including a **Dev Hub** (`isDevHub` is `true
 - **Non-production** → the dry-run + deploy path (steps 2–6).
 - **Production** → the validate → quick-deploy path ([Production deploys](#production-deploys-validate--quick-deploy)). Never run `sf project deploy start` against production.
 
+### 1b. Drift check before deploy (existing components)
+
+Before any `--dry-run`, deploy, or production validate, check every **in-scope component that already exists** in the target org. Deploying an out-of-date local file overwrites org attributes that changed since the file was last retrieved (forcedotcom/sf-skills#481).
+
+For each such component, retrieve the org's current version into an isolated scratch folder **outside** project source:
+
+```bash
+sf project retrieve start --metadata <Type:Name> --target-metadata-dir .sfdx/drift-check --unzip --target-org <alias> --json
+```
+
+Locate the retrieved metadata file under `.sfdx/drift-check` and run a **whole-file** diff against the local file you plan to deploy:
+
+```bash
+diff -u <org-retrieved-path> <local-path>
+```
+
+**Do not** diff only the single attribute you intend to edit, and **do not** infer org state from a single-field SOQL query — other attributes (field length, `helpText`, picklist values, formula text, and so on) may have changed in the org. `sf project deploy start --dry-run` and `sf project deploy validate` confirm the payload deploys but **do not warn** that unchanged local attributes will overwrite fresher org values on promotion.
+
+If the diff shows any attributes differing beyond the user's requested edit, **list every differing attribute** with attribute name, org value, and local value. **Stop** and ask whether to merge the org's current values into the local file or proceed and overwrite them in the org. Do **not** deploy, validate, or quick-deploy until the user confirms.
+
+When finished, remove the scratch output — it is temporary and must not be committed:
+
+```bash
+rm -rf .sfdx/drift-check
+```
+
 ### 2. Validate first (non-production)
+
+Complete **step 1b** for each in-scope existing component before `--dry-run`.
+
 ```bash
 sf project deploy start --dry-run --source-dir force-app --target-org <alias> --wait 30 --json
 ```
@@ -141,10 +170,10 @@ sf project deploy start --manifest manifest/package.xml --target-org <alias> --t
 ```bash
 sf project deploy report --job-id <job-id> --target-org <alias> --json
 ```
-Then verify tests, Flow state, permission assignments, and smoke-test behavior.
+For each deployed component, retrieve from the org with the same **step 1b** pattern (`.sfdx/drift-check`, whole-file `diff -u` against local source) to confirm what actually landed. Then verify tests, Flow state, permission assignments, and smoke-test behavior.
 
 ### 6. Report clearly
-Summarize what deployed, what failed, what was skipped, and what the next safe action is.
+Summarize what deployed, what failed, what was skipped, and what the next safe action is. Report attribute-level changes **only** for differences a post-deploy retrieve and whole-file `diff -u` confirm — never claim "only X changed" without that diff.
 
 Output template: [references/deployment-report-template.md](references/deployment-report-template.md)
 
@@ -155,6 +184,8 @@ Output template: [references/deployment-report-template.md](references/deploymen
 Production is never deployed with `sf project deploy start`. It is a two-step promotion: a **server-side validation** produces a job ID, then a **quick deploy** promotes that validated job without re-running tests, behind an explicit confirmation.
 
 ### P1. Validate against production
+
+Complete **step 1b. Drift check before deploy (existing components)** for every in-scope component that already exists in the production target before validation.
 
 Production validations REQUIRE a test level. Use `RunLocalTests` by default; switch to `RunSpecifiedTests --tests <ClassName>...` only if the user has explicitly listed tests.
 
