@@ -49,12 +49,12 @@ grep -rn "<componentApiName>" force-app/ --include='*.cls' --include='*.trigger'
 
 If references are found:
 - List them to the user
-- Recommend either updating those references first OR removing them in the same destructive deploy
+- Update or remove the dependencies and deploy those changes separately before continuing with the deletion-only deployment
 - Do NOT proceed silently — surface the dependency risk
 
 ### Step 1c — Generate `destructiveChanges.xml`
 
-Write to `manifest/destructiveChangesPre.xml` (for pre-deploy deletion) or `manifest/destructiveChangesPost.xml` (for post-deploy deletion). Use the standard Salesforce metadata format:
+Create a fresh directory under `manifest/` for this deletion (shown as `manifest/<deletion-dir>/` below). Write `destructiveChangesPre.xml` there for pre-deploy deletion, or `destructiveChangesPost.xml` for post-deploy deletion. Use the standard Salesforce metadata format:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -78,20 +78,7 @@ Group components by metadata type (one `<types>` block per type). For namespaced
 
 ## Phase 2 — Validate
 
-ALWAYS validate before executing a destructive deploy:
-
-```bash
-sf project deploy validate \
-  --pre-destructive-changes manifest/destructiveChangesPre.xml \
-  --manifest manifest/package.xml \
-  --target-org <alias> \
-  --test-level RunLocalTests \
-  --json
-```
-
-(For post-destructive: use `--post-destructive-changes`.)
-
-If `package.xml` doesn't exist, create an empty one alongside (deletion-only deploy needs a package descriptor):
+Before validation, create a dedicated `package.xml` in the same deletion directory. Include only `<version>`, using `sourceApiVersion` from `sfdx-project.json`. Leave the project's existing `manifest/package.xml` untouched. A project manifest can include wildcards that would deploy unrelated metadata alongside the deletion:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -99,6 +86,19 @@ If `package.xml` doesn't exist, create an empty one alongside (deletion-only dep
     <version>62.0</version>
 </Package>
 ```
+
+ALWAYS validate before executing a destructive deploy. Use the dedicated package descriptor and destructive changes file from this deletion:
+
+```bash
+sf project deploy validate \
+  --pre-destructive-changes manifest/<deletion-dir>/destructiveChangesPre.xml \
+  --manifest manifest/<deletion-dir>/package.xml \
+  --target-org <alias> \
+  --test-level RunLocalTests \
+  --json
+```
+
+For post-deploy deletion, use `--post-destructive-changes` and `destructiveChangesPost.xml` from the same directory.
 
 If validation fails, surface errors and STOP. Common failure modes:
 - "Cannot delete: referenced by Apex/Flow/Layout" → component still has references
@@ -174,12 +174,12 @@ When the Salesforce Development plugin is installed, its PreToolUse deploy gate 
 The agent can't finish this deletion. Tell the user so before you ask for any confirmation, and give them:
 - the reason: the validation ran 0 Apex tests, so Salesforce won't quick-deploy it, and the plugin's deploy gate blocks every other way the agent could delete from production;
 - every component the command deletes;
-- the exact command to run themselves, in their own terminal outside this session. Use the same destructive-changes flag and file as Phase 2. Add `--purge-on-delete` only if they asked for it:
+- the exact command to run themselves, in their own terminal outside this session. Use the same manifest path, destructive-changes flag, and destructive changes file as Phase 2. Add `--purge-on-delete` only if they asked for it:
 
 ```bash
 sf project deploy start \
-  --pre-destructive-changes manifest/destructiveChangesPre.xml \
-  --manifest manifest/package.xml \
+  --pre-destructive-changes manifest/<deletion-dir>/destructiveChangesPre.xml \
+  --manifest manifest/<deletion-dir>/package.xml \
   --target-org <alias> \
   --test-level RunLocalTests \
   --wait 30
@@ -189,14 +189,14 @@ Don't run it yourself. Don't ask for "yes, delete from PRODUCTION". Don't try an
 
 ### Sandbox / Scratch / Trial path
 
-Take this path only when the last line of the Step 3a output is exactly `sandbox`, `scratch`, or `trial`. Run the deploy command below; no production confirmation is needed.
+Take this path only when the last line of the Step 3a output is exactly `sandbox`, `scratch`, or `trial`. Run the deploy command below with the same manifest path, destructive-changes flag, and destructive changes file as Phase 2.
 
 ### Deploy command
 
 ```bash
 sf project deploy start \
-  --pre-destructive-changes manifest/destructiveChangesPre.xml \
-  --manifest manifest/package.xml \
+  --pre-destructive-changes manifest/<deletion-dir>/destructiveChangesPre.xml \
+  --manifest manifest/<deletion-dir>/package.xml \
   --target-org <alias> \
   --json \
   --wait 30
@@ -217,7 +217,7 @@ After a successful destructive deploy:
 
 ## Rules
 
-- ALWAYS validate first; NEVER skip Phase 2
+- ALWAYS validate first and use the same deletion-only manifests for execution
 - ALWAYS scan for local references; NEVER delete blindly
 - ALWAYS gate production with explicit user confirmation
 - NEVER run `sf project deploy start` with destructive changes against production. Promote the validated job with a confirmed quick deploy, or, if the validation ran 0 tests, give the user the command to run themselves
