@@ -55,6 +55,17 @@ class SOQLValidator:
         # Clean content (remove comments)
         clean_content = self._remove_comments(self.content)
 
+        stripped = clean_content.strip()
+        if not stripped:
+            result['is_valid'] = False
+            result['issues'].append({'severity': 'error', 'message': 'Empty query'})
+            return result
+
+        if not re.match(r'[\s(\[]*SELECT\b', stripped, re.IGNORECASE):
+            result['is_valid'] = False
+            result['issues'].append({'severity': 'error', 'message': 'Not a SELECT query'})
+            return result
+
         # Check for WHERE clause
         result['has_where_clause'] = self._has_where_clause(clean_content)
 

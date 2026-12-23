@@ -57,9 +57,10 @@ Determine intent from user input:
 - **"analyze" / "sessions" / "what's wrong"** -> Phase 1 only, then suggest next steps
 - **"reproduce" / "test" / "preview"** -> Phase 2 (run Phase 1 first if no issues in hand)
 - **"fix" / "improve" / "update"** -> Phase 3 (run Phase 1 first if no issues in hand)
-- **"create alert" / "set up monitoring" / "alert me when"** -> AHM (create)
+- **"create alert" / "set up monitoring" / "alert me when"** -> AHM (create). **Defaults: schedule every 10 min, lookback last 15 min.** Use 1 hour / 1 day only when the user explicitly asks; state what you used. See reference "Default schedule and lookback".
 - **"list alerts" / "show my alerts" / "update alert" / "delete alert"** -> AHM (list / update via PUT / delete)
 - **"get / list notifications" / "notifications for a specific alert" / "have my alerts fired" / "why isn't my alert firing"** -> AHM: fetch notifications with header `X-UNS-Type-Filter: all`, report status + list; for a specific alert, filter by alertId from `targetPageRef.state.c__alertId` (15/18-char-safe), not metricId (+ Incidents view + metric verify)
+- **"eval / evaluate alert" / "check if <alert> is breached"** -> AHM: `/run` the one alert, read `triggered`. `false` -> reply **"No threshold breached"** (alert name, condition, window), stop. `true` -> fetch the just-fired notification and summarize the breach with the current value. `/run` fires real notifications. Flow: reference "Force-evaluate an alert".
 
 ### Resolve agent name
 
@@ -309,6 +310,8 @@ sf api request rest "/services/data/v$API_VERSION/tableau/dataAlerts/$ALERT_ID" 
 sf api request rest "/services/data/v$API_VERSION/connect/notifications/status" -H "X-UNS-Type-Filter: all" -o <org>
 sf api request rest "/services/data/v$API_VERSION/connect/notifications"        -H "X-UNS-Type-Filter: all" -o <org>
 # AHM notifications: type=templatized_data_alert; no per-alert endpoint. Attribute by alertId in targetPageRef.state.c__alertId (15/18-char-safe), NOT metricId (collides).
+# Eval ONE alert: POST .../dataAlerts/$ALERT_ID/run with body {} (empty body => CLI "No 'mode'"); HTTP 201 => {"triggered":bool}. NOT a dry run -- a breach fires real notifications. See reference "Force-evaluate an alert".
+printf '{}' | sf api request rest "/services/data/v$API_VERSION/tableau/dataAlerts/$ALERT_ID/run" -X POST -H "Content-Type: application/json" -b "-" -o <org>
 ```
 
 **Three silent-failure traps to carry into any alert work:**

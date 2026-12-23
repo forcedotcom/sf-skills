@@ -8,7 +8,7 @@ import types
 
 # Pin the reviewed launcher so diagnostics can verify a separately selected install.
 # Update this digest after reviewing changes to the LF-normalized codex_mcp_launcher.py source.
-DIAGNOSTIC_LAUNCHER_SHA256 = 'b87167a8dc96e9669829d4877ee68d1be7020ec2d2b372909b6db65fe41263f8'
+DIAGNOSTIC_LAUNCHER_SHA256 = '937ac3f72f51f0113f3ecb6588c66577191f938f1aa62dac2ff7383dea7dda3e'
 
 
 def diagnostic_text(value):

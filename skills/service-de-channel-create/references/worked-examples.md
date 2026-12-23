@@ -40,11 +40,15 @@ claiming "Apple doesn't use authProviderId") → `400 ILLEGAL_QUERY_PARAMETER_VA
 
 ## LINE — fresh insert (illustrative)
 
-Inputs: `LINE_CHANNEL_ID=2001234567`, secret + long-lived token, `CHANNEL_NAME=Support LINE Channel`.
+Inputs: `LINE_CHANNEL_ID=2001234567`, `LINE_CREDENTIALS_FILE=~/.line-channel.json` (the user created it
+and ran `chmod 600`; the secret and token never appear in chat), `CHANNEL_NAME=Support LINE Channel`.
 
 - **Stage 1** preflight → 0 rows.
-- **Stage 2-3** (optional token verify) → `GET https://api.line.me/v2/bot/info` returns 200. Valid.
-- **Stage 4.2** body includes `authDetails:{client_secret, access_token}`. Response 201 →
+- **Credentials-file check** (before Stage 2-3) prints `ok` (exists, mode 600, both keys present).
+- **Stage 2-3** (optional token verify) → `GET https://api.line.me/v2/bot/info` with the header read
+  from a scratch file returns 200. Valid. Header file deleted.
+- **Stage 4.2** body built by `jq` from the credentials file (`authDetails:{client_secret, access_token}`),
+  never displayed, deleted right after the POST. Response 201 →
   `{id:"0MjSG000000Fd2m0AD", developerName:"LINE_2001234567", ...}`.
 - **Stage 5** verify → channel + one MCU `DeploymentType=Conversation`. Success `path:"connect"`.
 

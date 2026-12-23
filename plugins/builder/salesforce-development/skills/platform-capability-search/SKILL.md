@@ -10,7 +10,8 @@ metadata:
     - tool: ["sf"]
       semver: ">=2.0.0"
 allowed-tools:
-  - Bash
+  - Bash(${CLAUDE_PLUGIN_ROOT}/scripts/sf-context plugin-match:*)
+  - Bash(${CLAUDE_PLUGIN_ROOT}/scripts/sf-context discover:*)
 ---
 
 # Search Salesforce Capabilities

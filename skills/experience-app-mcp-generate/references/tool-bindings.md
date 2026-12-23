@@ -4,15 +4,19 @@ Read this before Phase 4 discovery and binding. Use `<skill-dir>` and `<default-
 
 ## Discovery (4a–4d)
 
-Before binding assets, read the supported backings and availability patterns in [mcp-objects.md](mcp-objects.md). For a new setup or requested extension, complete and track the four discovery passes below separately and in order: site UI, local Apex/Flow, org Apex/Flow, and Prompt Builder. Record a short result and its supporting evidence for each pass before binding. When resuming, repeat only the passes needed to verify incomplete or changed state; reuse prior results only when they are still valid and intended bindings are confirmed. Org discovery is read-only and does not retrieve metadata into the project.
+Before binding assets, read the supported backings and availability patterns in [mcp-objects.md](mcp-objects.md). For a new setup or requested extension, complete the four discovery passes below one after another: site UI, local Apex/Flow, org Apex/Flow, and Prompt Builder. Record a short result and its supporting evidence for each pass before binding. When resuming, repeat only the passes needed to verify incomplete or changed state; reuse prior results only when they are still valid and intended bindings are confirmed. Org discovery is read-only and does not retrieve metadata into the project.
+
+**Scope.** Discovery maps what the site can do; existing actions are possible backings, not the scope. If the user named specific tools or an intent, scope proposals to it and list the remaining capabilities as out of scope. Otherwise, propose tools that cover every site capability: each 4a inventory row plus each site-relevant 4b/4c action. Propose new Apex actions for capabilities without an eligible backing, such as UI calls to `@AuraEnabled` methods or direct record access. Never trim the proposal yourself because a tool seems minor, redundant with the UI, or costly to build; the user decides with add-or-skip.
+
+When using a saved plan, [update it](mcp-plan.md#keep-the-plan-current) after each discovery pass and as the user approves or skips bindings.
 
 This skill discovers and builds tools backed by global Apex `@InvocableMethod` actions, eligible autolaunched Flows, and available Prompt Builder templates. It also binds active, published Flex templates as MCP prompts. Compose `aa:`, `fa:`, and `pr:` identifiers only after confirming availability.
 
 ### 4a. Front-end review
 
-Run this pass first, before any Apex/Flow scan or org listing. Read [ui-frameworks.md](ui-frameworks.md) for ExperienceBundle and component scanning. Use the selected Phase 1 entry's `uiRoots`; rerun `list_sites.mjs` if source changed. If UI paths or referenced custom components are missing, follow Phase 1's stop-and-ask rule; do not skip UI review.
+Run this pass first, before any Apex/Flow scan or org listing. Read [ui-frameworks.md](ui-frameworks.md) for the section that matches the entry's `uiFramework`: ExperienceBundle views and components for `aura`, or the bundle's framework source, GraphQL, UI API, and Apex REST calls for `ui-bundle`. Use the selected Phase 1 entry's `uiRoots`; rerun `list_sites.mjs` if source changed. If UI paths or referenced custom components are missing, follow Phase 1's stop-and-ask rule; do not skip UI review.
 
-Read every site view/route and every referenced custom component, and trace each server call. Build an exhaustive **UI operation inventory**: one row per distinct CRUD operation the UI performs or exposes, including simple lists, searches, detail queries, and writes. For each row, record the view and component, observed server call, inputs, outputs, filters, and read/write behavior. Include every operation whether or not a backing action exists; do not judge coverage, look for backings, or drop rows in this pass. Exclude only navigation and presentation-only flows. Flag unresolved CRUD behavior rather than inventing it. If no operations are found, identify the inspected source supporting that conclusion.
+Walk the site route by route: read each view, follow its referenced custom components, and trace each server call, adding rows to the **UI operation inventory** as you go. When the walk ends, the inventory has one row per distinct CRUD operation the UI performs or exposes, including simple lists, searches, detail queries, and writes. For each row, record the view and component, observed server call, inputs, outputs, filters, and read/write behavior. Include every operation whether or not a backing action exists; do not judge coverage, look for backings, or drop rows in this pass. Exclude only navigation and presentation-only flows. Flag unresolved CRUD behavior rather than inventing it. If no operations are found, identify the inspected source supporting that conclusion.
 
 ### 4b. Local project scan
 ```bash
@@ -28,7 +32,7 @@ node "<skill-dir>/scripts/retrieve_existing_tools.mjs" <target-org-alias>
 ```
 The helper makes one REST list call for Apex actions and one for Flow actions, validates both response envelopes, and prints their runtime candidate records without writing files. The runtime catalog can include namespaced actions from installed packages; do not discard them solely because their source isn't locally retrievable.
 
-Compare the candidate names with 4b and the server's existing `<tools>`. From the site purpose, the 4a inventory, and candidate labels and names, select a small set that plausibly helps this site's users. Do not describe every org action. For each plausible candidate, use its returned `url` for a read-only describe call:
+Compare the candidate names with 4b and the server's existing `<tools>`. Using the site purpose, the 4a inventory, and candidate labels and names, keep every candidate that matches an inventory row or a site capability; drop only actions clearly unrelated to the site, and record the reason for each group you drop. For each kept candidate, use its returned `url` for a read-only describe call:
 ```bash
 sf api request rest "<candidate-url>" --target-org <target-org-alias> --method GET
 ```
@@ -36,11 +40,27 @@ Use the description plus input and output schemas to decide whether the action r
 
 A non-zero exit means listing or response validation failed, not that the org has no candidates. Stop Phase 4, report the failure, and do not use partial output to conclude that a tool is absent. For an authentication failure, ask the user to reauthenticate the target org with `sf`, then rerun only after the failure is resolved.
 
-**Reconcile and deduplicate.** Map every row of the 4a inventory to a backing, in this order: an existing server binding, a 4b local action, or a 4c org action. Merge rows that share one operation, and merge 4b/4c candidates that are the same action. IMPORTANT: Proactively suggest a tool for every inventory row, including simple lists, searches, detail queries, and writes; for each row with no matching backing, propose a new eligible backing action (Apex or Flow) using the row's observed inputs, outputs, filters, and behavior. Do not limit UI-derived suggestions to the strongest candidates, and do not drop a row because other tools already exist. Then add the strongest relevant unbound 4b/4c candidates that serve no inventory row, and explain why each fits.
+**Reconcile and deduplicate.** Map every row of the 4a inventory to a backing, in this order: an existing server binding, a 4b local action, or a 4c org action. Merge rows that share one operation, and merge 4b/4c candidates that are the same action. IMPORTANT: Proactively suggest a tool for every inventory row, including simple lists, searches, detail queries, and writes; for each row with no matching backing, propose a new eligible backing action (Apex by default, or Flow) using the row's observed inputs, outputs, filters, and behavior. Do not limit UI-derived suggestions to the strongest candidates, and do not drop a row because other tools already exist. Then add every site-relevant unbound 4b/4c candidate that serves no inventory row, and explain why each fits.
 
-Present the reconciled list once, showing each tool's source row or candidate and its backing (existing, local, org, or new), and ask add-or-skip for each unbound tool. Implement each approved tool with its real input, output, and behavior. Do not generate placeholder Apex classes.
+Present the reconciled list once, showing each tool's source row or candidate and its backing (existing, local, org, or new Apex/Flow), and ask add-or-skip for each unbound tool. When intent was not specified, state that the list covers the full site. Implement each approved tool with its real input, output, and behavior. Do not generate placeholder Apex classes.
+
+#### Access check for write tools
+
+Before presenting a write tool (any row with `destructive: true`), confirm from local metadata, and from read-only org queries if needed, that a real site user can actually perform it in user mode. The check is read-only: report gaps and propose fixes for the admin, but don't configure or grant permissions. Check:
+
+- **Record visibility:** the object's OWD, the site profile's sharing sets (for example Account/Contact lookups), sharing rules, and guest rules. A record the user can't see, they can't update.
+- **Object and field access:** CRUD on the object and edit FLS on every field the tool writes, from the site profile and the permission sets site users get. Fields that only a trigger, Flow, formula, or system-mode Apex sets must not be tool inputs.
+- **Automation:** triggers and record-triggered Flows that run on the write, and whether they validate, reject, or set fields for the user.
+- **What the UI really calls:** if the UI performs the write through an Apex REST endpoint or other system-mode code, the user may lack direct access. Say so, and either propose a user-mode action that enforces the same checks as that endpoint, or skip the tool. Never copy system-mode behavior into a tool without explicit approval (see 4e).
+- **Different user types:** if the site has user types with different access (read-only members, users without the tool permission set, guests), note which ones each tool works for.
+
+Show the result next to each write tool in the reconciled list: `access confirmed`, or the gap and the proposed fix. Don't bind a write tool whose access gap is unresolved.
 
 Example: when the UI lists service requests, loads request details, and submits a new request, offer all three tools, reusing a matching action where one exists and proposing a new action for each one that doesn't.
+
+#### Verify as a real site user
+
+Run this in Phase 7, after activation. Admin checks don't prove a site user can use the tools. Ask the user to connect a client as a real site user (not the admin) and run one read tool and one write tool, then confirm: the read returns only that user's records, the write succeeds and is attributed to that user, and a user without access to a tool gets an access error when calling it. Record each result, or mark it pending if the user tests later. Do not create users, set passwords, or sign in for the user.
 
 ### 4d. Prompt Builder discovery
 
@@ -48,7 +68,7 @@ Run the read-only listing:
 ```bash
 node "<skill-dir>/scripts/retrieve_existing_prompts.mjs" <target-org-alias>
 ```
-Compare candidate API names with existing `<prompts>` and `pr:` `<tools>` bindings. Inspect plausible template metadata and GET the returned action `url` when present to review its description and inputs. Offer confirmed active, published Flex templates as MCP prompts, runtime-available `pr:<template API name>` actions as tools, or both. Publication or runtime availability alone doesn't establish prompt eligibility. For inactive or unverified candidates, read [Prompt Builder eligibility](mcp-objects.md#prompt-builder-eligibility) before proposing a prompt binding. A non-zero exit means incomplete discovery, not absence; report it and continue the independent Apex/Flow and UI passes. Read [discovery troubleshooting](troubleshooting.md#tool-discovery-and-binding) before retrying.
+Compare candidate API names with existing `<prompts>` and `pr:` `<tools>` bindings. Inspect plausible template metadata and GET the returned action `url` when present to review its description and inputs. Offer confirmed active, published Flex templates as MCP prompts, runtime-available `pr:<template API name>` actions as tools, or both. Publication or runtime availability alone doesn't establish prompt eligibility. For inactive or unverified candidates, read [Prompt Builder eligibility](mcp-objects.md#prompt-builder-eligibility) before proposing a prompt binding. A non-zero exit means incomplete discovery, not absence; report it and keep the results of the other passes. Read [discovery troubleshooting](troubleshooting.md#tool-discovery-and-binding) before retrying.
 
 ## Author and bind (4e)
 

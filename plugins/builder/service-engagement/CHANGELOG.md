@@ -7,6 +7,12 @@ and this plugin adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-14
+
+### Changed
+
+- Updated skills: `service-de-channel-activate`, `service-de-channel-create`, `service-de-channel-routing-configure`, `service-de-channel-settings-configure`, `service-de-headless-channel-configure`, `service-de-waba-integrate`, `service-helpagent-coordinate`.
+
 ## [0.6.0] — 2026-12-04
 
 ### Changed

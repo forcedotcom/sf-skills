@@ -1,3 +1,22 @@
+# [1.75.0](https://github.com/forcedotcom/sf-skills/compare/1.74.0...1.75.0) (2026-12-11)
+
+
+### Features
+
+* Release 155 skills (17 new, 137 updated, 0 demoted, 1 removed) - sf-skills or headless360Mcp public @W-25251969@ ([ea6e3f6](https://github.com/forcedotcom/sf-skills/commit/ea6e3f68b75778a74834922011a049a4f030a2a4))
+
+
+
+# [1.74.0](https://github.com/forcedotcom/sf-skills/compare/1.73.2...1.74.0) (2026-12-09)
+
+
+### Features
+
+* Plugins Promotion: salesforce-development 2.10.0 and 16 more @W-25089105@ ([52bfe20](https://github.com/forcedotcom/sf-skills/commit/52bfe20111596663344e5592398389da8ffce596))
+* Release 1 skill updated - dx-org-analyze @W-25166086@ ([a3af9d1](https://github.com/forcedotcom/sf-skills/commit/a3af9d1b3314af9cc1d34939ef4298a10a802755))
+
+
+
 ## [1.73.2](https://github.com/forcedotcom/sf-skills/compare/1.73.1...1.73.2) (2026-12-04)
 
 

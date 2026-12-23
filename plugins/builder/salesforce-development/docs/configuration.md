@@ -25,6 +25,31 @@ saved `compact` preference keeps reduced output rather than reverting to the ful
 commands (such as `/salesforce-development:status` and `/salesforce-development:discover`), safety
 advisories/gates, failures, and install guidance remain available in every mode.
 
+## Headless 360 opt-in
+
+`userConfig.headless_360_enabled` is a boolean: `false` (default) disables the optional
+server and `true` enables it. Configure it through Claude Code's plugin settings, only
+after Headless 360 is activated in the target org. Disabled startup performs no auth or
+network request. Claude's launcher enables only the boolean option interpolated as `true`.
+Legacy string settings such as `enabled` are ignored (off), matching the boolean editor:
+after upgrading, explicitly toggle the control to `true` and save to re-enable H360.
+The plugin does not rewrite host settings automatically. Codex retains its legacy
+`enabled|disabled` environment overrides and supports its saved
+local opt-in described in the [README](../README.md).
+
+## Plugin install consent and permissions
+
+Reply `install <name>` to explicitly accept a proposal. A generic `yes`, `ok`, `install it`,
+or bare plugin name never authorizes installation, even after a single banner offer.
+A structured answer must affirmatively request installation of the named plugin in one
+single-select question asking about that exact install. Negative or ambiguous answers
+authorize nothing. External-source previews require another named install request.
+
+Consent and shell permission are separate: plugin-install grants no automatic Bash
+permission and the hook never returns `allow` for it. Claude Code applies the user's
+normal permission settings. Other plugin-owned commands and skills grant only scoped
+shell commands where needed; unlisted commands require normal host approval.
+
 ## Skills-first enforcement
 
 These raw `sf` operations are blocked until a skill that owns them runs:

@@ -84,7 +84,8 @@ AuthProvider on the org).
 **Page selection (if `{PAGE_ID}` not supplied):** render **every** page — sorted alphabetically by
 `masterLabel`, annotated with already-connected status, **never truncated** (real orgs have 56+
 pages). Use the write-to-file-plus-render-inline strategy to defeat Bash stdout collapse. Read the
-reply, trim, record `{PAGE_ID}`.
+reply, trim, record `{PAGE_ID}`. The reply must resolve to a page in the rendered list; check the resulting id against
+`^[0-9]{5,20}$` before the Stage 1 preflight puts it in a query; anything else → re-prompt.
 
 **Channel name (if not supplied):** prompt `Enter a display name for this channel (e.g., "Customer
 Support")`. Empty after trim → re-prompt once; second empty →

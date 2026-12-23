@@ -19,6 +19,7 @@ Run this checklist before handing off to `/agentforce-generate`.
 - High-risk flows contain clear deterministic guidance.
 - When the bot has custom knowledge feedback, the Agent Spec keeps its logging actions (never `CANDIDATE_FOR_REMOVAL`), turns off knowledge pre-fetch, and asks for and logs feedback after every knowledge answer (see [Mapping Rules](mapping-rules.md), Custom Knowledge Feedback Mapping Rule). Default `logFeedback` capture is not converted.
 - Every action input that the bot sets from a context variable, a fixed value or an earlier action's output is bound to the same value in the Agent Spec (see [Mapping Rules](mapping-rules.md), Action Input Source Mapping Rule).
+- Each dialog's reply in the Agent Spec has the bot's messages with their text, its links with their labels, and its options, in the bot's order, with either menu hierarchy strategy (see [Mapping Rules](mapping-rules.md), Dialog Reply Order Mapping Rule).
 
 ## Handoff Readiness
 
@@ -34,4 +35,5 @@ Run this checklist before handing off to `/agentforce-generate`.
 - Ambiguous routing with no fallback
 - The bot has custom knowledge feedback, but one of its logging actions (Apex or flow) is missing from the action inventory or is marked `CANDIDATE_FOR_REMOVAL`
 - An action input that the bot sets from a context variable, a fixed value or an earlier action's output is missing, or is left for the model to fill
+- A dialog's reply is missing a bot message, a link label or its options, rewords a message, or changes the bot's order
 - Unresolved or ambiguous open questions remain before automatic handoff to `/agentforce-generate`

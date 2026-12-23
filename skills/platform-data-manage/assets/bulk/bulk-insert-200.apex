@@ -187,12 +187,13 @@ System.debug('══════════════════════
 // CLEANUP SCRIPT (Run separately after testing)
 // ═══════════════════════════════════════════════════════════════════════════════
 /*
-CLEANUP - Copy and run this separately after testing:
+CLEANUP - Copy and run this separately after testing.
+Prefer deleting by IDs captured during the creation run rather than by name pattern.
 
-// Delete in correct order (children first)
-DELETE [SELECT Id FROM Opportunity WHERE Name LIKE 'BulkTest%'];
-DELETE [SELECT Id FROM Contact WHERE LastName LIKE 'Contact_%' AND Email LIKE '%bulktest.example.com'];
-DELETE [SELECT Id FROM Account WHERE Name LIKE 'BulkTest%'];
+// Delete in correct order (children first), scoped to current user
+DELETE [SELECT Id FROM Opportunity WHERE Name LIKE 'BulkTest%' AND CreatedById = :UserInfo.getUserId()];
+DELETE [SELECT Id FROM Contact WHERE LastName LIKE 'Contact_%' AND Email LIKE '%bulktest.example.com' AND CreatedById = :UserInfo.getUserId()];
+DELETE [SELECT Id FROM Account WHERE Name LIKE 'BulkTest%' AND CreatedById = :UserInfo.getUserId()];
 
 System.debug('Cleanup complete');
 */

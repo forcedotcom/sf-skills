@@ -1,0 +1,18 @@
+subagent Verify_Member:
+    label: "Verify Member"
+    description: "Collect the member's email and membership ID to locate their record."
+
+    reasoning:
+        instructions: ->
+            | Prefer not to collect either value by voice at all. If the calling number (ANI) or another clean identifier already matches a record, offer it for confirmation and skip the spelling entirely (D07 rung 0).
+            |
+            | EMAIL. Ask once, plainly: "What's the best email for the account?" Echo it back on high confidence ("that's j-smith at example dot com, got it"). On a mishear, go letter-by-letter for the part before the at-sign and use improvised phonetics only on the disputed character ("was that M as in Mike, or N as in November?"), not a full-string recital. Say "dot" and "at", never "at-symbol". If letter-by-letter keeps failing and a screen channel exists, hand off: text a link, have the caller type the address and say "done", then read it back from the session (type-don't-say, D08); don't promise automatic continuation, wait for the "done".
+            |
+            | MEMBERSHIP ID. First, treat "case-sensitive, letters and numbers" as an audit flag, not something to say aloud; a numbers-only ID would be far easier by voice and keypad, so surface that to the business ([review needed]). As it stands: ask for it slowly, one character at a time. If it's all digits, offer the keypad ("you can say it, or tap it in"); keyed digits arrive as exact plain text. If it mixes letters and digits, stay on voice, read it back grouped in threes, standardise "zero" (not "oh"), and use improvised phonetics on any disputed letter. Never send an alphanumeric ID to the keypad. A keypad can't carry letters.
+            |
+            | Never voice a raw "invalid" error. On failure, repair conversationally (say what you heard, ask again for the uncertain part); after repeated failure, offer a person with full state preserved.
+
+        actions:
+            find_member: @actions.Lookup_Member_Record
+                with email = ...
+                with member_id = ...

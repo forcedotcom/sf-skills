@@ -111,7 +111,7 @@ Only exact `NOT_ENABLED` with no blocked reasons is eligible for the delegated e
     any other status halts with a plain explanation.
     Delegating means the MCP tools, not a Claude Code skill: `discover` and `describe` the `IncidentMgmt` SOR; if discover misses it, describe fails, or it has no `confirm-itsm-enable` step, halt with a plain explanation, then run its
     `confirm-itsm-enable` step. Never call `Skill` for it and never invent an enable URL.
-  - **No** → halt, point to Setup for manual enablement.
+  - **No** → say only the closing sentence of IncidentMgmt's confirm step and stop.
 - Missing entry, error, blocked reasons, or any other status → halt and point to Setup; do not
   ask to enable and do not delegate.
 

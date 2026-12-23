@@ -54,8 +54,11 @@ sf data query --query "SELECT COUNT() FROM vlocity_ins__OmniScript__c" --target-
 ### Interpreting Results
 
 - **Exit code 0 + JSON with `totalSize`**: Namespace is present
-- **Exit code non-zero or `INVALID_TYPE` error**: Namespace not installed
 - **Exit code 0 + `totalSize: 0`**: Namespace exists but no components created yet (still valid)
+- **Non-zero exit with error name `INVALID_TYPE`**: Object does not exist, so the namespace is not installed
+- **Any other non-zero exit** (for example `INVALID_SESSION_ID`, `INVALID_AUTH_HEADER`, network or permission errors): the probe failed. This is **not** evidence of absence. Report the failure and stop; do not fall through to the next namespace or report `NOT_INSTALLED`.
+
+Do not discard stderr or chain probes with `&&`/`||`; check each probe's result explicitly (see the probe loop in SKILL.md).
 
 ---
 

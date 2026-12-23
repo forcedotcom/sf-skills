@@ -5,7 +5,8 @@
  * ═══════════════════════════════════════════════════════════════════════════════
  *
  * PURPOSE:
- * Clean up test data created by TestDataFactory classes.
+ * Clean up test data created by the running user's TestDataFactory classes.
+ * Only deletes records owned by the current user (CreatedById filter).
  * Targets common test data naming patterns across multiple objects.
  *
  * PATTERNS MATCHED:
@@ -65,9 +66,10 @@ System.debug('');
 List<Task> tasksToDelete = [
     SELECT Id, Subject, WhoId, WhatId
     FROM Task
-    WHERE Subject LIKE 'Test%'
+    WHERE CreatedById = :UserInfo.getUserId()
+    AND (Subject LIKE 'Test%'
     OR Subject LIKE 'BulkTest%'
-    OR Subject LIKE 'Hierarchy%'
+    OR Subject LIKE 'Hierarchy%')
     LIMIT :maxRecordsPerObject
 ];
 recordCounts.put('Task', tasksToDelete.size());
@@ -80,10 +82,11 @@ System.debug('📋 Tasks found: ' + tasksToDelete.size());
 List<Event> eventsToDelete = [
     SELECT Id, Subject, WhoId, WhatId
     FROM Event
-    WHERE Subject LIKE 'Test%'
+    WHERE CreatedById = :UserInfo.getUserId()
+    AND (Subject LIKE 'Test%'
     OR Subject LIKE 'All Day Event%'
     OR Subject LIKE 'Recurring Event%'
-    OR Subject LIKE 'Calendar Event%'
+    OR Subject LIKE 'Calendar Event%')
     LIMIT :maxRecordsPerObject
 ];
 recordCounts.put('Event', eventsToDelete.size());
@@ -96,8 +99,9 @@ System.debug('📋 Events found: ' + eventsToDelete.size());
 List<Case> casesToDelete = [
     SELECT Id, Subject, AccountId
     FROM Case
-    WHERE Subject LIKE 'Test%'
-    OR Subject LIKE 'Hierarchy Case%'
+    WHERE CreatedById = :UserInfo.getUserId()
+    AND (Subject LIKE 'Test%'
+    OR Subject LIKE 'Hierarchy Case%')
     LIMIT :maxRecordsPerObject
 ];
 recordCounts.put('Case', casesToDelete.size());
@@ -110,10 +114,11 @@ System.debug('📋 Cases found: ' + casesToDelete.size());
 List<Opportunity> opportunitiesToDelete = [
     SELECT Id, Name, AccountId
     FROM Opportunity
-    WHERE Name LIKE 'Test%'
+    WHERE CreatedById = :UserInfo.getUserId()
+    AND (Name LIKE 'Test%'
     OR Name LIKE 'BulkTest%'
     OR Name LIKE 'BatchTest%'
-    OR Name LIKE 'Hierarchy%'
+    OR Name LIKE 'Hierarchy%')
     LIMIT :maxRecordsPerObject
 ];
 recordCounts.put('Opportunity', opportunitiesToDelete.size());
@@ -126,12 +131,13 @@ System.debug('📋 Opportunities found: ' + opportunitiesToDelete.size());
 List<Contact> contactsToDelete = [
     SELECT Id, FirstName, LastName, Email, AccountId
     FROM Contact
-    WHERE LastName LIKE 'Contact_%'
+    WHERE CreatedById = :UserInfo.getUserId()
+    AND (LastName LIKE 'Contact_%'
     OR LastName LIKE 'Hierarchy%'
     OR LastName LIKE 'Test%'
     OR Email LIKE '%@testfactory.example.com'
     OR Email LIKE '%@bulktest.example.com'
-    OR Email LIKE '%@batchtest.example.com'
+    OR Email LIKE '%@batchtest.example.com')
     LIMIT :maxRecordsPerObject
 ];
 recordCounts.put('Contact', contactsToDelete.size());
@@ -144,10 +150,11 @@ System.debug('📋 Contacts found: ' + contactsToDelete.size());
 List<Lead> leadsToDelete = [
     SELECT Id, FirstName, LastName, Company
     FROM Lead
-    WHERE LastName LIKE 'Lead%'
+    WHERE CreatedById = :UserInfo.getUserId()
+    AND (LastName LIKE 'Lead%'
     OR LastName LIKE 'Test%'
     OR Company LIKE 'Test Company%'
-    OR Email LIKE '%@testlead.example.com'
+    OR Email LIKE '%@testlead.example.com')
     LIMIT :maxRecordsPerObject
 ];
 recordCounts.put('Lead', leadsToDelete.size());
@@ -160,14 +167,15 @@ System.debug('📋 Leads found: ' + leadsToDelete.size());
 List<Account> accountsToDelete = [
     SELECT Id, Name
     FROM Account
-    WHERE Name LIKE 'Test%'
+    WHERE CreatedById = :UserInfo.getUserId()
+    AND (Name LIKE 'Test%'
     OR Name LIKE 'BulkTest%'
     OR Name LIKE 'BatchTest%'
     OR Name LIKE 'BulkData%'
     OR Name LIKE 'BulkImport%'
     OR Name LIKE 'Hierarchy%'
     OR Name LIKE 'Root Account%'
-    OR Name LIKE 'Level%'
+    OR Name LIKE 'Level%')
     LIMIT :maxRecordsPerObject
 ];
 recordCounts.put('Account', accountsToDelete.size());
@@ -263,8 +271,7 @@ if (!previewOnly && totalRecords > 0) {
     } catch (DmlException e) {
         System.debug('');
         System.debug('❌ DELETE ERROR: ' + e.getMessage());
-        System.debug('   Some records may have dependencies preventing deletion.');
-        System.debug('   Try running again after resolving dependencies.');
+        throw e;
     }
 } else if (previewOnly) {
     System.debug('');

@@ -272,7 +272,7 @@ The following steps change org configuration or manual MCP registration. Walk
 the user through them; don't make those changes on your own. For the bundled server,
 activate H360 in the target org, opt in for the current host, and restart the
 session. Claude Code users set the plugin's **Headless 360 MCP server** option
-to `enabled`; Codex users save the local opt-in above and start a new session.
+on; Codex users save the local opt-in above and start a new session.
 The bundled server uses the CLI org login. A
 server registered by hand needs the ECA and OAuth reference linked below.
 The bundled proxy uses `/ide/auth` and the `v1-beta.2` route; manual OAuth

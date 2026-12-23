@@ -1100,6 +1100,56 @@
           }
         }
       }
+    },
+    {
+      "name": "compute",
+      "source": "./plugins/builder/compute",
+      "description": "Scaffold, deploy, invoke, observe, scale, retrieve, and tear down Salesforce Compute apps using the sf compute CLI. Covers: generating a new Compute app from a template, deploying and promoting to an org with an async fire-and-poll loop, invoking deployed operations from Apex, observing app status and runtime logs, scaling dyno capacity in response to load symptoms, retrieving source metadata from an org, and removing an app and its org metadata. Use when working with Compute apps — scaffolding, deploying, invoking, monitoring, tuning, or removing them.",
+      "keywords": [
+        "compute app",
+        "sf compute",
+        "compute deploy",
+        "compute scale",
+        "compute observe",
+        "compute retrieve",
+        "compute generate",
+        "custom app",
+        "python app",
+        "java service",
+        "node app",
+        "offload apex",
+        "dyno scaling"
+      ],
+      "metadata": {
+        "match": {
+          "examplePrompts": [
+            "scaffold a new Compute app",
+            "check if the Compute plugin is installed",
+            "deploy my Compute app to production",
+            "observe my Compute app logs",
+            "scale my Compute app to handle more traffic",
+            "retrieve Compute source metadata from my org",
+            "set up a Python app on Compute",
+            "offload this Apex logic to a custom Compute service"
+          ],
+          "anchorTerms": [
+            "compute"
+          ],
+          "anchorCompanions": {
+            "compute": [
+              "app",
+              "apps",
+              "deploy",
+              "scale",
+              "observe",
+              "retrieve",
+              "generate",
+              "plugin",
+              "dyno"
+            ]
+          }
+        }
+      }
     }
   ]
 }
