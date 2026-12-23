@@ -100,18 +100,19 @@ Better for loads you repeat, or when the same rows go to several orgs: record Id
 
 | Limit | Value |
 |-------|-------|
-| Batches per 24 hours | 10,000 |
-| Records per 24 hours | 10,000,000 |
+| Batches per 24 hours | 15,000, shared by Bulk API and Bulk API 2.0 |
+| Records per 24 hours | 150,000,000 |
 | Max file size | 100 MB |
 | Max concurrent jobs | 100 |
 
 ## Error Handling
 
 ```bash
-# Check job status
-sf data resume --job-id [job-id] --target-org myorg
+# Job still running: wait for it, on the machine that started it
+# (update, upsert and delete each have their own resume command)
+sf data import resume --job-id [job-id]
 
-# Get results
+# Job finished: write the successful and failed rows to CSV files
 sf data bulk results --job-id [job-id] --target-org myorg
 ```
 

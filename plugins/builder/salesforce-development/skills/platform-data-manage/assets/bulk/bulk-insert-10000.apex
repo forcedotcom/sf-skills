@@ -176,7 +176,10 @@ sf data import bulk \
   --sobject Account \
   --target-org myorg
 
-# Check job status
+# Wait for the job to finish
+sf data import resume --job-id 7500000000XXXXX
+
+# Then write the successful and failed rows to CSV files
 sf data bulk results \
   --job-id 7500000000XXXXX \
   --target-org myorg
