@@ -13,7 +13,8 @@
 # MYDOMAIN-dev-ed.develop.my.salesforce.com, sandbox
 # MYDOMAIN--SANDBOX.sandbox.my.salesforce.com.
 # The sf CLI is a node script, so the binary that connects is node. Any node
-# program in the sandbox can use this credential at the pinned host.
+# program, and curl while it is listed in binaries, can use this credential at
+# the pinned host.
 # sf org login access-token accepts only tokens shaped like 00D...! or a JWT.
 # Wrap the issued placeholder in a JWT-shaped alias before calling it:
 #   H=$(printf '{"alg":"none","typ":"JWT"}' | base64 -w0 | tr '+/' '-_' | tr -d '=')

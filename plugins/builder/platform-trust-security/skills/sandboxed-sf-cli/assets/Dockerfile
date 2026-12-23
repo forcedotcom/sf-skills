@@ -1,4 +1,3 @@
-
 # SPDX-License-Identifier: Apache-2.0
 
 # Sandbox image with the Salesforce CLI. node lands in /usr/local/bin, which

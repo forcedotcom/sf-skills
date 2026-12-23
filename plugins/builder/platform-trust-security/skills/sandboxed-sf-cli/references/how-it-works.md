@@ -7,7 +7,7 @@
 2. The sandbox receives `SF_ACCESS_TOKEN=openshell:resolve:env:s<handle>_SF_ACCESS_TOKEN`.
 3. `sf-login.sh` stores a JWT-shaped alias of that placeholder as sf's access token.
 4. Each sf request carries `Authorization: Bearer <alias>`. The proxy checks the binary
-   (`node`), host, port, path and method, then replaces the alias with the real token.
+   (`node` or `curl`), host, port, path and method, then replaces the alias with the real token.
 5. The same alias sent to any other host returns `403 credential_endpoint_mismatch`.
 
 sfdx-core's check (`lib/util/sfdc.js`, `matchesAccessToken`): the value matches
