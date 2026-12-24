@@ -1,0 +1,30 @@
+{
+  "name": "compute",
+  "version": "0.1.0",
+  "description": "Scaffold, deploy, observe, scale, and retrieve Salesforce Compute apps using the sf compute CLI. Covers generating a new Compute app from a template, deploying and promoting to an org, observing app status and runtime logs, scaling dyno capacity, and retrieving source metadata from an org.",
+  "author": {
+    "name": "Salesforce"
+  },
+  "license": "Apache-2.0",
+  "keywords": [
+    "compute app",
+    "sf compute",
+    "compute deploy",
+    "compute scale",
+    "compute observe",
+    "compute retrieve",
+    "custom app",
+    "python app",
+    "node app",
+    "offload apex",
+    "dyno scaling"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Salesforce Compute",
+    "shortDescription": "Scaffold, deploy, and manage Salesforce Compute apps",
+    "developerName": "Salesforce",
+    "category": "Developer Tools",
+    "websiteURL": "https://github.com/forcedotcom/sf-skills"
+  }
+}

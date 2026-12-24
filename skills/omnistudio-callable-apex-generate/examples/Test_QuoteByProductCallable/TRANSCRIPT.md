@@ -112,4 +112,4 @@ Create a callable Apex class that finds all Quotes on an Account that have at le
 
 ## Deployment Notes
 
-Copy the `.cls` files into your Salesforce project under `force-app/main/default/classes/` and add the corresponding `-meta.xml` files with `apiVersion` 59.0 or higher (for `WITH USER_MODE`). If your org uses an older API, remove `WITH USER_MODE` from the SOQL query.
+Copy the `.cls` files into your Salesforce project under `force-app/main/default/classes/` and add the corresponding `-meta.xml` files with `apiVersion` 59.0 or higher (required for `WITH USER_MODE`). Do not remove `WITH USER_MODE` to target an older API: `with sharing` enforces record sharing only, not object or field permissions. If you must target an API version below 59.0, replace `WITH USER_MODE` with `WITH SECURITY_ENFORCED` and add explicit checks before the query (`Schema.sObjectType.Quote.isAccessible()`, plus `isAccessible()` on each queried field of Quote, QuoteLineItem and Product2), returning an `ACCESS_DENIED` error when a check fails. Never ship the query without equivalent CRUD/FLS enforcement.

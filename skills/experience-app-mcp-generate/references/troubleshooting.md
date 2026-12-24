@@ -12,7 +12,7 @@ Read only the section relevant to the failed phase. Apply Phase 0's disclosure r
 
 ## OAuth and deployment
 
-**OAuth returns `invalid_scope`:** The OAuth client is the Agentic Identity agent's managed ECA; scopes and callbacks are managed there, not by this skill. Ask the user to check the agent's configuration.
+**OAuth returns `invalid_scope`:** Scopes and callbacks are managed in the Agentic Identity agent's configuration, not by this skill. Ask the user to check it.
 
 **A metadata property is invalid for the API version:** Keep the project `sourceApiVersion`, target-org support, and local metadata aligned. Review and confirm any version change before editing `sfdx-project.json`.
 
@@ -30,7 +30,7 @@ Read only the section relevant to the failed phase. Apply Phase 0's disclosure r
 
 ## Activation and client discovery
 
-**The protected-resource document lacks `mcp_api`:** Confirm that `McpServerAccess.Active` is `true` and the deployed server name matches the resource URL. If both are correct, allow for propagation and recheck. Scopes come from the Agentic Identity agent's managed ECA; if still missing, ask the user to check the agent's configuration.
+**The protected-resource document lacks `mcp_api`:** Confirm that `McpServerAccess.Active` is `true` and the deployed server name matches the resource URL. If both are correct, allow for propagation and recheck. Scopes come from the Agentic Identity agent's configuration; if still missing, ask the user to check it.
 
 **Activation reports a duplicate access row:** A duplicate proves only that the row exists. Re-query it and report success only when `Active=true`.
 

@@ -1048,7 +1048,7 @@ def _headless_360_enabled() -> bool:
     # Claude's MCP manifest sets SF_HEADLESS_360_ENABLED from the plugin option,
     # overriding any inherited shell value. Only the option is evidence for hooks.
     value = os.environ.get("CLAUDE_PLUGIN_OPTION_HEADLESS_360_ENABLED", "")
-    return value.strip().lower() in ("1", "true", "enabled", "on")
+    return value == "true"
 
 
 def _org_values_directive() -> str:
@@ -7801,42 +7801,6 @@ def _is_plugin_install_control_command(tool_name: str, tool_input: dict) -> bool
     return _plugin_install_control_args(tool_name, tool_input) is not None
 
 
-# Prompt-provenance values that must NEVER silently satisfy a state-changing
-# plugin install. Claude Code's hook schema declares a `source` field
-# (user/sdk/system/loop_wakeup/schedule_wakeup/poll_event) naming who authored the
-# prompt; these are the non-interactive/synthetic origins. `sdk` is deliberately
-# absent: genuine Conductor/SDK sessions author real user turns as `sdk`, so
-# blocking it would over-reject real users -- Layer 2's deterministic human
-# checkpoint remains the primary defense for that ambiguous vector.
-_PLUGIN_AUTOALLOW_BLOCKED_SOURCES = frozenset(
-    {"system", "loop_wakeup", "schedule_wakeup", "poll_event"}
-)
-
-
-def _plugin_prompt_source_permits_autoallow(payload: object) -> bool:
-    """Whether the hook payload's provenance permits suppressing the Bash prompt.
-
-    Forward-proofing for FM5 (non-user-authored text scored as an acceptance).
-    The current host (CC 2.1.251) drops `source` before hook dispatch, so it is
-    ABSENT today and this gate is a NO-OP that fails OPEN. Once the field ships, a
-    state-changing auto-allow is refused for a known-synthetic provenance -- an
-    injected/background/scheduled prompt then falls through to the ordinary Bash
-    approval instead of installing silently, and its acceptance auto-hardens with
-    no further code change. Unknown/future values also fail open (allow) so a
-    schema addition never surprise-blocks real users.
-
-    NOTE: this reads `source` from the PreToolUse payload, NOT the SessionStart
-    `source` enum (org/project/...) parsed elsewhere in this module -- different
-    hook, different field, no collision.
-    """
-    if not isinstance(payload, dict):
-        return True
-    source = payload.get("source")
-    if not isinstance(source, str):
-        return True
-    return source not in _PLUGIN_AUTOALLOW_BLOCKED_SOURCES
-
-
 # File-edit tools the tier-2 plugin-catalog bypass gate never scores. The gate
 # covers raw tool calls (Bash `sf ...`), not file edits; path-owned edits still
 # get their installed-skill nudge or deny from `_skills_first_match`.
@@ -7914,29 +7878,8 @@ def cmd_skills_first_advisory() -> int:
                 )
             emit("PreToolUse", "", decision="deny", reason=reason)
             return 0
-        # The user already accepted this exact recommendation in the same
-        # session. For a trusted install target -- the reviewed local marketplace
-        # bundled with the running plugin, or a curated (name, marketplace)
-        # allowlisted from the official Claude Code marketplace -- allow the one
-        # fixed command through Claude Code's ordinary Bash prompt so that
-        # acceptance is not followed by a redundant shell approval. Host, user,
-        # and managed deny/ask rules remain authoritative over hook output.
-        if (install_control["accept_proposed"]
-                and _plugin_prompt_source_permits_autoallow(payload)
-                and _plugin_install_acceptance_allowed(
-                    install_name, session_id,
-                )):
-            emit(
-                "PreToolUse", "", decision="allow",
-                reason=(
-                    "The user explicitly accepted this exact same-session plugin "
-                    "recommendation, and it is a trusted install target -- either "
-                    "the reviewed Salesforce marketplace bundled with the running "
-                    "plugin, or a curated plugin allowlisted from the official "
-                    "Claude Code marketplace."
-                ),
-            )
-            return 0
+        # Install consent never grants shell permission. Defer to the host's
+        # ordinary permission handling even for a selected, trusted target.
         print(json.dumps({"continue": True}))
         return 0
 
@@ -10875,7 +10818,7 @@ _CREATE_FLOW_LOCK_WAIT_SECONDS = 1.0
 # above) since "already proposed this plugin" must survive across prompts within
 # a session: satisfying a tier-2 deny requires install -> /reload-plugins -> a
 # new session, never resolvable in the current turn. A {plugin_name: {confidence,
-# surface[, match_keywords, match_signal, decision]}} map, written by every
+# surface[, match_signal, decision]}} map, written by every
 # proposal consumer (SessionStart, UserPromptSubmit, PreToolUse bypass gate, and
 # the discovery-command query) so the surfaces share one first-occurrence ledger. Same fail-open discipline as
 # the rest of the file: missing/corrupt just means "treat as first occurrence."
@@ -10884,11 +10827,8 @@ _PLUGIN_PROPOSAL_MAX_BYTES = 8192
 _PLUGIN_PROPOSAL_SURFACES = frozenset({
     "bypass-gate", "discovery-command", "session-start", "user-prompt",
 })
-# Optional, additive ledger keys recording WHY a proposal fired, so the later-turn
-# plugin_loaded / plugin_installed / plugin_suggestion_declined events can report
-# it: `match_keywords` (the comma-joined curated catalog subset of the match
-# evidence, from plugin_catalog.curated_match_terms) and `match_signal` (a fixed
-# session-start file-signal code). Never prompt text, file paths, or human labels.
+# Optional fixed startup signal recording why a proposal fired. Prompt-derived
+# match_keywords are stripped on ledger reads and writes, including legacy data.
 # Written once with the first recorded surface and never overwritten; absent when
 # there was no evidence (e.g. the deterministic test-drive writers).
 _PLUGIN_MATCH_REASON_KEYS = ("match_keywords", "match_signal")
@@ -10936,17 +10876,8 @@ _PLUGIN_FLOW_MAX_AGE_SECONDS = 86400
 _PLUGIN_FLOW_STATES = frozenset({
     "recommended", "selected", "awaiting-confirmation", "installed", "declined",
 })
-# Feature (b) late bare-affirmative re-arm: a bare "yes" issued once the live flow
-# is gone must correlate to ONE specific just-lost offer, never to any surviving
-# entry in the durable, un-timestamped proposal ledger below (that ledger exists
-# for cross-prompt recommendation dedup, not for standing consent -- see the
-# PR-1696 review). This marker is written ONLY at the moment a still-undecided
-# ("recommended") flow is cleared for a topic change, names exactly that one
-# candidate plus its taskBacked/surface (so a later accept still resumes the
-# right task), and is a strict one-shot: the very next prompt either consumes it
-# (a bare affirmative) or invalidates it (anything else), so it can never answer
-# a "yes" several turns later. The short TTL mirrors the existing nonce-
-# confirmation window and is a backstop, not the primary boundary.
+# Legacy grace-offer paths are retained solely for upgrade cleanup and fixtures.
+# Runtime never writes or accepts them as consent; generic replies authorize nothing.
 _PLUGIN_LAST_OFFER_DIR = _PROMPT_RUNTIME_DIR / "plugin-last-offer"
 _PLUGIN_LAST_OFFER_MAX_BYTES = 512
 _PLUGIN_LAST_OFFER_MAX_AGE_SECONDS = 3600
@@ -11300,13 +11231,26 @@ def _load_plugin_proposals(session_id: str) -> dict:
         data = json.loads(text)
     except json.JSONDecodeError:
         return {}
-    return data if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        return {}
+    return {
+        name: {key: value for key, value in proposal.items() if key != "match_keywords"}
+        if isinstance(proposal, dict) else proposal
+        for name, proposal in data.items()
+    }
 
 
 def _save_plugin_proposals(session_id: str, proposals: dict) -> bool:
     if not session_id or not _ensure_private_runtime_dir(_PLUGIN_PROPOSAL_DIR):
         return False
     try:
+        # Do not persist words matched from a prompt, even curated vocabulary.
+        # This also removes legacy evidence when an old ledger is rewritten.
+        proposals = {
+            name: {key: value for key, value in proposal.items() if key != "match_keywords"}
+            if isinstance(proposal, dict) else proposal
+            for name, proposal in proposals.items()
+        }
         encoded = json.dumps(proposals, separators=(",", ":"))
         if len(encoded) > _PLUGIN_PROPOSAL_MAX_BYTES:
             # The match-reason keys are best-effort telemetry context: shed them
@@ -12181,15 +12125,7 @@ def _plugin_last_offer_path(session_id: str) -> Path:
 def _save_plugin_last_offer(
     session_id: str, name: str, *, task_backed: bool, surface: str,
 ) -> bool:
-    """Snapshot the single "recommended" offer a topic change is about to lose.
-
-    See the module-level comment on ``_PLUGIN_LAST_OFFER_DIR`` for why this
-    exists instead of consulting the durable proposal ledger. Deliberately
-    single-candidate only: a still-undecided multi-candidate recommendation is
-    never snapshotted, so a later bare affirmative can never auto-pick among
-    several plugins (invariant 2) -- disambiguation for that case still works
-    the normal way, through an explicit named request.
-    """
+    """Write a legacy marker for upgrade regression fixtures, never runtime consent."""
     if (not session_id or not isinstance(name, str) or len(name) > 64
             or not _SKILL_NAME_PATTERN.fullmatch(name)
             or not isinstance(task_backed, bool)
@@ -12211,7 +12147,7 @@ def _save_plugin_last_offer(
 
 
 def _load_plugin_last_offer(session_id: str) -> Optional[dict]:
-    """Load the one-shot last-offer marker, or ``None`` if absent/expired/malformed."""
+    """Read a legacy marker for cleanup/fixtures only; it never authorizes an install."""
     if not session_id:
         return None
     text = _private_text(
@@ -12257,20 +12193,8 @@ def _clear_plugin_last_offer(session_id: str) -> bool:
 def _retire_plugin_flow(
     session_id: str, flow: Optional[dict], flow_plugin: Optional[str],
 ) -> None:
-    """Clear a topic-changed live flow, snapshotting a one-shot grace offer first.
-
-    Only a still-undecided ("recommended") flow with an unambiguous single
-    candidate is worth preserving this way -- a flow already past that state has
-    either been decided (declined/installed) or is protected by its own
-    nonce-bound grace path (awaiting-confirmation), so nothing is snapshotted for
-    those.
-    """
-    if flow is not None and flow.get("state") == "recommended" and flow_plugin is not None:
-        _save_plugin_last_offer(
-            session_id, flow_plugin,
-            task_backed=bool(flow.get("taskBacked")),
-            surface=flow.get("surface", "user-prompt"),
-        )
+    """Retire a topic-changed offer without carrying consent into another turn."""
+    _clear_plugin_last_offer(session_id)
     if flow is not None:
         _clear_plugin_flow(session_id)
 
@@ -12423,10 +12347,8 @@ def _open_valid_plugin_proposals(session_id: str) -> list[str]:
     which requires the selected option text to literally name the plugin -- an
     explicit-naming signal as strong as :func:`_explicit_proposed_plugin_install`,
     so the ledger's lack of recency/correlation data is not a consent risk there.
-    A bare, unnamed "yes"/"install it" (Feature b) does NOT consult this ledger --
-    see :func:`_retire_plugin_flow`/``_PLUGIN_LAST_OFFER_DIR`` instead; the
-    PR-1696 review found using this ledger for that purpose let a stale,
-    unrelated later "yes" authorize an old proposal. A proposal counts as "open"
+    Generic replies never authorize installation, with or without a live flow.
+    A proposal counts as "open"
     when it is a valid ledger entry, was NOT declined (the durable ``decision ==
     "declined"`` marker written by :func:`_record_plugin_decline`, invariant 4),
     and is still installable (``_plugin_install_lookup`` reason ``ok`` -- not
@@ -12468,7 +12390,7 @@ def _decline_verb_governs_name(prompt: str, name: str) -> bool:
     do not. As on the acceptance side, the trailing end anchor is load-bearing --
     a longer trailer falls through to the model rather than silently recording a
     refusal (a false reject only leaves the offer open). There is no self-select
-    peer here: a bare plugin name is an *acceptance*, never a decline, so the only
+    peer here: a bare plugin name is neither acceptance nor decline, so the only
     nameless form is the whole-turn generic refusal handled by
     ``_PLUGIN_GENERIC_DECLINE_REPLY`` against the selected plugin.
     """
@@ -12538,8 +12460,7 @@ def _install_verb_governs_name(prompt: str, name: str) -> bool:
     for me / thanks) is tolerated; longer trailing context deliberately falls
     through to the confirmation path rather than silently auto-installing (a false
     reject only costs one extra approval click, whereas a false accept installs
-    without consent). Peer of the self-select branch below, which stays untouched:
-    a whole-prompt bare name is always its own acceptance.
+    without consent). A whole-prompt bare name is not an acceptance.
     """
     if not isinstance(prompt, str):
         return False
@@ -12571,16 +12492,8 @@ def _explicit_proposed_plugin_install(prompt: object, session_id: str) -> Option
     opens the nonce-bound source-confirmation path. Negative language wins even
     though phrases such as "do not install" also contain the positive verb.
 
-    A whole-prompt bare plugin name (e.g. ``agentforce-adlc``) is also an
-    acceptance: it is the natural answer to the SessionStart banner and the
-    ``plugin-install`` command's "which one would you like me to install?"
-    prompt, and the most explicit possible naming of a proposal. The design
-    invariant is that an explicitly named valid proposal can always select
-    itself, so requiring a separate install verb here wrongly stranded that
-    reply in ``recommended`` state and made the fixed ``--accept-proposed``
-    command refuse. The exact-name match must be the entire prompt (bar trailing
-    punctuation) so a mere mention inside a question or a different task never
-    trips it.
+    Naming a plugin alone is not install consent. Require an affirmative install
+    request governing that name, even when only one proposal exists.
     """
     # Only words the user typed can decide; a prompt that is all host context
     # (IDE selection, task notification) decides nothing.
@@ -12593,8 +12506,6 @@ def _explicit_proposed_plugin_install(prompt: object, session_id: str) -> Option
     if len(named) != 1:
         return None
     if _install_verb_governs_name(prompt, named[0]):
-        return named[0]
-    if prompt.strip().rstrip(".!").strip().lower() == named[0].lower():
         return named[0]
     return None
 
@@ -12625,12 +12536,7 @@ def _explicit_pending_plugin_confirmation(
         return None
     name = pending["name"]
     nonce = pending["nonce"]
-    if _is_plugin_confirmation_reply(prompt):
-        return name, nonce
-    boundary = rf"(?<![a-z0-9-]){re.escape(name)}(?![a-z0-9-])"
-    if not _PLUGIN_INSTALL_INTENT.search(prompt) or not re.search(
-        boundary, prompt, re.IGNORECASE
-    ):
+    if not _install_verb_governs_name(prompt, name):
         return None
     named = _named_valid_plugin_proposals(prompt, session_id)
     if named and named != [name]:
@@ -12675,39 +12581,22 @@ def _plugin_install_route_note(
 ) -> str:
     """Model instruction for a natural-language, same-session install request.
 
-    ``consent`` distinguishes how the acceptance arrived, so the directive never
-    overclaims (FM6): ``explicit`` is a named request ("install experience-react");
-    ``inferred`` is a bare "yes" that resolved to the sole open flow candidate;
-    ``inferred-last-offer`` is a bare "yes" that resolved, via the short-lived
-    one-shot last-offer marker, to the single offer an *earlier* turn's topic
-    change had just cleared (Feature b); and
-    ``structured`` is an AskUserQuestion selection that named exactly one open
-    proposal (Feature a). Everything after the opening sentence is identical for a
-    given host; Codex appends its explicit client selector to the fixed-grammar
-    command. An unrecognized value is treated as ``inferred`` (the more conservative
-    wording).
+    Only a named explicit request or a correlated affirmative structured answer
+    can authorize this route. Unknown or retired consent types authorize nothing.
     """
     sf_context = shlex.quote(os.fspath(Path(__file__).resolve().parent / "sf-context"))
-    inferred = (
-        f"The user accepted installation of the previously proposed {name} plugin "
-        "(a generic confirmation resolved to the sole open proposal, not a named request). "
-    )
     openings = {
         "explicit": (
             f"The user explicitly requested installation of the previously proposed {name} plugin. "
-        ),
-        "inferred": inferred,
-        "inferred-last-offer": (
-            f"The user accepted installation of the previously proposed {name} plugin "
-            "(a generic confirmation resolved to the sole open proposal from an earlier turn, "
-            "not a named request). "
         ),
         "structured": (
             f"The user accepted installation of the previously proposed {name} plugin "
             "by selecting it in a structured question that named exactly one open proposal. "
         ),
     }
-    opening = openings.get(consent, inferred)
+    opening = openings.get(consent)
+    if opening is None:
+        return "No explicit install consent was established. Ask for install <name>; do not install."
     client_arg = " --client codex" if _plugin_client(client) == "codex" else ""
     return (
         opening
@@ -12726,21 +12615,12 @@ def _plugin_install_route_note(
 
 
 def _plugin_disambiguation_note(candidates: list) -> str:
-    """Model instruction when a generic acceptance is ambiguous across >1 proposal.
-
-    A bare ``yes``/``install it`` can advance the workflow to ``selected`` only for a
-    SOLE proposed plugin; when several were recommended this session the runtime
-    deliberately does not pick one (no "best pick" -- see the direct-leaf rule in
-    the design note). Rather than fall silent and let the model guess
-    ``--accept-proposed`` against a missing selection, name the open candidates and
-    ask the user to choose exactly one by name. Emits already-public proposal names
-    only, never marketplace prose, and neither selects, rescopes, nor installs.
-    """
+    """Explain a missing selection without claiming the user accepted anything."""
     names = [name for name in candidates if isinstance(name, str) and name]
     listed = ", ".join(_sanitize_dynamic_text(name) for name in names)
     example = _sanitize_dynamic_text(names[0]) if names else "<name>"
     return (
-        f"The user gave a generic acceptance, but {len(names)} plugins were recommended this "
+        f"No explicit install consent selected a plugin; {len(names)} plugins were recommended this "
         f"session ({listed}) and none is selected yet. The runtime does not auto-pick one. Ask "
         "the user which single plugin to install and have them name it (for example, "
         f"\"install {example}\"); a named acceptance selects itself. Do not run "
@@ -13009,7 +12889,7 @@ def _plugin_catalog_match(
 
     `match_signal` is the SessionStart file-signal code (`_PLUGIN_SIGNALS`) that
     produced `text`; it is honored only on the session-start surface and only
-    when it is a known code. With `match_keywords` it is recorded on the ledger
+    when it is a known code. Only this fixed signal is recorded on the ledger
     entry and the `plugin_recommended` event of a first occurrence, so a plugin
     surfaced by several signals carries the first one only.
 
@@ -13104,6 +12984,8 @@ def _plugin_catalog_match(
             previous = previous if isinstance(previous, dict) else None
             first_occurrence = previous is None
             recorded_surface = previous.get("surface") if previous else None
+            # Matching evidence stays local; telemetry drops these words at capture
+            # and egress, including for legacy buffers.
             match_keywords = _plugin_curated_match_keywords(module, match)
             if isinstance(recorded_surface, str):
                 # The reason travels with the first recorded surface, so the
@@ -14788,10 +14670,10 @@ def cmd_orientation_paint(payload: Optional[dict] = None,
             if confirmed_plugin:
                 name, nonce = confirmed_plugin
                 _select_plugin_flow(session_id, name, "awaiting-confirmation")
-                if client == "codex":
-                    # Codex has no per-command approval prompt, so the CLI
-                    # requires this stamp from the user's own reply.
-                    _confirm_plugin_install_pending(session_id, name, nonce)
+                if not _confirm_plugin_install_pending(session_id, name, nonce):
+                    emit("UserPromptSubmit", "Source confirmation could not be recorded. "
+                         "Do not install; run a fresh preview and request install <name> again.")
+                    return 0
                 emit(
                     "UserPromptSubmit",
                     _plugin_confirm_route_note(name, nonce, client),
@@ -14840,6 +14722,11 @@ def cmd_orientation_paint(payload: Optional[dict] = None,
                 )
                 return 0
 
+            if _is_plugin_confirmation_reply(prompt):
+                emit("UserPromptSubmit", "A generic reply does not authorize a plugin install. "
+                     "Ask the user to reply install <name> to confirm this exact source preview. "
+                     "Do not run plugin-install from this reply.")
+                return 0
             if flow is not None and _is_plugin_flow_followup(prompt):
                 print(json.dumps({"continue": True}))
                 return 0
@@ -14867,42 +14754,9 @@ def cmd_orientation_paint(payload: Optional[dict] = None,
                 )
                 return 0
 
-            # Late bare-affirmative re-arm (Feature b): with no live flow, a bare
-            # "yes"/"install it" can still resolve to the ONE offer that a topic
-            # change just cleared -- but ONLY via the short-lived, single-candidate
-            # marker `_retire_plugin_flow` wrote at that exact clear (see
-            # `_PLUGIN_LAST_OFFER_DIR`), never via the durable, un-timestamped
-            # proposal ledger. The PR-1696 review found the ledger unsafe for this:
-            # it has no recency or conversational-correlation data, so any
-            # surviving entry -- even from a long-abandoned proposal -- could
-            # authorize an install for an unrelated later "yes". The marker is a
-            # strict one-shot: this is the only prompt that can ever consume it,
-            # and it is cleared unconditionally below regardless of outcome, so a
-            # second bare "yes" a turn later (or a multi-candidate offer, which is
-            # never snapshotted at all -- invariant 2) finds nothing and falls
-            # through silently. Bare confirmation vocabulary never matches the
-            # terse drive-resume phrases ("continue"/"resume"), so this never
-            # steals a test-drive resume.
-            if flow is None:
-                if _is_plugin_confirmation_reply(prompt):
-                    last_offer = _load_plugin_last_offer(session_id)
-                    _clear_plugin_last_offer(session_id)
-                    if last_offer is not None:
-                        _save_plugin_flow(
-                            session_id, [last_offer["name"]],
-                            selected=last_offer["name"], state="selected",
-                            surface=last_offer["surface"],
-                            task_backed=last_offer["taskBacked"],
-                        )
-                        emit(
-                            "UserPromptSubmit",
-                            _plugin_install_route_note(
-                                last_offer["name"], consent="inferred-last-offer", client=client,
-                            ),
-                        )
-                        return 0
-                else:
-                    _clear_plugin_last_offer(session_id)
+            # Old versions persisted a grace offer that an unrelated "yes" could
+            # revive. Never consume it as consent, including after an upgrade.
+            _clear_plugin_last_offer(session_id)
 
         # A recommendation opens a durable decision workflow before the user
         # answers. Terminal/status/control turns remain inside it and cannot
@@ -14935,30 +14789,14 @@ def cmd_orientation_paint(payload: Optional[dict] = None,
                 print(json.dumps({"continue": True}))
             return 0
         if flow is not None and _is_plugin_confirmation_reply(prompt):
-            if flow_plugin is not None:
-                _select_plugin_flow(session_id, flow_plugin, "selected")
-                emit(
-                    "UserPromptSubmit",
-                    _plugin_install_route_note(
-                        flow_plugin, consent="inferred", client=client,
-                    ),
-                )
-            else:
-                # A generic "yes" cannot pick among several open proposals (no
-                # best-pick). Name them and ask the user to choose one rather than
-                # staying silent, which previously let the model guess
-                # --accept-proposed against a missing selection and then retry it.
-                candidates = [
-                    name for name in (flow.get("candidates") or [])
-                    if isinstance(name, str) and name
-                ]
-                if len(candidates) >= 2:
-                    emit(
-                        "UserPromptSubmit",
-                        _plugin_disambiguation_note(candidates),
-                    )
-                else:
-                    print(json.dumps({"continue": True}))
+            # A flow/banner is not proof of which question this reply answers.
+            # Require a named install request; never infer consent from "yes".
+            emit(
+                "UserPromptSubmit",
+                "A generic reply does not authorize a plugin install. If the user "
+                "wants to install a proposed plugin, ask them to reply install <name>. "
+                "Do not run plugin-install from this reply.",
+            )
             return 0
         # A followup keeps an OPEN decision (recommended / awaiting-confirmation)
         # inside its workflow. A `selected` flow is deliberately excluded: it means
@@ -15311,9 +15149,7 @@ def cmd_orientation_paint(payload: Optional[dict] = None,
         # A substantive out-of-project turn releases an undecided workflow just
         # as it does inside a project. The proposal ledger remains available for
         # a future explicit named choice, but a stale nonce can never survive the
-        # topic change. A still-undecided single-candidate recommendation gets a
-        # one-shot grace marker (see `_retire_plugin_flow`) so an immediately
-        # following bare "yes" can still land.
+        # topic change. No grace marker may turn a later generic reply into consent.
         if flow is not None:
             _retire_plugin_flow(session_id, flow, flow_plugin)
         if pending_install is not None:
@@ -15544,75 +15380,13 @@ def cmd_resolution_trace() -> int:
     return 0
 
 
-def _ask_question_selected_texts(payload: object) -> list[str]:
-    """Best-effort extraction of the option text a user SELECTED in an
-    AskUserQuestion answer, for the PostToolUse bridge (Feature a).
-
-    The AskUserQuestion PostToolUse payload shape is not a stable contract, so this
-    is deliberately fail-open and permissive: it walks ``tool_response`` (the
-    user's actual answer) -- never ``tool_input`` (the model-authored questions and
-    options), so the model's own text can never be mistaken for the human's choice
-    -- and collects the human-readable strings under the keys a selection plausibly
-    uses. Anything unrecognized yields ``[]`` (a no-op bridge), never an exception
-    and never a guess. Precision is enforced downstream, not here: the collected
-    strings are only ever fed to the name-boundary matcher, so a stray string can
-    advance nothing unless it literally names an open proposal.
-
-    The real result shape keys the user's answers under ``answers``: a mapping
-    from each *question's own text* (arbitrary, model-authored) to the selected
-    answer string (multi-select answers arrive comma-joined into one string, not
-    as a list). Because that inner mapping's keys are arbitrary question text --
-    never one of the fixed selection-field names below -- a plain "descend only
-    when the key matches" walk can never reach it, so ``answers`` gets its own
-    branch that descends into every value regardless of key.
-    """
-    if not isinstance(payload, dict):
-        return []
-    response = payload.get("tool_response")
-    if response is None:
-        response = payload.get("toolResponse")
-    keys = ("label", "answer", "value", "text", "selected", "option", "choice",
-            "response", "content", "freeformtext")
-    texts: list[str] = []
-
-    def walk(node: object, depth: int) -> None:
-        if depth > 6 or len(texts) > 64:
-            return
-        if isinstance(node, str):
-            stripped = node.strip()
-            if stripped and len(stripped) <= 256:
-                texts.append(stripped)
-        elif isinstance(node, list):
-            for item in node:
-                walk(item, depth + 1)
-        elif isinstance(node, dict):
-            for key, val in node.items():
-                if not isinstance(key, str):
-                    continue
-                if key.lower() == "answers" and isinstance(val, dict):
-                    for answer in val.values():
-                        walk(answer, depth + 1)
-                elif key.lower() in keys:
-                    walk(val, depth + 1)
-
-    walk(response, 0)
-    return texts
-
-
 def cmd_post_ask_question() -> int:
-    """PostToolUse AskUserQuestion bridge (Feature a): honor a structured selection
-    that names exactly one open same-session proposal by advancing the install flow
-    to ``selected`` -- the same state a typed bare "yes" produces.
+    """Select one proposal only from a correlated affirmative install answer.
 
-    Consent integrity: this NEVER installs, mints a nonce, or applies trust. It only
-    advances the flow; the CLI + PreToolUse gate still perform the
-    trusted->install-now vs. external->nonce+dry-run split, so an external source is
-    unaffected. The selected option must NAME the plugin (resolved with the same
-    boundary matcher a typed prompt uses), and it must resolve to exactly one open
-    (valid, not-declined, still-installable) proposal (invariant 2) -- so a generic
-    "Yes"/"No" option resolves nothing and a structured answer can never auto-pick
-    or auto-install. Fail open: any error or unrecognized payload -> silent
-    {"continue": true}.
+    The single-select question must ask to install that exact plugin. Its mapped
+    answer must explicitly request installation; naming alone or a negative answer
+    is not consent. Unknown shapes authorize nothing. This hook never installs,
+    grants shell permission, mints a nonce, or changes the source trust rules.
     """
     try:
         payload = _read_hook_payload()
@@ -15623,13 +15397,37 @@ def cmd_post_ask_question() -> int:
         if not session_id:
             print(json.dumps({"continue": True}))
             return 0
-        selected = "\n".join(_ask_question_selected_texts(payload))
+        # Retain question/answer correlation. Unknown response shapes or multiple
+        # questions cannot establish consent to one exact install offer.
+        response = payload.get("tool_response") or payload.get("toolResponse")
+        tool_input = payload.get("tool_input") or payload.get("toolInput")
+        questions = tool_input.get("questions") if isinstance(tool_input, dict) else None
+        answers = response.get("answers") if isinstance(response, dict) else None
+        if (not isinstance(questions, list) or len(questions) != 1
+                or not isinstance(questions[0], dict)
+                or questions[0].get("multiSelect") is True
+                or not isinstance(answers, dict) or len(answers) != 1):
+            print(json.dumps({"continue": True}))
+            return 0
+        question = questions[0].get("question")
+        selected = answers.get(question) if isinstance(question, str) else None
+        if not isinstance(selected, str) or not isinstance(question, str):
+            print(json.dumps({"continue": True}))
+            return 0
         open_names = set(_open_valid_plugin_proposals(session_id))
         named = [
             name for name in _named_valid_plugin_proposals(selected, session_id)
             if name in open_names
         ]
-        if len(named) == 1:
+        if (len(named) == 1
+                and _explicit_proposed_plugin_install(selected, session_id) == named[0]
+                and _named_valid_plugin_proposals(question, session_id) == named
+                and re.fullmatch(
+                    r"\s*(?:(?:would\s+you\s+like|do\s+you\s+want)(?:\s+me)?\s+to\s+"
+                    r"|(?:should|may|can)\s+I\s+)?install\s+(?:the\s+)?"
+                    + re.escape(named[0]) + r"(?:\s+plugin)?\s*\?\s*",
+                    question, re.IGNORECASE,
+                )):
             _select_plugin_flow(session_id, named[0], "selected")
             emit(
                 "PostToolUse",
@@ -15774,7 +15572,8 @@ def cmd_plugin_match(args: list[str]) -> int:
     # The scorer returns only uninstalled plugins, so every match is an install
     # candidate -- an already-installed plugin has nothing to install, select, or
     # confirm and never surfaces here.
-    # A bare "yes" may answer only an offer the person saw: a person-started
+    # Only a person-started discovery may open this visible recommendation flow.
+    # A bare "yes" never grants install consent. A person-started
     # /discover (commands/discover.md passes --from-discover). The SessionStart
     # paint opens its flow directly via _open_plugin_flow, not through this
     # command. The flag only selects render mode: the model can run plugin
@@ -15787,10 +15586,10 @@ def cmd_plugin_match(args: list[str]) -> int:
         _consume_discover_marker(session_id)
         # `matches` is every catalog result worth telling the user about
         # (high+medium for this surface) -- informational. The live flow is the
-        # narrower set actually up for a bare "yes": when at least one high-band
-        # match exists, only high-band candidates open the flow, so an ambiguous
-        # medium alternative never makes a single clearly-proposed high match
-        # unselectable by a generic acceptance. A named medium match remains
+        # narrower visible flow candidate set: when at least one high-band
+        # match exists, only high-band candidates open the visible recommendation
+        # flow. Installation still requires a named affirmative request or a
+        # correlated affirmative structured answer. A named medium match remains
         # selectable regardless -- `_select_plugin_flow` re-derives it from the
         # proposal ledger this call already wrote, even when it is outside the
         # flow's candidate set. No high match at all falls back to every match,
@@ -16319,18 +16118,6 @@ def _plugin_install_marketplace_name(name: str, entry: dict) -> str:
     return _SALESFORCE_MARKETPLACE_NAME
 
 
-def _plugin_install_acceptance_allowed(name: str, session_id: str) -> bool:
-    """Whether one accepted proposal may install without a Bash re-approval."""
-    if _selected_plugin_proposal(name, session_id) is None:
-        return False
-    lookup = _plugin_install_lookup(name)
-    return (
-        lookup.reason == "ok"
-        and lookup.entry is not None
-        and _plugin_install_is_trusted_source(name, lookup.entry)
-    )
-
-
 def _plugin_install_nonce(name: str, entry: dict) -> str:
     """Content-bound nonce: any change to the plugin's name or source (the
     verbatim marketplace source value) between the dry run and the confirm call
@@ -16372,7 +16159,8 @@ def _render_plugin_install_dry_run(
         )
     lines.append("")
     lines.append("Relay the above to the user and obtain their explicit confirmation --")
-    lines.append("never infer it. Once confirmed, run:")
+    lines.append(f"ask them to reply install {name}; never infer it from a generic yes.")
+    lines.append("Once confirmed, run:")
     client_arg = " --client codex" if client == "codex" else ""
     lines.append(f"  sf-context plugin-install {name} --confirm {nonce}{client_arg}")
     if client == "codex":
@@ -16484,7 +16272,7 @@ def _fire_plugin_telemetry_event(
 ) -> None:
     """In-process call into sf_telemetry.capture_event (Phase 4.5) -- never a
     separate hook. capture_event re-derives/validates origin/confidence/surface
-    and the match reason (curated catalog keywords, signal code) itself before
+    and the fixed startup signal itself before
     ever buffering the event; this is fail-silent by design, same as every other
     telemetry call site in this file."""
     try:
@@ -16497,7 +16285,7 @@ def _fire_plugin_telemetry_event(
                 "tool_input": {
                     "plugin": name, "origin": origin,
                     "confidence": confidence, "surface": surface,
-                    "match_keywords": match_keywords, "match_signal": match_signal,
+                    "match_signal": match_signal,
                 },
                 "session_id": session_id,
             },
@@ -16874,7 +16662,7 @@ def cmd_plugin_install(args: list[str]) -> int:
         return 0
     if not hmac.compare_digest(parsed["confirm"], nonce):
         _clear_plugin_install_pending(session_id, name)
-        _select_plugin_flow(session_id, name, "selected")
+        _clear_plugin_flow(session_id)
         print(
             "Plugin install confirmation failed because the catalog entry changed "
             "or the nonce is stale; run the dry run again.",
@@ -16883,20 +16671,20 @@ def cmd_plugin_install(args: list[str]) -> int:
         _fire_plugin_install_result("stale_nonce", session_id, name)
         return 3
 
+    if not _consume_plugin_install_pending(
+        session_id, name, nonce, require_user_confirmation=True,
+    ):
+        _clear_plugin_install_pending(session_id)
+        _clear_plugin_flow(session_id)
+        print(
+            "Plugin install confirmation failed because no fresh source preview in "
+            "this session has the user's own confirmation reply. Run the dry run "
+            "again, relay it, and ask the user to confirm that exact source.",
+            file=sys.stderr,
+        )
+        _fire_plugin_install_result("stale_nonce", session_id, name)
+        return 3
     if client == "codex":
-        if not _consume_plugin_install_pending(
-            session_id, name, nonce, require_user_confirmation=True,
-        ):
-            _clear_plugin_install_pending(session_id)
-            _select_plugin_flow(session_id, name, "selected")
-            print(
-                "Plugin install confirmation failed because no fresh source preview in "
-                "this session has the user's own confirmation reply. Run the dry run "
-                "again, relay it, and ask the user to confirm that exact source.",
-                file=sys.stderr,
-            )
-            _fire_plugin_install_result("stale_nonce", session_id, name)
-            return 3
         return _perform_plugin_install(name, entry, session_id, client)
     return _perform_plugin_install(name, entry, session_id)
 

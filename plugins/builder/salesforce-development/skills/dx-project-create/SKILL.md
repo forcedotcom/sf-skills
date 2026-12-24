@@ -15,7 +15,11 @@ metadata:
     - tool: ["sf"]
       semver: ">=2.0.0"
 allowed-tools:
-  - Bash
+  - Bash(sf template generate project:*)
+  - Bash(sf org login web:*)
+  - Bash(sf config set target-org:*)
+  - Bash(sf project deploy preview:*)
+  - Bash(sf org enable tracking:*)
   - Read
 ---
 

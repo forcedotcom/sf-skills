@@ -7,6 +7,23 @@ and this plugin adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [2.11.0] — 2026-12-14
+
+### Added
+
+- **Compute is now a recommended companion plugin.** Plugin recommendations can suggest the `compute` plugin, and `/salesforce-development:plugin-install` can install it, when you scaffold, deploy, invoke, observe, scale, retrieve, or tear down Salesforce Compute apps.
+
+### Fixed
+
+- Plugin installs require a named affirmative request or a matching affirmative structured answer; generic replies, negative answers, and stale offers never authorize installation. Source-preview confirmation is single-use on both hosts, and failed confirmation cannot grant consent.
+- Removed automatic install approval and narrowed shell grants in locally owned commands and skills. Normal host permissions apply to installs; imported skill permissions are unchanged.
+- Removed matched prompt words from telemetry and local proposal storage; legacy buffered matched words are no longer sent. Recommendation/install counts and fixed startup signals remain.
+
+### Changed
+
+- Headless 360 opt-in is now a boolean, off by default. Claude users with legacy string settings must explicitly re-enable it after upgrading; those values otherwise stay off. Codex saved preferences and legacy environment overrides remain supported.
+- Updated skills: `platform-data-manage`, `platform-permission-set-generate`.
+
 ## [2.10.0] — 2026-12-04
 
 ### Changed

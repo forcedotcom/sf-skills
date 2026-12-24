@@ -13,6 +13,8 @@ Convert extracted Einstein Bot behavior into a high-quality Agent Spec that `/ag
 - **Fallback dialogs** -> **Boundary handling and recovery behavior**
 - **Transfer/system handoff** -> **Built-in `@utils.escalate`** (escalation policy; never a new/standalone action)
 - **End chat** -> **Built-in `@utils.end_session`** (conversation close; never a new/standalone action)
+- **Menu redirections (including nested menus)** -> **Subagents that each handle one or more complete selection paths** (Flattened menu structure, recommended) or **menu-by-menu guided choice** (User selection per menu). The user picks one per bot; see [Menu Hierarchy Strategy Decision](handoff-output-format.md#menu-hierarchy-strategy-decision-required-when-menus-exist).
+- **Dialog messages, link cards and options** -> **The subagent's reply, in the bot's order and with the bot's text** (see Dialog Reply Order Mapping Rule)
 
 ## Escalation Mapping Rule
 
@@ -66,6 +68,16 @@ Apply this rule to every action input whose `input_source` is `context`, `litera
 
 Keep every condition that the bot checks on these variables before the call, as a deterministic condition (`available when` or `if`).
 
+## Dialog Reply Order Mapping Rule
+
+Apply this rule to every dialog that shows the customer messages, links or options, with either menu hierarchy strategy. The agent says what the bot says, in the bot's order:
+
+1. Keep the dialog's user-facing steps in their order in the bot: each `Message` with its text, each link card (`RichMessage`, see step 9 under Exhaustive bot-step handling) and each set of options. For example: "Thank you." → the FAQ page message → the FAQ link with its label → the question that introduces the options → the options.
+2. Use the bot's message texts as they are. Do not reword, merge or drop them, including short messages such as "Thank you.".
+3. Show the options in the bot's order, as an option list, so they show as buttons where the channel supports them (see the Start-of-Run Disclaimer limit on option count).
+4. When a message or link uses an action output (for example a URL that a flow builds), call the action before the reply, and show the value in its place in the reply.
+5. Steps that the bot shows only under a condition keep that condition.
+
 ## Dialog Functionality Extraction Rules
 
 Capture the functional behavior of each bot dialog before action optimization.
@@ -112,7 +124,10 @@ When generating `step_functionality`, handle all supported Einstein Bot step fam
 8. **RecordLookup**
    - Capture queried object/entity, filter criteria, and output variable/list assignment.
 9. **RichMessage**
-   - Not supported: do not convert it, and record each skipped step (dialog + step) in open questions so it appears in the run report.
+   - Agent Script has no link card or other rich message, so the card itself is not converted.
+   - **Link card** (its `messageDefinitionMappings` give a link label and a URL): convert it to the label and the URL as text, `<label>: <URL>`, at the same position in the dialog's reply. Capture the label and the URL source (a fixed value, or the variable that an action output writes).
+   - **Any other card** (for example `_Attachments`): do not convert it.
+   - Record each RichMessage step (dialog + step) in open questions so it appears in the run report: for a link card, that the card layout is shown as a text link; for any other card, that it is not converted.
 10. **GoalStep**
     - Not supported and not needed in the agent: do not convert it, and record each skipped step (dialog + step) in open questions so it appears in the run report.
 

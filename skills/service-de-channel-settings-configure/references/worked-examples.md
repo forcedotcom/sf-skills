@@ -67,7 +67,7 @@ sf data update record --sobject MsgChannelLanguageKeyword --record-id <3Or...> \
 
 (Live keyword shape confirmed on sdb6c: e.g. Facebook channel `0MjSG0000000Beb0AE` carries `OptInKeywords=yes,sure` — multiple opt-in keywords as a comma-separated string.)
 
-**Stage 5 (verify)**: re-read channel + keyword record; `OptInPrompt` non-null on the channel and `OptInKeywords`+`OptOutKeywords`+`OptOutConfirmation` non-null on the keyword record → activation-ready.
+**Stage 5 (verify)**: re-read channel + keyword record; `ConsentType=ExplicitOptIn` and `OptInPrompt` equal to the prompt the user gave, and `OptInKeywords`, `OptOutKeywords` and `OptOutConfirmation` on the keyword record equal to the values written → activation-ready. Any difference → `verify-failed` with the mismatched fields.
 
 **Stage 5 (report)**:
 ```json
@@ -105,7 +105,7 @@ OptOutKeywords=stop,unsubscribe OptOutConfirmation='You have been unsubscribed.'
 
 (Live example on sdb6c: keyword record `3OrSG00000002rR0AQ` has both `OptInKeywords=yes` and `DoubleOptInKeywords=yes`, confirming DoubleOptIn uses both keyword fields.)
 
-**Stage 5 (verify)** confirms `OptInPrompt` + `DoubleOptInPrompt` non-null on the channel and `OptInKeywords` + `DoubleOptInKeywords` + opt-out fields non-null on the keyword record.
+**Stage 5 (verify)** confirms `ConsentType=DoubleOptIn`, `IsRequireDoubleOptIn=true`, and `OptInPrompt` + `DoubleOptInPrompt` equal to the values written on the channel, and `OptInKeywords` + `DoubleOptInKeywords` + the opt-out fields equal to the values written on the keyword record.
 
 ---
 

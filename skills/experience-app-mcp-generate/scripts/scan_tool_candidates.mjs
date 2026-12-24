@@ -38,6 +38,8 @@ function* walk(dir) {
   for (const e of entries) {
     const full = path.join(dir, e.name);
     if (e.isDirectory()) {
+      // UI-bundle projects ship npm trees and build output; Apex/Flow source never lives there.
+      if (["node_modules", "dist", "build"].includes(e.name) || e.name.startsWith(".")) continue;
       yield* walk(full);
     } else if (e.isFile()) {
       yield full;

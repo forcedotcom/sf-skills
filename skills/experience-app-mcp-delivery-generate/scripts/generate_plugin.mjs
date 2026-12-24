@@ -10,7 +10,8 @@ const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A
 const SKIP = new Set([".git", "node_modules", ".DS_Store", "__pycache__"]);
 function need(condition, message) { if (!condition) throw new Error(message); }
 function text(value, name) { need(typeof value === "string" && value.trim(), `${name} must be a non-empty string`); return value.trim(); }
-function readJson(file) { return JSON.parse(fs.readFileSync(file, "utf8")); }
+// Config arrives on stdin so callers never create (and then delete) a temporary file.
+function readStdinJson() { return JSON.parse(fs.readFileSync(0, "utf8")); }
 function shellQuote(value) { return "'" + value.replaceAll("'", "'\\''") + "'"; }
 function within(parent, child) { const rel = path.relative(parent, child); return rel === "" || (!rel.startsWith(`..${path.sep}`) && rel !== ".." && !path.isAbsolute(rel)); }
 
@@ -58,8 +59,9 @@ function skillFiles(input, destination) {
 
 function main() {
   const args = process.argv.slice(2);
-  need(args.length === 1 || (args.length === 2 && args[1] === "--write"), "Usage: generate_plugin.mjs <CONFIG_JSON> [--write]");
-  const config = readJson(args[0]);
+  need(args.length === 0 || (args.length === 1 && args[0] === "--write"), "Usage: generate_plugin.mjs [--write] < CONFIG_JSON");
+  const write = args[0] === "--write";
+  const config = readStdinJson();
   const name = text(config.name, "name");
   need(KEBAB.test(name) && name.length <= 64, "Plugin name must be kebab-case and at most 64 characters");
   need(!/^(?:claude|anthropic|anthropics|cc-plugin)(?:-|$)/.test(name), "Choose a plugin name that does not impersonate the client vendor");
@@ -158,7 +160,7 @@ Bump the semantic version for later releases. Private hosting is separate from p
     { relative: "README.md", content: `# ${name}\n\n${description}\n\n## Connection\n\nThis plugin connects to the Salesforce hosted MCP server at:\n\n${url}\n\nSign in as the intended Experience Site user through the client's OAuth flow. The Agentic Identity agent ID is a public OAuth client ID; this package contains no client secret or access token. Confirm that the callback URLs on the agent's managed ECA match the client, that required MCP scopes are enabled, and that the user has access to the selected server and its actions.\n\n${authStyle === "requested" ? "This package uses the requested submission profile, `auth.CLIENT_ID`. Verify that the target client accepts it; current Claude Code documents `oauth.clientId` instead. This profile is not proof of runtime compatibility." : "This package uses Claude Code's documented `oauth.clientId` configuration."}\n\n## Local check\n\n${localCheck}\n\nIn Claude Code, open \`/mcp\`, complete OAuth, and check that expected tools are listed. Inspect tool descriptions before executing an action. Local metadata validation alone does not verify routing, OAuth, or tool execution.\n\n## Included skills\n\n${skills.length ? skills.map((skill) => `- \`${name}:${skill.name}\` — see \`skills/${skill.name}/SKILL.md\`.`).join("\n") : "No skills are bundled; this plugin provides the MCP connection."}\n\n## Publication\n\n${publication}`, mode: 0o644 },
     ...skills.flatMap((skill) => skill.files),
   ];
-  if (args[1] === "--write") {
+  if (write) {
     const parent = path.dirname(destination);
     fs.mkdirSync(parent, { recursive: true });
     const staging = fs.mkdtempSync(path.join(parent, ".plugin-package-"));
@@ -175,7 +177,7 @@ Bump the semantic version for later releases. Private hosting is separate from p
       throw error;
     }
   }
-  console.log(JSON.stringify({ status: args[1] === "--write" ? "created" : "preview", destination, plugin: name, version, url, authStyle, skills: skills.map((skill) => skill.name), files: files.map((file) => file.relative), runtimeVerified: false }, null, 2));
+  console.log(JSON.stringify({ status: write ? "created" : "preview", destination, plugin: name, version, url, authStyle, skills: skills.map((skill) => skill.name), files: files.map((file) => file.relative), runtimeVerified: false }, null, 2));
 }
 
 try { main(); } catch (error) {

@@ -117,4 +117,4 @@ The phone number is now verified. Return to Stage 2 (PATCH activation) with a re
 
 If the second activation attempt fails again with `ErrorDetails` containing `NUMBER_NOT_VERIFIED` or `REVERIFICATION`, emit `{ok:false, kind:"verification-failed", errorDetails:"<ErrorDetails>", hint:"Phone number verification succeeded but Meta still reports the number unverified — check the number in Meta Business Manager"}`. Any other `Error` on the retry → the normal `provisioning-error` envelope (Stage 3).
 
-If the second activation succeeds (`Active`), proceed to Stage 4 as normal.
+If the second activation succeeds (`Active`), proceed to Stage 4, which re-reads both the MCU and the channel. Report success only if that read-back shows `DeploymentStatus=Active` and `IsActive=true`.

@@ -9,7 +9,12 @@ metadata:
     - tool: ["sf"]
       semver: ">=2.0.0"
 allowed-tools:
-  - Bash
+  - Bash(sf project deploy validate:*)
+  - Bash(sf project deploy report:*)
+  - Bash(sf project deploy resume:*)
+  - Bash(sf org list metadata:*)
+  - Bash(${CLAUDE_PLUGIN_ROOT}/scripts/sf-deploy-gate bucket:*)
+  - 'Bash("${CLAUDE_PLUGIN_ROOT}/scripts/sf-deploy-gate" bucket:*)'
   - Read
   - Write
   - Glob
@@ -19,6 +24,10 @@ allowed-tools:
 # Handling Destructive Changes
 
 Coordinate metadata deletion against a Salesforce org via the destructiveChanges manifest. Runs in three phases: scope → validate → execute, with stricter guardrails for production.
+
+Only validation, reporting, metadata listing, and org classification are preapproved shell
+commands. Execution (`deploy start` or `deploy quick`) remains subject to normal host
+permission handling in addition to the explicit deletion consent below.
 
 **Plugin required.** This skill runs commands that ship with its plugin, and a standalone `npx skills add` install doesn't include them. If one of those commands isn't found, or `CLAUDE_PLUGIN_ROOT` is empty, tell the user this skill needs its plugin installed. Don't improvise a replacement for the command. Where a step says what to do when its command fails, do that.
 

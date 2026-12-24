@@ -13,19 +13,49 @@ function entries(dir) {
   return fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }) : [];
 }
 
-function* files(dir) {
+function* files(dir, skip = []) {
   for (const entry of entries(dir)) {
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory() && !["node_modules", "dist", "build"].includes(entry.name) && !entry.name.startsWith(".")) {
-      yield* files(full);
+    if (entry.isDirectory() && !["node_modules", "dist", "build", ...skip].includes(entry.name) && !entry.name.startsWith(".")) {
+      yield* files(full, skip);
     } else if (entry.isFile()) {
       yield full;
     }
   }
 }
 
+function* walkAll(dir) {
+  for (const entry of entries(dir)) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) yield* walkAll(full); else if (entry.isFile()) yield full;
+  }
+}
+
+function findDirs(base, suffix, depth) {
+  const found = [];
+  const visit = (dir, left) => {
+    for (const entry of entries(dir)) {
+      if (!entry.isDirectory() || entry.isSymbolicLink() || entry.name === "node_modules" || entry.name.startsWith(".")) continue;
+      const full = path.join(dir, entry.name);
+      if (full.endsWith(suffix)) found.push(full); else if (left > 0) visit(full, left - 1);
+    }
+  };
+  visit(base, depth);
+  return found;
+}
+
 function readJson(file) {
   return JSON.parse(fs.readFileSync(file, "utf8"));
+}
+
+// A missing optional file is normal; any other read or parse failure is reported, not hidden.
+function readOptionalJson(file, notes) {
+  try {
+    return readJson(file);
+  } catch (error) {
+    if (error.code !== "ENOENT") notes.push(`Cannot read ${path.basename(file)}: ${error.message}`);
+    return {};
+  }
 }
 
 function* componentNames(value) {
@@ -50,7 +80,9 @@ function tag(xml, name) {
 }
 
 function matchesUrlPathPrefix(surface, network) {
-  return !!network.urlPathPrefix && surface.urlPathPrefixes.some((prefix) => prefix === network.urlPathPrefix || prefix.replace(/\/s\/?$/, "") === network.urlPathPrefix);
+  // MFW Networks use the <site>vforcesite issuer prefix, not the path users open.
+  return !!network.urlPathPrefix && surface.urlPathPrefixes.some((prefix) => prefix === network.urlPathPrefix ||
+    prefix.replace(/\/s\/?$/, "") === network.urlPathPrefix || `${prefix}vforcesite` === network.urlPathPrefix);
 }
 
 function matchesSiteBundleName(surface, network) {
@@ -96,6 +128,76 @@ function mergeSourceConflicts(surfaces) {
   });
 }
 
+// A DigitalExperienceBundle whose site content sets appContainer and names an appSpace
+// is a UI-bundle (MFW) site: its UI is the framework source (React, Vue, Angular, ...) under uiBundles/<name>/src.
+const UI_SOURCE = /\.(?:[cm]?[jt]sx?|vue|svelte|html|graphql|gql)$/;
+function uiBundleSurface(siteFiles, roots, projectRoot) {
+  let appSpace;
+  let appSpaceType;
+  let appContainer = false;
+  for (const file of siteFiles) {
+    let body;
+    try {
+      body = readJson(file).contentBody ?? {};
+    } catch (error) {
+      return { reason: `Cannot read DigitalExperienceBundle JSON in ${file}: ${error.message}`, contentUnreadable: true };
+    }
+    if (body.appContainer === true) appContainer = true;
+    if (body.appContainer === true && typeof body.appSpace === "string" && body.appSpace) appSpace = body.appSpace;
+    if (body.appContainer === true && typeof body.appSpaceType === "string") appSpaceType = body.appSpaceType;
+  }
+  // appSpaceType also allows non-UI-bundle containers such as MarketingSiteDefinition.
+  if (appContainer && appSpaceType && appSpaceType !== "UIBundle") return { uiNote: `App container of type ${appSpaceType}, not a UI bundle` };
+  // An empty appSpace links no UI bundle yet, so the site stays unsupported until one is bound.
+  if (!appSpace) return appContainer ? { uiNote: "App container with an empty appSpace: no UI bundle is linked yet" } : {};
+  return resolveUiBundle(appSpace, roots, projectRoot, siteFiles);
+}
+
+function resolveUiBundle(appSpace, roots, projectRoot, siteFiles) {
+  // appSpace is NamespacePrefix__DeveloperName; tolerate a path-style value such as appSpace/name.
+  const name = appSpace.split("/").pop();
+  const namespace = /^([A-Za-z0-9]+)__/.exec(name)?.[1];
+  const uiBundle = name.replace(/^[A-Za-z0-9]+__/, "");
+  let dirs = roots.map((root) => path.join(root, "uiBundles", uiBundle)).filter((dir) => fs.existsSync(dir));
+  // A retrieve that doesn't target main/default can unpack uiBundles elsewhere in the package directory.
+  if (!dirs.length) dirs = [...new Set(findDirs(projectRoot, `uiBundles${path.sep}${uiBundle}`, 5))];
+  if (dirs.length > 1) return { uiBundle, reason: `Multiple uiBundles/${uiBundle} directories across package directories` };
+  if (!dirs.length) {
+    return { uiBundle, uiBundleMissing: true, uiNote: namespace && namespace !== "c"
+      ? `No local uiBundles/${uiBundle}; namespace ${namespace} suggests a bundle from a managed package; its source isn't in this project`
+      : `No local uiBundles/${uiBundle} directory` };
+  }
+  const dir = dirs[0];
+  const location = dir.includes(`${path.sep}main${path.sep}default${path.sep}uiBundles${path.sep}`) ? undefined : path.relative(projectRoot, dir) || ".";
+  const metaFile = path.join(dir, `${uiBundle}.uibundle-meta.xml`);
+  const meta = fs.existsSync(metaFile) ? fs.readFileSync(metaFile, "utf8") : "";
+  if (meta && tag(meta, "target") && tag(meta, "target") !== "Experience") {
+    // Only Experience-target bundles can back a site; any other target is unsupported, not incomplete metadata.
+    return { uiNote: `UI bundle ${uiBundle} targets ${tag(meta, "target")}, not Experience` };
+  }
+  const notes = [];
+  // ui-bundle.json can move the build output away from dist/; never read built files as source.
+  const { outputDir } = readOptionalJson(path.join(dir, "ui-bundle.json"), notes);
+  // The framework source lives in src/. Without it, don't scan the bundle root, which can hold build output or tooling.
+  const srcDir = path.join(dir, "src");
+  // Compare whole paths, so outputDir "dist/app" skips only that folder and not every folder named app.
+  // A no-build bundle sets outputDir to "src" (or the bundle root): src is then both source and output, so keep it.
+  const resolvedOutput = typeof outputDir === "string" && outputDir ? path.resolve(dir, outputDir) : undefined;
+  const outputPath = resolvedOutput !== undefined && resolvedOutput !== srcDir && !srcDir.startsWith(resolvedOutput + path.sep) ? resolvedOutput : undefined;
+  const inOutput = (file) => outputPath !== undefined && (file === outputPath || file.startsWith(outputPath + path.sep));
+  const hasSrc = fs.existsSync(srcDir);
+  const isSource = (file) => UI_SOURCE.test(file) && !inOutput(file) && !/\.config\.[cm]?[jt]s$/.test(file) && !/\.(?:test|spec)\.[jt]sx?$/.test(file) && !file.endsWith(".d.ts");
+  const uiRoots = hasSrc ? [srcDir] : [];
+  const entryFiles = hasSrc ? [...files(srcDir)].filter(isSource) : [];
+  if (location) notes.push(`UI bundle found outside main/default at ${location}`);
+  if (!entryFiles.length && [path.join(dir, "dist"), path.join(dir, "build"), ...(outputPath ? [outputPath] : [])].some((out) => [...walkAll(out)].length)) {
+    notes.push(`Only build output found in uiBundles/${uiBundle}; the framework source is not in this project`);
+  } else if (!hasSrc) {
+    notes.push(`No src folder in uiBundles/${uiBundle}`);
+  }
+  return { uiBundle, uiRoots, entryFiles, evidence: [...siteFiles, ...(meta ? [metaFile] : [])], ...(notes.length ? { uiNote: notes.join("; ") } : {}) };
+}
+
 function listSites(projectRoot) {
   const project = readJson(path.join(projectRoot, "sfdx-project.json"));
   if (!project.packageDirectories?.length || project.packageDirectories.some((pkg) => typeof pkg.path !== "string" || !pkg.path)) {
@@ -139,7 +241,7 @@ function listSites(projectRoot) {
       if (!entry.isDirectory()) continue;
       const dir = path.join(root, "digitalExperiences/site", entry.name);
       const siteFiles = [...files(path.join(dir, "sfdc_cms__site"))].filter((file) => path.basename(file) === "content.json");
-      surfaces.push({ name: entry.name, bundle: entry.name, sourceFormat: "digital-experience", uiRoots: [], entryFiles: [], urlPathPrefixes: [], evidence: siteFiles });
+      surfaces.push({ name: entry.name, bundle: entry.name, sourceFormat: "digital-experience", uiRoots: [], entryFiles: [], urlPathPrefixes: [], evidence: siteFiles, ...uiBundleSurface(siteFiles, roots, projectRoot) });
     }
   }
   surfaces = mergeSourceConflicts(surfaces);
@@ -194,10 +296,24 @@ function listSites(projectRoot) {
     surfaces.push({ name: record.name, bundle: record.bundle || null, sourceFormat: links.find((link) => link.sourceFormat)?.sourceFormat ?? null, networkNames: networks.filter((network) => links.includes(network)).map((network) => network.name), urlPathPrefixes: [...new Set(links.map((link) => link.urlPathPrefix).filter(Boolean))], uiRoots: [], entryFiles: [], evidence: links.map((link) => link.file), ...(record.reason ? { reason: record.reason } : {}) });
   }
   return { sites: surfaces.map((surface) => {
-    const { entryFiles, sourceFormat, auraComponents, ...site } = surface;
-    const supported = sourceFormat === "experience-bundle" && !!auraComponents;
-    const found = entryFiles.some((file) => file.includes(`${path.sep}views${path.sep}`));
-    const status = sourceFormat === null ? "metadata-incomplete" : sourceFormat !== "experience-bundle" ? "unsupported" : site.reason ? "metadata-incomplete" : !found ? "ui-not-found" : supported ? "ready" : "unsupported";
+    const { entryFiles, sourceFormat, auraComponents, uiBundleMissing, contentUnreadable, ...site } = surface;
+    const uiBundleSite = sourceFormat === "digital-experience" && !!site.uiBundle;
+    if (uiBundleSite) {
+      // The Network prefix is the OAuth issuer path (<site>vforcesite); the DigitalExperienceConfig
+      // prefix is the path users open. Delivery needs the issuer path for auth server metadata.
+      const networkPrefixes = networks.filter((network) => (site.networkNames ?? []).includes(network.name)).map((network) => network.urlPathPrefix).filter(Boolean);
+      site.uiFramework = "ui-bundle";
+      site.sitePathPrefixes = site.urlPathPrefixes.filter((prefix) => !networkPrefixes.includes(prefix));
+      site.oauthIssuerPathPrefix = networkPrefixes.length === 1 ? networkPrefixes[0] : null;
+    } else if (sourceFormat === "experience-bundle") {
+      site.uiFramework = "aura";
+    }
+    const supported = uiBundleSite || (sourceFormat === "experience-bundle" && !!auraComponents);
+    const found = uiBundleSite ? !uiBundleMissing && entryFiles.length > 0 : entryFiles.some((file) => file.includes(`${path.sep}views${path.sep}`));
+    // Unreadable site content leaves the UI framework unknown, so report the read error instead of unsupported.
+    const status = sourceFormat === null || contentUnreadable ? "metadata-incomplete"
+      : sourceFormat !== "experience-bundle" && !uiBundleSite ? "unsupported"
+      : site.reason ? "metadata-incomplete" : !found ? "ui-not-found" : supported ? "ready" : "unsupported";
     return { ...site, uiFileCount: entryFiles.length, status };
   }).sort((a, b) => a.name.localeCompare(b.name)) };
 }

@@ -243,7 +243,7 @@ Cleanup: <exact delete or rollback guidance>
 
 | Score | Meaning |
 |---|---|
-| 117+ | strong production-safe data workflow |
+| 117+ | strong data workflow |
 | 104–116 | good operation with minor improvements possible |
 | 91–103 | acceptable but review advised |
 | 78–90 | partial / risky patterns present |

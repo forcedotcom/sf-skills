@@ -1,7 +1,7 @@
 ---
 description: Turn uninstalled-plugin recommendations on or off, tune how readily they trigger, or show current status.
 allowed-tools:
-  - Bash
+  - Bash(${CLAUDE_PLUGIN_ROOT}/scripts/sf-context plugin-match-config:*)
 ---
 
 Manage this plugin's uninstalled-plugin recommendation sensitivity — how readily it proposes an uninstalled Salesforce plugin that matches your task. Default is `standard`; `off` is a true hard-off (no recommendation on any surface: SessionStart, prompt submission, the bypass gate, or the discovery command) and honors `SF_DISABLE_PLUGIN_MATCH`.

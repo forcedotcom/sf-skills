@@ -1,0 +1,40 @@
+variables:
+    repair_attempts: mutable number = 0
+        description: "Counts turns where the caller could not be understood."
+    turn_unclear: mutable boolean = False
+        description: "True when this turn's caller input could not be made out."
+
+subagent Account_Lookup:
+    label: "Account Lookup"
+    description: "Look up a caller's account after understanding their request."
+
+    reasoning:
+        instructions: ->
+            | Ask the caller for the name on the account.
+            | Repair by degrees, never blaming the caller:
+            |   - If nothing recognizable was heard, ask once: "Sorry?"
+            |   - If one element is unclear, name it and offer specific choices.
+            |   - For names, ask the caller to spell it, or go letter by letter.
+            | Never repeat a failed prompt word-for-word.
+
+        actions:
+            save_name: @utils.setVariables
+                description: "Store the name the caller provided."
+                with account_name = ...
+            flag_unclear: @utils.setVariables
+                description: "Call only on a turn where you could not make out what the caller said. Never call it on any other turn."
+                with turn_unclear = True
+
+    after_reasoning:
+        if @variables.turn_unclear:
+            set @variables.repair_attempts = @variables.repair_attempts + 1
+            set @variables.turn_unclear = False
+        if @variables.repair_attempts >= 3:
+            transition to @subagent.handover
+
+subagent handover:
+    label: "Handover"
+    description: "Hand the call to a human agent with full state preserved."
+    reasoning:
+        actions:
+            to_human: @utils.escalate

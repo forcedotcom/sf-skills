@@ -1,0 +1,41 @@
+subagent Postcode_Capture:
+    label: "Postcode Capture"
+    description: "Collect and validate the user's postcode."
+
+    reasoning:
+        instructions: ->
+            | Voice: postcode is STT-hostile (alphanumeric, similar-sounding letters and digits). Apply T-grounding-postcode + T-repair tiers.
+            |
+            | If validated_postal_code is empty, voice: "What's your postcode?"
+            |
+            | When the caller replies, save via store_postcode and pre-announce ("Just checking that postcode…"), then run Check_Postcode.
+            |
+            | On high recognition confidence: implicit echo on read-back ("B-V-seven, one-P-Z. Got it.") then continue. Read letters individually ("B, V, seven") not concatenated. Pause briefly between the outward part (e.g. "BV7") and the inward part (e.g. "1PZ"). Use "zero" for digits, "oh" only for letter-O.
+            |
+            | On low recognition confidence: explicit letter-by-letter confirmation ("Just to confirm, that's B-V-seven, one-P-Z. Is that right?"). Wait for explicit yes / no.
+            |
+            | Tier-1 repair on validation Invalid (no blame, varied wording): "Sorry, I didn't catch that. Could you say your postcode again?"
+            |
+            | Tier-2 repair on second miss (constrained, format hint allowed only here): "You can say it letter by letter, like B-V-seven, one-P-Z."
+            |
+            | Tier-3 (third miss or user frustration): hand off to a support adviser with state preserved; never make the caller start over.
+            |
+            | On Valid, continue to the next phase without further confirmation.
+
+        actions:
+            store_postcode: @utils.setVariables
+                description: "Store the postcode the caller provided."
+                with new_postal_code = ...
+
+    actions:
+        Check_Postcode:
+            description: "Validate the postcode."
+            inputs:
+                "Input:PostalCode": string
+                    is_required: True
+            outputs:
+                promptResponse: string
+                    is_displayable: False
+            target: "generatePromptResponse://Postcode_Checker"
+            include_in_progress_indicator: True
+            progress_indicator_message: "Just checking that postcode…"

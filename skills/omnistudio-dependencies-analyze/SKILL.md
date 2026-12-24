@@ -16,6 +16,8 @@ metadata:
   cliTools:
     - tool: ["sf"]
       semver: ">=2.0.0"
+    - tool: ["jq"]
+      semver: ">=1.6.0"
 ---
 
 # omnistudio-dependencies-analyze: OmniStudio Cross-Component Analysis
@@ -96,39 +98,13 @@ Each analysis run produces one or more of:
 
 **Purpose**: Determine which OmniStudio namespace the org uses before querying any component metadata.
 
-**Detection Algorithm** — Probe objects in order until a successful COUNT() returns:
+**Detection Algorithm** — Run `SELECT COUNT() FROM <object>` against each object in order; the first success wins:
 
-1. **Core (Industries namespace)**:
-   ```soql
-   SELECT COUNT() FROM OmniProcess
-   ```
-   If this succeeds, the org uses the Core namespace (API 234.0+ / Spring '22+).
+1. `OmniProcess` → **Core** (Industries namespace, API 234.0+ / Spring '22+)
+2. `vlocity_cmt__OmniScript__c` → **vlocity_cmt** (Communications, Media & Energy)
+3. `vlocity_ins__OmniScript__c` → **vlocity_ins** (Insurance & Health)
 
-2. **vlocity_cmt (Communications, Media & Energy)**:
-   ```soql
-   SELECT COUNT() FROM vlocity_cmt__OmniScript__c
-   ```
-
-3. **vlocity_ins (Insurance & Health)**:
-   ```soql
-   SELECT COUNT() FROM vlocity_ins__OmniScript__c
-   ```
-
-If none succeed, OmniStudio is not installed in the org.
-
-**CLI Commands for namespace detection**:
-```bash
-# Core namespace probe
-sf data query --query "SELECT COUNT() FROM OmniProcess" --target-org myorg --json 2>/dev/null
-
-# vlocity_cmt namespace probe
-sf data query --query "SELECT COUNT() FROM vlocity_cmt__OmniScript__c" --target-org myorg --json 2>/dev/null
-
-# vlocity_ins namespace probe
-sf data query --query "SELECT COUNT() FROM vlocity_ins__OmniScript__c" --target-org myorg --json 2>/dev/null
-```
-
-**Evaluate results**: A successful query (exit code 0 with `totalSize` in JSON) confirms the namespace. A query failure (`INVALID_TYPE` or `sObject type not found`) means that namespace is not present.
+Use the probe loop under CLI Commands → Namespace Detection. Only an `INVALID_TYPE` error means a namespace is absent; any other failure stops the analysis.
 
 **See**: [references/namespace-guide.md](references/namespace-guide.md) for complete object/field mapping across all three namespaces.
 
@@ -399,11 +375,25 @@ Key discriminators to keep in mind:
 
 ### Namespace Detection
 ```bash
-# Probe all three namespaces (run sequentially, first success wins)
-sf data query --query "SELECT COUNT() FROM OmniProcess" --target-org myorg --json 2>/dev/null && echo "CORE" || \
-sf data query --query "SELECT COUNT() FROM vlocity_cmt__OmniScript__c" --target-org myorg --json 2>/dev/null && echo "VLOCITY_CMT" || \
-sf data query --query "SELECT COUNT() FROM vlocity_ins__OmniScript__c" --target-org myorg --json 2>/dev/null && echo "VLOCITY_INS" || \
-echo "NOT_INSTALLED"
+# Only INVALID_TYPE means absent; any other failure (auth, network, permissions) is an error.
+ORG="myorg"
+probe() {   # $1 = object API name; prints PRESENT, ABSENT or ERROR:<name>
+  local out code
+  out=$(sf data query --query "SELECT COUNT() FROM $1" --target-org "$ORG" --json 2>&1); code=$?
+  if [ $code -eq 0 ]; then echo PRESENT
+  elif printf '%s' "$out" | jq -e '(.name // "") | test("INVALID_TYPE")' >/dev/null 2>&1; then echo ABSENT
+  else echo "ERROR:$(printf '%s' "$out" | jq -r '.name // "UNKNOWN"' 2>/dev/null)"; fi
+}
+NAMESPACE=""
+for pair in "OmniProcess:CORE" "vlocity_cmt__OmniScript__c:VLOCITY_CMT" "vlocity_ins__OmniScript__c:VLOCITY_INS"; do
+  result=$(probe "${pair%%:*}")
+  case "$result" in
+    PRESENT) NAMESPACE="${pair##*:}"; break ;;
+    ABSENT)  continue ;;
+    *) echo "PROBE_FAILED (${pair%%:*}: $result) - namespace unknown; fix org access and retry" >&2; exit 1 ;;
+  esac
+done
+echo "${NAMESPACE:-NOT_INSTALLED}"
 ```
 
 ### Component Inventory (Core Namespace)
@@ -476,7 +466,7 @@ sf data query --query "SELECT Id, OmniDataTransformationId, InputObjectName, Out
 - **DataSourceConfig for FlexCards**: Data sources are in `DataSourceConfig`, NOT a `Definition` field (which does not exist on `OmniUiCard`). Card layout/states are in `PropertySetConfig`.
 - **Data Mapper items contain object references**: InputObjectName and OutputObjectName on OmniDataTransformItem records reveal which sObjects a Data Mapper reads from and writes to. The foreign key to the parent is `OmniDataTransformationId` (full "Transformation").
 - **IsIntegrationProcedure is the discriminator**: `OmniProcess` uses a boolean `IsIntegrationProcedure` field, not a `TypeCategory` field (which does not exist). The `OmniProcessType` picklist is computed from this boolean and is useful for filtering reads but cannot be set directly on create.
-- **sf data create record limitations**: The `--values` flag cannot handle JSON strings in textarea fields (e.g., PropertySetConfig). Use `sf api request rest --method POST --body @file.json` instead for records with JSON configuration.
+- **Read-only skill**: This skill only queries and analyzes. It never creates, updates or deletes records. If the user wants to change a component, hand off to the matching authoring skill (`omnistudio-omniscript-generate`, `omnistudio-flexcard-generate`, `omnistudio-integration-procedure-generate`, `omnistudio-datamapper-generate`), which owns writes and their authorization.
 - **Related skills**: `omnistudio-datamapper-generate`, `omnistudio-integration-procedure-generate`, `omnistudio-omniscript-generate`, `omnistudio-flexcard-generate` — install these to enable the full OmniStudio authoring suite
 
 ---

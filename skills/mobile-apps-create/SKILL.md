@@ -1,9 +1,11 @@
 ---
 name: mobile-apps-create
-description: "The entry point for building any Salesforce native mobile app on iOS or Android. TRIGGER when the user says: \"build a Salesforce iOS app\", \"add Salesforce login to my Android app\", \"set up Mobile SDK\", \"add MobileSync / SmartStore offline storage\", \"embed an Agentforce agent in my mobile app\", \"add Agentforce chat to iOS/Android\", or otherwise asks to create, extend, or integrate a Salesforce mobile experience in Swift or Kotlin (MSDK, Agentforce SDK, or both). SKIP when the user is building a non-Salesforce mobile app, using React Native / Flutter / Ionic without Salesforce integration, asking about generic mobile UI design, or working on a Salesforce-adjacent web/desktop surface (LWC, Experience Cloud, Mobile Publisher branding-only)."
+description: "The entry point for building any Salesforce native mobile app on iOS or Android. TRIGGER when the user says: \"build a Salesforce iOS app\", \"add Salesforce login to my Android app\", \"set up Mobile SDK\", \"add MobileSync / SmartStore offline storage\", \"embed an Agentforce agent in my mobile app\", \"add Agentforce chat to iOS/Android\", or otherwise asks to create, extend, or integrate a Salesforce mobile experience in Swift or Kotlin (MSDK, Agentforce SDK, or both). SKIP (route to agentic-mobile-apps-create) when the user wants an existing web app wrapped as a mobile app or a companion app. SKIP when the user is building a non-Salesforce mobile app, using React Native / Flutter / Ionic without Salesforce integration, asking about generic mobile UI design, or working on a Salesforce-adjacent web/desktop surface (LWC, Experience Cloud, Mobile Publisher branding-only)."
 metadata:
-  version: "1.0"
+  version: "1.1"
   domains: ["Mobile"]
+  relatedSkills:
+    - "agentic-mobile-apps-create"
   cliTools:
     - tool: ["npx"]
       semver: ">=9.0.0"
@@ -12,6 +14,15 @@ metadata:
 # Salesforce Mobile
 
 Route the user to the right SDK-family skill for building Salesforce-connected mobile apps. Do not implement features here; child skills own scenario detection and step-by-step instructions.
+
+## Routing — native app or web app companion?
+
+| User's situation | Path |
+|---|---|
+| Wants a native iOS or Android app written in Swift or Kotlin (Mobile SDK, Agentforce SDK, or both) | **Native app.** Continue with "Before routing" below. |
+| Already has a web app and wants it as a mobile app ("make this web app a mobile app", "wrap my site in a native app", "add a companion app") | **Agentic Mobile Apps companion.** Load `agentic-mobile-apps-create` and let it take over. Do not continue with the native SDK routing. |
+
+A request to build a new iOS or Android app is a native app unless the user says they already have a web app to wrap. Do not stop to ask which path applies; continue with the native routing.
 
 ## Before routing
 

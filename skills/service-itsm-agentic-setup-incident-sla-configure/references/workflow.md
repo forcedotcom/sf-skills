@@ -36,7 +36,7 @@ all-features list `.../discovery/features`, which can report features as `ENABLE
     then reads exactly `ENABLED`; halt on blocked reasons, an error, a missing entry, or any other status.
     Delegating means the MCP tools, not a Claude Code skill: `discover` and `describe` the `IncidentMgmt` SOR; if discover misses it, describe fails, or it has no `confirm-itsm-enable` step, halt with a plain explanation, then run its
     `confirm-itsm-enable` step. Never call `Skill` for it and never invent an enable URL.
-  - **No** → halt, point to Setup for manual enablement.
+  - **No** → say only the closing sentence of IncidentMgmt's confirm step and stop.
 - Missing entry, error, blocked reasons, or any other status → halt and point to Setup; do not ask
   to enable and do not delegate.
 
@@ -60,7 +60,7 @@ is generic Case-based Incident Management, not our target). Skip the read only w
     `confirm-itsm-enable`; do not dispatch its enable step or POST its enable route yourself. Continue only when
     Incident Management then reads exactly `ENABLED`. Delegating means the MCP tools, not a Claude Code skill:
     `discover` and `describe` the `IncidentMgmt` SOR; if discover misses it, describe fails, or it has no `confirm-itsm-enable` step, halt with a plain explanation, then run its `confirm-itsm-enable` step. Never call `Skill` for it and never invent an enable URL.
-  - **No** → halt and point to Setup; every SLA artifact depends on the master being on.
+  - **No** → say only the closing sentence of IncidentMgmt's confirm step and stop; every SLA artifact depends on it.
 - Blocked reasons, error, missing entry or any other status → halt with a plain explanation and no question.
 
 Full shape + why setup-org-preferences 404s here: `references/mcp-invocation.md` (Phase 1b).

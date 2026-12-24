@@ -1,230 +1,116 @@
 # Channel branch — Web Chat
 
-> **When to read this file.** Load it only when the user has selected **Web Chat** at Checkpoint 3. If they selected Voice, read `channel-voice.md` instead. If they selected Help Portal, delegate to the sibling skill `service-concierge-portal-generate` — do not inline portal steps here. You do not need every channel file in context at once — read only the branch the user chose.
+> **When to read this file.** Load it only when the user has selected **Web Chat** at Checkpoint 3. Voice → `channel-voice.md`. Help Portal → `channel-help-portal.md`. SMS / WhatsApp → `channel-messaging.md`. Read only the branch the user chose.
 
-Web Chat embeds a chat widget on a website. This branch provisions a messaging channel + omni-channel routing, a new Embedded Service Deployment (`Help Chat`), and a prepared LWR Experience Cloud site. The agent script does **not** change here — this is channel/site metadata around the agent.
+Web Chat provisions a messaging channel, a V2 Embedded Service Deployment (ESD), its `ESW_*` endpoint site and CORS, and publishes the deployment — **in one Connect API call**. All calls go through the MCP `dispatch` (writes) and `dispatch_readonly` (reads, `method: "GET"`); paths are version-qualified, e.g. `/services/data/v68.0/connect/...`.
 
-## Step A — Ask for the domain
+## Step A — Ask for the target, then the domain
 
-Ask the user for **the domain** where the widget will live (e.g. `support.acme.com`). This is required — the embedded deployment ties the JavaScript snippet to that domain via a security key, so the snippet cannot be lifted onto an unauthorized site.
+Ask first where the widget goes: **own website** (recommended, short path) or **Experience Cloud site**. The answer decides `hostDomain`, which ties the deployment to that domain:
 
-## Step B — CRITICAL, DO NOT SKIP: ask who will be chatting
+- **Own website:** ask for the domain the widget will live on (e.g. `support.acme.com`).
+- **Experience Cloud site:** do not ask. Use the org's site host: take the host from any `dispatch` response's `url` and replace `salesforce.com` with `site.com` (for example `acme.my.salesforce.com` → `acme.my.site.com`). This is the same rule as `channel-help-portal.md`.
 
-**Step B checklist (do all three, in order):**
-1. **Audience** — ask (or infer from the prompt) who will chat: `Public / anonymous`, `Both anonymous and authenticated (default)`, or `Authenticated only`.
-2. **`authMode`** — map audience → `authMode`: anonymous or mixed → `UnAuth`; authenticated-only → `Auth`. Name the chosen value explicitly in the settled-facts report as a bare value (`authMode: UnAuth`).
-3. **Post-deploy assertion** — after the channel is deployed in Step C, re-fetch the MessagingChannel and assert `embeddedConfig.authMode` matches the chosen value; if it doesn't, surface the discrepancy and stop the Web Chat branch. Always run this assertion.
+Pass a bare host (`support.acme.com`), never a URL with `https://`: a scheme makes the deployment step fail after the channel record was already created, leaving an orphan channel bound to the agent with no deployment (`eswConfigId` null). To allow a second domain later, `dispatch` `POST /services/data/v68.0/connect/service/agent-deployment/messaging/channels/enhanced-chat/{eswConfigId}/host-domains` with `{"hostDomain": "<bare host>"}`.
 
-This determines the MessagingChannel's `embeddedConfig.authMode`, which is set when the channel is deployed in Step C below. Choosing wrong silently breaks the deployment: the widget refuses to render on the Setup → ESD → "Test Enhanced Web Chat" page and for any anonymous visitor on the live site, with no error surfaced to the user. This is the single highest-risk decision in the Web Chat branch — previous runs defaulted to `Auth` and shipped a non-functional deployment that took manual debugging to discover. Ask explicitly and confirm the answer back to the user before proceeding.
+## Step B — Ask who will be chatting
 
-Present three options:
-1. **Public site / anonymous visitors only** → `authMode = UnAuth`.
-2. **Both anonymous and authenticated visitors** *(default — recommended for any customer-facing portal)* → `authMode = UnAuth`. Despite the name, `UnAuth` *allows* both: guests chat anonymously, and signed-in users can upgrade the session by passing an `identityToken` at runtime.
-3. **Authenticated visitors only** (no guests) → `authMode = Auth`. **Warn the user verbatim:** *"This requires your host app to mint a verified-user JWT for every visitor. The Setup → ESD → 'Test Enhanced Web Chat' button will not work because it loads the widget as a guest, and anonymous visitors on your Experience site will fail to load the chat. Pick this only if you have JWT issuance in place."*
+Ask: anonymous only, both anonymous and signed-in (default), or authenticated only. The channel-create call below **has no `authMode` input**, so this answer cannot be applied by this skill. No read-back returns `authMode` either. Record the audience the user gave. The create leaves the channel unverified, which serves anonymous visitors. A channel serves either anonymous or verified users, never both; a new site gets a second, signed-in deployment for this (C.5 "Creating a new site" step 2). Verifying signed-in users is a manual follow-up whenever the audience includes them:
+- **Experience Cloud site:** in Setup, *Messaging Settings* → the signed-in channel → *Edit* → select *Add User Verification* (newer orgs can label it *Identified Guest*) → Save; then in Experience Builder, on the *Embedded Messaging* component for that deployment, select *Add credential-based user verification* and publish. Without both, a signed-in user's chat stays blank ("User verification is not enabled for the messaging channel").
+- **Own website:** verification needs a signed token (JWT) from the website's own login, set up on the channel in *Messaging Settings* (*Add User Verification*, then its *User Verification Configuration*). This skill does not create keys or tokens.
 
-Default to option 2 if the user is unsure. Never silently pick `Auth`. Never emit a legacy `esw.min.js` / Live Agent V1 bootstrap snippet — the V2 widget mounts via the `experience_messaging:embeddedMessaging` LWR component (Step C.3, Checkpoint 4 Phase B step 2).
+With verification on, the agent runs as the signed-in customer, so that user, not the agent user, needs the Knowledge and search access from Checkpoint 2. Never claim `authMode` was set by this skill. Never emit a legacy `esw.min.js` snippet.
 
-## Step C — Provision (in order)
+## Step C — Provision
 
-### C.0 — Resolve escalation queue
+### C.0 — Accept messaging terms and resolve the escalation queue
 
-Run immediately after Step B (before any deploy), once the channel type is known.
+1. `dispatch_readonly` `GET /services/data/v68.0/connect/service/agent-deployment/messaging/terms` returns `{accepted}`. If false, show the user that the messaging terms must be accepted and ask; the create call in C.1 records acceptance via `acceptingTerms: true`. Send `acceptingTerms: true` only when the terms are already accepted or the user agreed. If they decline, stop this branch.
+2. Find a fallback queue that supports `MessagingSession`: `dispatch_readonly` `GET /services/data/v68.0/query` with `q` = `SELECT Queue.Name, Queue.DeveloperName, Queue.Id FROM QueueSobject WHERE SobjectType='MessagingSession'`. Present each as `{Name} ({DeveloperName})` and let the user pick one; its `Queue.Id` is the queue Id. If none exists, or the user wants a new one, `dispatch` `POST /services/data/v68.0/connect/service/agent-deployment/messaging/escalation/queue` with `{"agentId": "<agentId>"}` (finds or creates the escalation queue with routing config and the `MessagingSession` association). Note the queue is created **with no members**, so escalation falls back to a case until agents are added; tell the user.
 
-**Query existing queues that already support the relevant SobjectType for this channel:**
+Capture the queue Id as `fallbackQueue`.
 
-| Channel | SobjectType |
-|---|---|
-| Web Chat / Help Portal / WhatsApp / SMS / Messaging | `MessagingSession` |
-| Voice / Phone | `VoiceCall` |
-| Email / Case | `Case` |
+### C.1 — Create channel + deployment in one call
 
-```bash
-sf data query --target-org $ORG --json \
-  --query "SELECT Queue.Name, Queue.DeveloperName, Queue.Id
-           FROM QueueSobject
-           WHERE SobjectType='MessagingSession'"
+`dispatch` `POST /services/data/v68.0/connect/service/agent-deployment/messaging/channels/enhanced-chat`:
+
+```json
+{
+  "acceptingTerms": true,
+  "channelDetails": {
+    "prefix": "<developerName>_C",
+    "agent": "<agentId from Checkpoint 1>",
+    "fallbackQueue": "<queue Id from C.0>",
+    "masterLabel": "<Agent Name> Chat",
+    "routingType": "Agent",
+    "deploymentType": "Web",
+    "hostDomain": "<domain from Step A>"
+  }
+}
 ```
 
-Branch via `AskUserQuestion`:
-- **One or more queues found** → present each as an option (`{Name} ({DeveloperName})`), plus a final option *"Create a new queue for this agent"*. If the user picks an existing queue, capture its `DeveloperName` and skip queue-creation below.
-- **Zero queues found** → inform the user no compatible queue exists and proceed to create one.
+`agent`, `prefix` and `fallbackQueue` are required. `masterLabel` is at most 40 characters; shorten the agent name if needed. Build `prefix` from the agent's DeveloperName plus `_C`, at most 22 characters. A generated DeveloperName such as `HelpAgent_1796035371111785` is already 26 characters, so shorten the word and keep the number: `HA1796035371111785_C`. A fixed prefix collides when a second agent gets Web Chat in the same org. The prefix lookup can match a different prefix that starts the same way (a lookup for `HA1796035371111785_A` returned the `HA1796035371111785_C` deployment), so a second deployment for the same agent must differ in its first letters, for example `HS1796035371111785_A`, and a poll result counts only when its prefix is exactly the one sent. This binds the agent as the session handler; no other call is needed to route chats to it.
 
-**If creating a new queue:**
+**A generic error does not mean it failed.** The call can return "Salesforce request failed" after the records were created. Before any retry, poll `dispatch_readonly` `GET .../messaging/channels/enhanced-chat` with `query_params {"prefix": "<prefix>"}` (or `eswConfigId`). Retrying blindly creates duplicates. If the poll shows `eswConfigId` null while a channel with that prefix exists, the deployment step failed: tell the user, and retry with a new prefix once the input is fixed (add a digit, for example `HA1796035371111785_C2`, still at most 22 characters) (the orphan channel stays in the org and appears as a not-ready node in channels-summary). If the response carries a job, `GET .../enhanced-chat/status/{jobId}` shows progress.
 
-1. Name: `{AgentLabel} Queue`, DeveloperName: `{AgentDevName}_Queue`
-2. Create the `Group` record:
-   ```bash
-   QUEUE_ID=$(sf data create record --target-org $ORG \
-     --sobject Group \
-     --values "Type='Queue' Name='{AgentLabel} Queue' DeveloperName='{AgentDevName}_Queue'" \
-     --json | python3 -c "import sys,json; print(json.load(sys.stdin)['result']['id'])")
-   ```
-3. Grant the queue access to `MessagingSession`:
-   ```bash
-   sf data create record --target-org $ORG \
-     --sobject QueueSobject \
-     --values "QueueId='$QUEUE_ID' SobjectType='MessagingSession'"
-   ```
-4. Add the executing user to the queue:
-   ```bash
-   RUNNING_USER_ID=$(sf org display --target-org $ORG --json \
-     | python3 -c "import sys,json; print(json.load(sys.stdin)['result']['userId'])")
-   sf data create record --target-org $ORG \
-     --sobject GroupMember \
-     --values "GroupId='$QUEUE_ID' UserOrGroupId='$RUNNING_USER_ID'"
-   ```
+### C.2 — Wait for publish
 
-Capture the resolved `QUEUE_DEVELOPER_NAME` (either from an existing queue or the one just created). It is used in both Step C.1 (MessagingChannel `sessionHandlerQueue`) and Step C.2 (RoutingFlow queue lookup).
+The `esdPublished` flag lags the create. Poll the GET above until it is true (give it a minute or two) before declaring failure. A status of `Successful` with an `eswConfigId` is not enough on its own: until `esdPublished` is true the publish still holds an org-wide admin lock, so do not start any step that depends on the deployment (a site create, another host domain, the hand-off calls) before then.
 
----
+### C.3 — Wire the hand-off to a person
 
-### C.1 — Outbound (Escalation) wiring is deferred to Phase 3, not created here
+The fallback queue does not wire the agent's own escalation. Two calls do, after C.2:
 
-> **Do not create the RoutingFlow or touch the agent's connection block in this step.** Outbound escalation — asking the user, resolving the escalation queue, creating/reusing the RoutingFlow, adding the `connection customer_web_client:` block, and republishing the agent — is a single atomic unit owned entirely by `service-agentforce-channel-configure` Phase 3. Splitting flow-creation here from connection-wiring at Checkpoint 4 duplicates Phase 3's own sequencing and causes an extra, avoidable agent republish. Skip straight to Step C.2 (channel deploy) and inbound wiring; once inbound routing is confirmed, invoke Phase 3 immediately (see Checkpoint 3 Step 3 in `assets/help-agent-spec.md`) rather than deferring it to Checkpoint 4.
+1. `dispatch` `POST /services/data/v68.0/connect/service/agent-deployment/messaging/escalation/flow` with `{"agentId": "<agentId>"}` creates the outbound routing flow that sends a chat to the escalation queue. Capture `outboundFlowId`: it is the flow's API name (for example `<developerName>_Outbound_Messaging_Flow`), not a record Id, so pass it on as returned.
+2. `dispatch` `POST /services/data/v68.0/connect/service/agent-deployment/messaging/escalation/route` with `{"agentId": "<agentId>", "outboundFlowId": "<outboundFlowId>"}` connects the agent's escalation to that flow and republishes the agent. The agent must be active.
 
-For reference, when Phase 3 runs for Web Chat it will use:
-- Flow label: `{AgentLabel} Outbound Enhanced Chat Flow`
-- DeveloperName: `{AgentDevName}_Outbound_Enhanced_Chat_Flow`
-- `SERVICE_CHANNEL_DEV_NAME`: `sfdc_livemessage`, `SERVICE_CHANNEL_LABEL`: `Messaging`
-- Connection key: `connection customer_web_client:` — not `connection messaging:` (see `service-agentforce-channel-configure`'s `agent-wiring.md`)
+Both return `escalationProvisioned`, `failedStep` and `errorMessage`. The flow call returns `escalationProvisioned: true` on its own, so only the route call's response shows the hand-off is wired. If the route's `escalationProvisioned` is false, run the flow call again, then the route call. If it is still false, report `failedStep` and `errorMessage` and continue: the chat works, but hand-off to a person does not.
 
----
+### C.4 — Verify
 
-### C.2 — Deploy MessagingChannel
+`dispatch_readonly` `GET /services/data/v68.0/connect/service/agent-deployment/agents/{agentId}/channels-summary` is the single check that the channel is Ready/Active and bound to the agent. (`.../agents/{id}/channels` only accepts channelType SMS or WhatsApp, so it cannot show Web Chat.)
 
-Deploy the messaging channel + omni-channel routing (`service-digital-engagement-channel-configure`, channel deploys INACTIVE). **Set `embeddedConfig.authMode` from the choice in Step B.** For `UnAuth`, also set `anonymousUserJwtExpirationTime` (e.g. `360`). For `Auth`, set `verifiedUserJwtExpirationTime` (e.g. `60`). Set `sessionHandlerQueue` to the `QUEUE_DEVELOPER_NAME` resolved in Step C.0.
+### C.5 — Place the widget
 
-   > **Prerequisite for ASA routing.** Ensure the bot is Active before invoking `service-digital-engagement-channel-configure` — it rejects ASA binding with "Only active Agentforce Service Agents are supported" otherwise. See that skill's SKILL.md for the deploy mechanics.
+Use the target from Step A.
 
-### C.3 — Activate MessagingChannel
+- **Own website:** `dispatch_readonly` `GET .../messaging/channels/enhanced-chat/{eswConfigId}/code-snippet` returns the embed code, HTML-escaped (`&lt;script&gt;`, `&#39;`): unescape it before giving it to the user, who should paste it as real markup; it goes in the page `<head>` or before `</body>`, over HTTPS.
+- **Experience Cloud site:** list real sites with `dispatch_readonly` `GET /services/data/v68.0/query`, `q` = `SELECT Id, Name, MasterLabel, UrlPathPrefix, SiteType, Status FROM Site WHERE Status='Active' AND SiteType IN ('ChatterNetworkPicasso','ChatterNetwork') ORDER BY SiteType, Name`. Drop names starting `ESW_` (internal scaffolding) when presenting. Each real site appears twice (Aura and LWR rows with the same label). Follow the long-list rules in `SKILL.md`. Do not hardcode a site name or prefix.
+  - **No suitable site, create one:** see "Creating a new site" below: the site is created with the chat deployments wired in, then set Live and checked that it is published.
+  - **Existing site:** no API places the widget on an existing site. Tell the user plainly to do it in Experience Builder: drag *Embedded Messaging* onto the page, choose the deployment named after your `prefix`, then Publish. Do not pretend an API did it.
 
-Activate the MessagingChannel after the agent is Active (and re-verify at Checkpoint 4).
+### Creating a new site
 
-### C.4 — Create a NEW Embedded Service Deployment named `Help Chat`
+Ask for **site name** (at most 40 characters; say so when asking) and **whether it must be publicly accessible** (`enableForGuest`) before calling. Never invent or default either. Tell the user the site goes live and is published once built. Check the name (step 1) before building anything else.
 
-Delegate to **`service-digital-engagement-deployment-configure`** with these inputs:
-
-- **Operation**: `create`
-- **Deployment type**: `Web`
-- **Deployment name / DeveloperName**: `HelpChat` / MasterLabel `Help Chat`
-- **Channel**: MessagingChannel DeveloperName from Step C.1 (skill will query the record Id)
-- **hostDomain**: the customer domain from Step A (e.g. `support.acme.com`) — ties the widget's security key to that domain
-
-The skill creates the ESD via `POST /connect/embeddedmessaging/deployment/setup` (V2, Connect API), binds the messaging channel at creation time so `isPublishSuccess: true` is returned, and auto-generates the `ESW_*` scaffolding site. **Do NOT re-point or re-use any existing ESD from a prior deployment.**
-
-After the skill completes, capture the ESC Id:
-
-```bash
-sf data query --target-org $ORG --use-tooling-api \
-  -q "SELECT Id FROM EmbeddedServiceConfig WHERE DeveloperName='HelpChat'" --json \
-  | python3 -c "import sys,json;print(json.load(sys.stdin)['result']['records'][0]['Id'])"
-```
-
-The ESD's endpoint URL (needed for the `siteEndpoint` attribute on the LWR component) is the `ESW_HelpChat_*` site row **without** the `vforcesite` suffix:
-
-```bash
-sf data query --target-org $ORG \
-  -q "SELECT Name, UrlPathPrefix FROM Site WHERE Name LIKE 'ESW_HelpChat%' AND SiteType='ChatterNetworkPicasso'" --json
-```
-
-Pass `siteEndpoint` (`https://<myDomainStem>.my.site.com/<UrlPathPrefix>`) to Checkpoint 4 Phase B step 2.
-### C.5 — Resolve deployment target (Experience Cloud site or own website)
-
-Ask the user where they want to deploy the chat widget via `AskUserQuestion`:
-- **"I'll embed it on my own website"** *(Recommended for most customers)* — skip Experience Cloud site creation. The ESD was already created above without a `<site>` reference; skip widget injection (Steps D.1–D.7). Proceed to Step D.8 for the embed snippet instructions.
-- **"Deploy on a Salesforce Experience Cloud site"** — continue with the site resolution below.
-
-**If Experience Cloud path:** Query for real (non-auto-generated) sites — both LWR and Aura:
-
-```bash
-sf data query --target-org $ORG --json \
-  --query "SELECT Id, Name, MasterLabel, UrlPathPrefix, SiteType, Status FROM Site WHERE Status='Active' AND SiteType IN ('ChatterNetworkPicasso','ChatterNetwork') ORDER BY SiteType, Name" \
-  | python3 -c "
-import sys, json
-recs = json.load(sys.stdin)['result']['records']
-real = [r for r in recs if not r['Name'].startswith('ESW_')]
-esw  = [r for r in recs if r['Name'].startswith('ESW_')]
-
-for r in real:
-    r['_type'] = 'LWR' if r['SiteType'] == 'ChatterNetworkPicasso' else 'Aura'
-
-print(f'Real sites: {len(real)} ({sum(1 for r in real if r[\"_type\"]==\"LWR\")} LWR, {sum(1 for r in real if r[\"_type\"]==\"Aura\")} Aura) | ESW-filtered: {len(esw)}')
-for r in real:
-    print(f'  {r[\"MasterLabel\"]:40} ({r[\"_type\"]}) | /{r[\"UrlPathPrefix\"]}')
-"
-```
-
-> **ESW filtering — why and how:** Every ESD auto-creates a pair of `Site` records named `ESW_{EsdName}_{timestamp}` (one Aura, one LWR). These are internal endpoint scaffolding, not real Experience Cloud destinations. SOQL `NOT LIKE` cannot be combined with `AND` in the `sf data query` CLI without a shell-quoting error, so filter them out in Python post-processing as shown above. If all sites after filtering are ESW-prefixed, treat as "zero real sites found."
->
-> **Duplicate MasterLabels:** Each real Experience Cloud site generates two `Site` records with the same `MasterLabel` — one `ChatterNetwork` (Aura) and one `ChatterNetworkPicasso` (LWR). Both are shown to the user. The `SiteType` on the record the user picks determines which metadata layout path `service-digital-engagement-messaging-site-integrate` follows (LWR: patches `sfdc_cms__themeLayout/*/content.json` footer regions; Aura: patches `homeGuestLayout.json`).
->
-> **Status value:** `Site.Status` is `'Active'` (not `'Live'`) on all org shapes tested. Using `'Live'` returns zero rows.
-
-**Branch by what's found:**
-
-- **Zero real sites found** → ask: deploy on own website (give snippet), or create a new LWR Experience Cloud site via the Self Service Connect API (`POST /connect/self-service/site`, status via `GET /connect/self-service/site/status/{jobId}`, called through the API-catalog MCP `discover`/`describe`/`dispatch` tools when connected). Follow **Creating a new LWR site** below (directly under this step's Site query). This is the preferred site-creation route; `POST /connect/communities`, `sf community create`, or hand-built site metadata are last-resort alternatives only (see the Site creation rule in SKILL.md). When the MCP tools are unavailable, use the `sf api request rest` fallback below.
-
-- **Real sites found** → present using the **long-list presentation rules** from SKILL.md. Do not label sites as LWR/Aura — show each as `{MasterLabel} (/{UrlPathPrefix})`. Always include "Create a new Experience Cloud site" and "Deploy on my own website (get snippet)" as fixed options on the final page.
-
-**After the user selects:**
-
-- **Site selected (either type)** → delegate to `service-digital-engagement-messaging-site-integrate`. The skill reads `SiteType` from the selected site's record and patches the correct layout automatically (LWR: `sfdc_cms__themeLayout/*/content.json` footer regions; Aura: `homeGuestLayout.json` and `homeAuthenticated.json`). After the skill completes, confirm: *"The chat widget has been added to [site name] and will appear as a floating overlay on every page."* Publish the site and verify the smoke-test URL returns 200. This is where widget placement actually happens — Checkpoint 4 Phase B only verifies it landed; if that verification fails, Phase B's repair procedure re-runs the same injection this step performed.
-- **Own website selected** → proceed to Step D.8 snippet instructions.
-
-Do not filter by any hardcoded site name or `UrlPathPrefix` value — the correct site depends on the customer's org and is not knowable up front.
-
-### Site creation rule and creating a new LWR site
-
-**Site creation rule (applies to every path, read before anything else).**
-
-Whenever a site must be created — the user asks for it directly, Web Chat finds no site, or a Help Portal / any other branch needs one — create it with the Self Service Connect API `POST /connect/self-service/site`, and track it with `GET /connect/self-service/site/status/{jobId}`. Use the API-catalog MCP tools (`discover` / `describe` / `dispatch`) if they are connected; otherwise, call the same endpoints with `sf api request rest`. Treat `POST /connect/communities`, `sf community create`, a site-generation skill, and hand-built CustomSite / Network / ExperienceBundle metadata as a **last resort only**: never reach for them first, and never because they appear to work. If the endpoint is unavailable (404, or API version below 67.0) or the job ends in `Error`, say so and offer the own-website snippet or a retry first; use one of the alternatives only if the user declines those and explicitly approves it. **Before calling it, always ask the user for two inputs, in the current conversation, even when the request is a direct "create a site":** (1) the **site name** (`siteName`), and (2) **whether the site must be publicly accessible** (`enableForGuest`: yes → `true`, no → `false`). Never invent a site name, never default `enableForGuest`, and never reuse values from an earlier session or a summary; if the user already stated one in this conversation, confirm it rather than re-asking. Do not send the request until both are answered. The exact steps follow.
-
-**Creating a new LWR site (Zero-sites branch, or the user picks "Create a new LWR site").** Follow the **Site creation rule** above. The endpoints are exposed to the API catalog and MCP (min-version 264), so resolve them with `discover` / `describe` (e.g. query "create experience cloud site self service") and call them with `dispatch`.
-1. **Ask the user for the site name** (`siteName`, free text) and **whether the site must be publicly accessible** (guest access; `AskUserQuestion` with Yes / No). Both are required inputs: do not assume either, do not call the API until both are answered, and do not ask about one without the other.
-2. **POST `/connect/self-service/site`** with `siteType: "LWR"` and `publish: false` (the site is created unpublished and stays that way until the user publishes it in Setup; tell them so). `siteName` and `enableForGuest` come **only** from the user's answers in step 1 (`enableForGuest` is `true` if they want public access, otherwise `false`); only `siteType` and `publish` are fixed:
+1. **Check the name.** SOQL `SELECT Id, Name, UrlPathPrefix, Status FROM Network WHERE Name = '<site name>'` (the match ignores case). If a site already has that name, tell the user and ask for another name, or offer to use that site as an existing site (C.5). Never create a second site with the same name, and never change the name yourself.
+2. **Second deployment.** The site needs one deployment for guests and a different one for signed-in users; the same Id in both fields is rejected ("Select different deployments for guest and authenticated users"). The C.1 deployment is the guest one. Run C.1 and C.2 again with the same agent, fallback queue and `hostDomain`, `masterLabel` `<Agent Name> Chat Signed-In` (at most 40 characters) and a prefix that differs in its first letters (`HS<digits>_A`). C.3 already covers this deployment.
+3. **Create.** `dispatch` `POST /services/data/v68.0/connect/self-service/site`:
 
    ```json
-   { "siteName": "<user's site name>", "siteType": "LWR", "publish": false, "enableForGuest": <true|false from the user's answer> }
+   { "siteName": "<user's name>", "siteType": "LWR", "publish": true, "enableForGuest": <true|false>,
+     "guestEmbeddedServiceConfigId": "<C.1 eswConfigId>", "embeddedServiceConfigId": "<signed-in eswConfigId>" }
    ```
 
-   The call is asynchronous. The response carries `jobId` and `status: Queued`. Requires Self-Service Concierge to be enabled in the org.
-3. **Poll `GET /connect/self-service/site/status/{jobId}`** until `status` is `Complete` (other values: `Queued`, `InProgress`, `Error`). On `Complete`, capture `siteName`, `urlPathPrefix`, and `siteUrl` from the response. On `Error`, surface the `error` text verbatim, stop, and offer the own-website fallback or a retry with the user's go-ahead.
-4. **Re-run the Site SOQL** above to pick up the new site record (use `urlPathPrefix` to match it), then continue as for any selected site — ESD creation and widget placement (`service-digital-engagement-messaging-site-integrate`) follow in `references/channel-web-chat.md`.
+   Send `publish: true`. With `false` the create stops after building the site: it never links the site to the chat deployments, so the chat page loads blank. `true` also starts a publish, but the site's content can still be in Draft after the job completes; step 8 checks it.
+4. **Wait.** The call is asynchronous: poll `dispatch_readonly` `GET /services/data/v68.0/connect/self-service/site/status/{jobId}` until `Complete` (`Queued` and `InProgress` are normal; it takes a few minutes). On `Error`, show the text verbatim, stop, and offer the own-website snippet or a retry. Never retry while the job runs: that builds a second site.
+5. **Go live.** SOQL `SELECT Id, UrlPathPrefix, Status FROM Network WHERE Name = '<site name>'`. A new site starts Under Construction; if `Status` is not `Live`, `dispatch` `PATCH /services/data/v68.0/sobjects/Network/{networkId}` with `{"Status": "Live"}`. The site URL is the site host plus `/<UrlPathPrefix>/s/`.
+6. **Search.** Attach the search configuration, or the agent's search fails with "Missing required input parameter: searchConfig". `dispatch_readonly` `GET /services/data/v68.0/connect/search/manager/configurations` with `query_params` `{"channel": "CustomChannel"}` lists the configurations the setup wizard offers. One: use its `id`. Several: ask the user which. None: tell the user to create one in Setup (*Search Configuration*) and stop. Then Tooling SOQL (`GET /services/data/v68.0/tooling/query`) `SELECT Id, SearchCustomizationId FROM NetworkSelfServiceExtension WHERE NetworkId = '<networkId>'`. If `SearchCustomizationId` is empty, `dispatch` `PATCH /services/data/v68.0/tooling/sobjects/NetworkSelfServiceExtension/{Id}` with `{"SearchCustomizationId": "<configuration id>"}`. The field is set only through Tooling, the same write the setup wizard makes, and it takes effect for new chats.
+7. **Concierge.** The search configuration alone is not enough: the Concierge is what passes the site's search configuration into each chat, so without it the search still fails with "Missing required input parameter: searchConfig". Find the two chat channels as in `channel-help-portal.md` Step B (match `channels-summary` `detail.eswConfigId` to the guest and signed-in `eswConfigId`), then run its Step D (find or create the orchestrator) and Steps E.1 to E.3 (bind the site and both channels to it).
+8. **Published.** SOQL `SELECT ManagedContentKey FROM ManagedContentVariant WHERE ContentTypeFullyQualifiedName = 'sfdc_cms__site' AND Name = '<site name>'`, then `dispatch_readonly` `GET /services/data/v68.0/connect/cms/contents/{ManagedContentKey}`. If `status` is `Draft`, tell the user the site is being published, `dispatch` `POST /services/data/v68.0/connect/communities/{networkId}/publish` (no body), poll SOQL `SELECT Status FROM BackgroundOperation WHERE Id = '<jobId>'` until `Complete` (on `Error`, show it and stop), and read the content again. Until it reads `Published`, a guest is sent to the login page.
 
-**Direct REST fallback (only when the API-catalog MCP tools are unavailable)** — same endpoints, same body, using the org's API version (`$API_VERSION`, 67.0 or later). Write the body to a scratch file outside the skill directory:
+Requires Self-Service Concierge. `POST /connect/communities`, hand-built site metadata and generation skills are last resorts, only if the user declines the alternatives and approves.
 
-```bash
-cat > /tmp/site-create-body.json <<'EOF'
-{ "siteName": "<user's site name>", "siteType": "LWR", "publish": false, "enableForGuest": <true|false from the user's answer> }
-EOF
-sf api request rest "/services/data/v${API_VERSION}/connect/self-service/site" \
-  --method POST --body @/tmp/site-create-body.json --target-org $ORG
+## Step D.8 — Post-setup next steps
 
-# poll until status is Complete (or Error)
-sf api request rest "/services/data/v${API_VERSION}/connect/self-service/site/status/${JOB_ID}" \
-  --method GET --target-org $ORG
-```
+**Experience Cloud site:** a new site is live and published after C.5 steps 5 and 8. Open the site URL in a private window; the agent should join and greet the visitor. On an existing site the user places the widget first (C.5). Ask a question from the knowledge source. Say *"I need to speak to a human"* to test escalation. **Signed-in users need manual steps:** (1) a site this skill creates has only the System Administrator profile as a member, so customers cannot sign in until an admin adds their profile or permission set in Setup (*Digital Experiences* → the site → *Administration* → *Members*); add the same profile to the signed-in deployment's `ESW_…` site too, or the signed-in chat loads blank; (2) turn on user verification for the signed-in channel (Step B). Tell the user; this skill does not add members, as which customers get access is the org's choice. The person taking the chat must be a member of the fallback queue (it has no members by default), have the Service Cloud User feature licence, and be Available in Omni-Channel in the Service Console. Presence ends when that console tab closes, and a chat transferred while nobody is Available gets "agents are not available".
 
-### C.6 — Wire up knowledge citations The script's `knowledge:` block ships with `citations_enabled: True` and `citations_url: ""` (the URL isn't knowable until a site exists). Once the target site's public URL is resolved here, set `citations_url` to that URL so knowledge answers cite working links. If no customer-facing site URL can be resolved, set `citations_enabled: False` instead — do not leave citations enabled with an empty URL, or answers render broken/empty citation links.
+**Own website:** give the code-snippet and where to put it.
 
-## Step D.8 — Post-setup next steps (Checkpoint 4, after go-live)
+**Checklist (both):** 1. agent answers a greeting; 2. answers a question from published articles; 3. escalates when asked; 4. widget closes and reopens without losing the session.
 
-Print these after the ESD is published and the channel is Active.
+The agent's feedback step asks whether the user is satisfied with the assistant and repeats until the reply is a plain "Yes" or "No". Tell the user before they test.
 
-**If deployed on an Experience Cloud site:**
-- Test URL: `https://{siteBaseUrl}/{siteUrlPathPrefix}/s` — open in an incognito browser as a guest. The floating chat launcher should appear. Send a message to confirm the agent responds.
-- Test escalation: say *"I need to speak to a human"* — the agent should transfer to the queue resolved in Step C.0. This requires at least one agent to be available in the Omni-Channel widget in the Service Console; set your own status to Available to test.
+## Handoff
 
-**If deploying on own website:**
-- Direct the user to Setup → Embedded Service Deployments → {ESD Name} → **Get Code** to copy the JavaScript snippet. The snippet is org-specific and must be retrieved from Setup — do not attempt to generate or reconstruct it.
-- The snippet goes in the `<head>` or before `</body>` of any page where the widget should appear. It must be served over HTTPS.
-
-**Testing checklist (both paths):**
-1. Agent responds to a greeting → channel is live
-2. Agent answers a question from the knowledge source → grounding is working
-3. Agent escalates to a human when asked → RoutingFlow and queue are wired correctly (requires an agent available in Omni-Channel)
-4. Widget closes and reopens without losing session → widget state is healthy
-
-## Handoff to Checkpoint 4
-
-After Web Chat provisioning, the flow returns to the spec: Checkpoint 4, Phase A (silent pre-flight — Data Cloud access, ADL grounding, channel-active assertion) then Phase B (embed + go-live, including widget placement and Embedded Service Deployment publish). Those gates live in the spec (`assets/help-agent-spec.md` §4.4); do not re-implement them here.
+Return to the spec's Checkpoint 4. Do not re-implement its checks here.

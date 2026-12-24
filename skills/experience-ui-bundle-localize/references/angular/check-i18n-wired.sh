@@ -45,12 +45,15 @@ set -euo pipefail  # exit on error (-e), undefined vars (-u), and propagate pipe
 #      manifest may be wired via a variable/factory/spread this check cannot see.
 #      VERIFY by hand; reconcile only if it genuinely dangles, and never clobber
 #      the existing loader.
+#  74  inspection error — a required source check could not complete.
 #  64  usage error — the source dir does not exist (bad argument or wrong cwd).
 #      This is NOT a "no wiring found" result; do not scaffold. Fix the path and
 #      re-run. (64 = EX_USAGE, kept out of the 0-3 semantic range so exit 1
 #      uniquely means "no wiring found".)
 # The message still names the specific file/symbol/gap for the report, but the
 # decision is the exit code.
+
+source "$(dirname "${BASH_SOURCE[0]}")/../../scripts/inspection.sh" || exit 74
 
 SRC_DIR="${1:-src}"
 if [ ! -d "$SRC_DIR" ]; then
@@ -62,26 +65,31 @@ fi
 
 # (A) The ngx-translate provider registration: standalone provideTranslateService()
 #     or the NgModule TranslateModule.forRoot(). Either one means "the setup exists".
-REGISTERED=$(grep -rlE 'provideTranslateService[[:space:]]*\(|TranslateModule[[:space:]]*\.[[:space:]]*forRoot[[:space:]]*\(' \
-               "$SRC_DIR" --include='*.ts' 2>/dev/null | head -1 || true)
+REGISTERED=$(scan_grep -rlE 'provideTranslateService[[:space:]]*\(|TranslateModule[[:space:]]*\.[[:space:]]*forRoot[[:space:]]*\(' \
+               "$SRC_DIR" --include='*.ts') \
+  || inspection_error "looking for the Angular translation provider under $SRC_DIR"
+REGISTERED=${REGISTERED%%$'\n'*}
 
 # (B) A custom loader class: `... implements TranslateLoader` or `... extends <X>TranslateLoader`.
 #     -l over the whole tree; the file list is reused for the manifest-reach check.
-LOADER_FILES=$(grep -rlE '(implements|extends)[[:space:]].*TranslateLoader' \
-                 "$SRC_DIR" --include='*.ts' 2>/dev/null || true)
-LOADER=$(printf '%s' "$LOADER_FILES" | head -1 || true)
+LOADER_FILES=$(scan_grep -rlE '(implements|extends)[[:space:]].*TranslateLoader' \
+                 "$SRC_DIR" --include='*.ts') \
+  || inspection_error "looking for Angular translation loaders under $SRC_DIR"
+LOADER=${LOADER_FILES%%$'\n'*}
 
 # (C) A boot-time TranslateService.use(...) call: <translate-ish>.use( — matches
 #     translate.use(, this.translate.use(, translateService.use(, etc. This is the
 #     Angular analog of React's boot-time initI18n() call.
-BOOTED=$(grep -rlE '[Tt]ranslate[A-Za-z0-9_]*[[:space:]]*\.[[:space:]]*use[[:space:]]*\(' \
-           "$SRC_DIR" --include='*.ts' 2>/dev/null | head -1 || true)
+BOOTED=$(scan_grep -rlE '[Tt]ranslate[A-Za-z0-9_]*[[:space:]]*\.[[:space:]]*use[[:space:]]*\(' \
+           "$SRC_DIR" --include='*.ts') \
+  || inspection_error "looking for the Angular translation boot call under $SRC_DIR"
+BOOTED=${BOOTED%%$'\n'*}
 
 # --- Decision tree (mirrors the React script's DEFINES/CALLS/reconcile shape) ---
 
 # 1: nothing ngx-translate at all -> scaffold everything.
 if [ -z "$REGISTERED" ] && [ -z "$LOADER" ]; then
-  echo "no ngx-translate wiring found (no provideTranslateService/TranslateModule.forRoot and no TranslateLoader subclass under $SRC_DIR) -> scaffold it (see references/angular/i18n-setup.md)"
+  echo "no recognized Angular translation provider or loader under $SRC_DIR"
   exit 1
 fi
 
@@ -114,19 +122,25 @@ MANIFEST_SYMBOL="labelManifest"  # fallback for the message if no hit is found
 if [ -n "$LOADER_FILES" ]; then
   while IFS= read -r LOADER_FILE; do
     [ -z "$LOADER_FILE" ] && continue
-    FILE_IMPORT=$(grep -nE '^[[:space:]]*import[^A-Za-z0-9_].*(label-manifest|labelManifest)' \
-                    "$LOADER_FILE" 2>/dev/null | head -1 || true)
+    FILE_IMPORT=$(scan_grep -nE '^[[:space:]]*import[^A-Za-z0-9_].*(label-manifest|labelManifest)' \
+                    "$LOADER_FILE") \
+      || inspection_error "reading the Angular manifest import in $LOADER_FILE"
+    FILE_IMPORT=${FILE_IMPORT%%$'\n'*}
     [ -z "$FILE_IMPORT" ] && continue   # this file cannot use a binding it never imported
-    SYM=$(printf '%s\n' "$FILE_IMPORT" | sed -E "$RESOLVE_SYMBOL")
+    SYM=$(printf '%s\n' "$FILE_IMPORT" | sed -E "$RESOLVE_SYMBOL") \
+      || inspection_error "resolving the Angular manifest binding in $LOADER_FILE"
     [ -z "$SYM" ] && continue
     # Reference to SYM anywhere OTHER than an import line (strip // comments and
     # import lines first, so `import { labelManifest }` and a commented mention do
     # not count as use). A bare `for (const e of labelManifest)` / `labelManifest.`
     # / `[...labelManifest]` all match.
-    if sed -E 's://.*$::' "$LOADER_FILE" \
-         | grep -vE '^[[:space:]]*import[^A-Za-z0-9_]' \
-         | grep -qE "(^|[^A-Za-z0-9_])${SYM}([^A-Za-z0-9_]|$)" 2>/dev/null; then
-      MANIFEST_USED="yes"; MANIFEST_SYMBOL="$SYM"; break
+    MATCH=$(sed -E 's://.*$::' "$LOADER_FILE" \
+         | scan_grep -vE '^[[:space:]]*import[^A-Za-z0-9_]' \
+         | scan_grep -E "(^|[^A-Za-z0-9_])${SYM}([^A-Za-z0-9_]|$)") \
+      || inspection_error "checking the Angular manifest binding in $LOADER_FILE"
+    if [ -n "$MATCH" ] && [ -z "$MANIFEST_USED" ]; then
+      MANIFEST_USED="yes"
+      MANIFEST_SYMBOL="$SYM"
     fi
   done <<EOF
 $LOADER_FILES
@@ -147,8 +161,9 @@ MISSING=""
 if [ -z "$LOADER" ]; then
   MISSING="no TranslateLoader subclass detected (the loader may use a factory/useFactory this check cannot see)"
 else
-  MANIFEST_IMPORT_ANY=$(grep -rhnE '^[[:space:]]*import[^A-Za-z0-9_].*(label-manifest|labelManifest)' \
-                          "$SRC_DIR" --include='*.ts' 2>/dev/null | head -1 || true)
+  MANIFEST_IMPORT_ANY=$(scan_grep -rhnE '^[[:space:]]*import[^A-Za-z0-9_].*(label-manifest|labelManifest)' \
+                          "$SRC_DIR" --include='*.ts') \
+    || inspection_error "looking for Angular manifest imports under $SRC_DIR"
   if [ -z "$MANIFEST_IMPORT_ANY" ]; then
     MISSING="the manifest is not imported into the loader file ($LOADER)"
   else
