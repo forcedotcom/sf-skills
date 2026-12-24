@@ -67,22 +67,52 @@ sf data export bulk \
 - Comma delimiter (default)
 - Max 100MB per file
 
+## Relating Child Records to a Parent
+
+A child row points at its parent by Id, or by a key Salesforce can match on: an External ID field, or a standard field whose describe shows `idLookup: true`. `Account.Name` is neither, so it can't head a column. List the keys of an object:
+
+```bash
+sf sobject describe --sobject Account --target-org myorg --json \
+  | jq -r '.result.fields[] | select(.externalId or .idLookup) | .name'
+```
+
+### With parent Ids
+
+The Contact, Opportunity and custom object templates in `assets/csv/` work this way.
+
+1. Import the parents from `account-import.csv`.
+2. Read the Ids they were given:
+
+   ```bash
+   sf data query \
+     --query "SELECT Id, Name FROM Account WHERE Name LIKE 'Test Import Account%'" \
+     --target-org myorg \
+     --result-format csv
+   ```
+
+3. Replace each `<Id of ...>` in the child file with the matching Id, then import the child file.
+
+### With an External ID
+
+Better for loads you repeat, or when the same rows go to several orgs: record Ids differ in each org, the external key doesn't. Fill the External ID field on the parent, then head the child column `Account.External_Id__c` (`Account__r.External_Id__c` for a custom lookup). See `assets/bulk/bulk-upsert-external-id.apex`.
+
 ## Bulk API Limits
 
 | Limit | Value |
 |-------|-------|
-| Batches per 24 hours | 10,000 |
-| Records per 24 hours | 10,000,000 |
+| Batches per 24 hours | 15,000, shared by Bulk API and Bulk API 2.0 |
+| Records per 24 hours | 150,000,000 |
 | Max file size | 100 MB |
 | Max concurrent jobs | 100 |
 
 ## Error Handling
 
 ```bash
-# Check job status
-sf data resume --job-id [job-id] --target-org myorg
+# Job still running: wait for it, on the machine that started it
+# (update, upsert and delete each have their own resume command)
+sf data import resume --job-id [job-id]
 
-# Get results
+# Job finished: write the successful and failed rows to CSV files
 sf data bulk results --job-id [job-id] --target-org myorg
 ```
 

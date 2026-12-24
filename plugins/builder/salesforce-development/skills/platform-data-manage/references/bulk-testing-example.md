@@ -71,7 +71,7 @@ sf data import bulk \
 
 ## Method 3: JSON Tree Import
 
-For hierarchical test data with relationships:
+For hierarchical test data with relationships. Every record needs its own `referenceId`, children included. A file passed with `--files` holds up to 200 records, so use Method 1 or 2 to go past the 200-record trigger batch.
 
 ```json
 {
@@ -83,7 +83,7 @@ For hierarchical test data with relationships:
       "Contacts": {
         "records": [
           {
-            "attributes": {"type": "Contact"},
+            "attributes": {"type": "Contact", "referenceId": "ContactRef1"},
             "FirstName": "Test",
             "LastName": "Contact 1"
           }
