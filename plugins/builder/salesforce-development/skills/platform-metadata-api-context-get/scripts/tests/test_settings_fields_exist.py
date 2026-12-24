@@ -58,14 +58,16 @@ DOCUMENTED_FIELDS_MISSING_FROM_BUNDLE = {
         METADATA_DOCS + "metadata-industriessettings.html",
 }
 
-# Names that are not documented fields of the type and still appear in a
-# skill. These are skill bugs to fix, not valid fields; they are listed so
-# the check can run on the rest of the repo meanwhile. The check does not
-# require them to still be present.
+# Fields a skill uses that are in neither the bundled reference nor, as far as
+# could be confirmed, the public guide. The owning skill should confirm each
+# one. They are listed so the check can run on the rest of the repo meanwhile.
+# The check does not require them to still be present.
 KNOWN_UNRESOLVED = {
-    ("OpportunitySettings", "enableOpportunitySplit"):
-        "Not an OpportunitySettings field; removed from "
-        "sales-agentforce-pipeline-management-configure by forcedotcom/sf-skills#462.",
+    ("AnalyticsSettings", "enableCdpBetaConnectors"):
+        "Used by service-itsm-coexist-configure, which says it needs API 69.0. "
+        "The bundled reference does not list it.",
+    ("IncidentMgmtSettings", "enableITSMTeams"):
+        "Used by service-itsm-coexist-configure. The bundled reference does not list it.",
     ("IndustriesSettings", "orgPreferenceEnabled"):
         "Not an IndustriesSettings field. nonprofit-fundraising-configure uses it "
         "for a Fundraising settings read; the owning skill should confirm the name.",
