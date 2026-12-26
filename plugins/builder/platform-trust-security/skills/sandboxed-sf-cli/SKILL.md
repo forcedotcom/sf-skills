@@ -6,7 +6,7 @@ metadata:
   domains: ["Platform"]
   cliTools:
     - tool: ["sf"]
-      semver: ">=2.0.0"
+      semver: ">=2.124.3"
     - tool: ["openshell"]
       semver: ">=0.1.12"
 ---
@@ -57,8 +57,9 @@ host for this workflow.
 ## What the bundled profile allows
 
 [assets/salesforce.yaml](assets/salesforce.yaml) allows GET, POST and PATCH on
-`/services/data/**`, plus GET on `/services/oauth2/userinfo`. Queries, REST API calls and
-record creates and updates fit. These do not:
+`/services/data/**`, plus GET on `/services/data` for API version discovery and
+`/services/oauth2/userinfo` for login. Queries, REST API calls and record creates and
+updates fit. These do not:
 
 - Record deletes (`sf data delete record`) and Bulk API uploads, which use DELETE and PUT.
 - `sf apex run` and, by default, `sf project deploy` and `sf project retrieve`, which use

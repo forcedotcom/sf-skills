@@ -19,7 +19,7 @@
 # Wrap the issued placeholder in a JWT-shaped alias before calling it:
 #   H=$(printf '{"alg":"none","typ":"JWT"}' | base64 -w0 | tr '+/' '-_' | tr -d '=')
 #   export SF_ACCESS_TOKEN="$H.e30.OPENSHELL-RESOLVE-ENV-${SF_ACCESS_TOKEN#openshell:resolve:env:}"
-#   sf org login access-token --instance-url https://MYDOMAIN.my.salesforce.com --no-prompt
+#   sf org login access-token --instance-url https://MYDOMAIN.my.salesforce.com --no-prompt --set-default
 # Smoke test: sf api request rest /services/data/v64.0/limits
 id: salesforce
 display_name: Salesforce
@@ -53,6 +53,7 @@ endpoints:
     protocol: rest
     enforcement: enforce
     rules:
+      - allow: { method: GET, path: "/services/data" }
       - allow: { method: GET, path: "/services/data/**" }
       - allow: { method: POST, path: "/services/data/**" }
       - allow: { method: PATCH, path: "/services/data/**" }
