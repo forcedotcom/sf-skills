@@ -7,6 +7,12 @@ and this plugin adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Added
+
+- `sandboxed-sf-cli`: run `sf` inside an NVIDIA OpenShell sandbox where the agent never holds a
+  Salesforce credential. The gateway mints tokens with an External Client App and the proxy
+  injects them only at the org's My Domain host.
+
 ## [0.3.0] — 2026-12-04
 
 ### Changed

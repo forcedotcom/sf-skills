@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Run one sf CLI command inside the OpenShell sandbox named by SF_SANDBOX.
+# The sandbox holds only an OpenShell placeholder; the gateway holds the token.
+# Usage: sfx data query -q "SELECT Name FROM Account LIMIT 5"
+set -euo pipefail
+sandbox="${SF_SANDBOX:?set SF_SANDBOX to the OpenShell sandbox name}"
+if ! command -v openshell >/dev/null 2>&1; then
+  echo "sfx: openshell is not installed; refusing to run sf on this machine" >&2
+  exit 125
+fi
+args=()
+for a in "$@"; do args+=("$(printf '%q' "$a")"); done
+exec openshell sandbox exec -n "$sandbox" --no-tty -- bash -lc "SF_DISABLE_TELEMETRY=true sf ${args[*]}"
