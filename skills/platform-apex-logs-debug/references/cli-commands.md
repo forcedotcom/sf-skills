@@ -177,7 +177,7 @@ sf apex get log --log-id 07Lxx0000000000 --target-org my-org | \
 
 # Find limit usage
 sf apex get log --log-id 07Lxx0000000000 --target-org my-org | \
-  rg "LIMIT_USAGE"
+  rg -A 12 '\|LIMIT_USAGE\|'
 
 # Find slow operations (method timing)
 sf apex get log --log-id 07Lxx0000000000 --target-org my-org | \
@@ -294,7 +294,7 @@ echo "Deleted $COUNT logs"
 
 ### Log Too Large
 
-Logs over 2MB are truncated. Solutions:
+Logs over 20 MB are truncated. Solutions:
 
 1. **Reduce debug level:**
    ```text
