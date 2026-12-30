@@ -68,18 +68,20 @@ OUTPUT="id"
 
 usage() { sed -n '2,/^set -uo/p' "$0" | sed '/^set -uo/d; s/^# \{0,1\}//; s/^#//'; }
 
+# Each value-taking flag checks that its value exists: otherwise a trailing flag
+# makes the shift fail without consuming anything and this loop never ends.
 while [ $# -gt 0 ]; do
   case "$1" in
-    --target-org|-o) TARGET_ORG="${2:-}"; shift 2 ;;
-    --last-name)     LAST_NAME="${2:-}"; shift 2 ;;
-    --email)         EMAIL="${2:-}"; shift 2 ;;
-    --username)      USERNAME="${2:-}"; shift 2 ;;
-    --company)       COMPANY="${2:-}"; shift 2 ;;
-    --country)       COUNTRY="${2:-}"; shift 2 ;;
-    --template-id)   TEMPLATE_ID="${2:-}"; shift 2 ;;
-    --edition)       EDITION="${2:-}"; shift 2 ;;
-    --first-name)    FIRST_NAME="${2:-}"; shift 2 ;;
-    --output-dir)    OUTPUT_DIR="${2:-}"; shift 2 ;;
+    --target-org|-o) [ "$#" -ge 2 ] || die "--target-org requires a value."; TARGET_ORG="${2:-}"; shift 2 ;;
+    --last-name)     [ "$#" -ge 2 ] || die "--last-name requires a value."; LAST_NAME="${2:-}"; shift 2 ;;
+    --email)         [ "$#" -ge 2 ] || die "--email requires a value."; EMAIL="${2:-}"; shift 2 ;;
+    --username)      [ "$#" -ge 2 ] || die "--username requires a value."; USERNAME="${2:-}"; shift 2 ;;
+    --company)       [ "$#" -ge 2 ] || die "--company requires a value."; COMPANY="${2:-}"; shift 2 ;;
+    --country)       [ "$#" -ge 2 ] || die "--country requires a value."; COUNTRY="${2:-}"; shift 2 ;;
+    --template-id)   [ "$#" -ge 2 ] || die "--template-id requires a value."; TEMPLATE_ID="${2:-}"; shift 2 ;;
+    --edition)       [ "$#" -ge 2 ] || die "--edition requires a value."; EDITION="${2:-}"; shift 2 ;;
+    --first-name)    [ "$#" -ge 2 ] || die "--first-name requires a value."; FIRST_NAME="${2:-}"; shift 2 ;;
+    --output-dir)    [ "$#" -ge 2 ] || die "--output-dir requires a value."; OUTPUT_DIR="${2:-}"; shift 2 ;;
     --json)          OUTPUT="json"; shift ;;
     --help|-h)       usage; exit 0 ;;
     *)               die "Unknown argument: $1" ;;

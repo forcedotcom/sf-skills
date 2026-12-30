@@ -87,19 +87,25 @@ sf project deploy start \
   --target-org <same-alias>
 ```
 
-**Check an org's API version:**
+**Check the deploy target's API ceiling**
+
+Set `ORG_ALIAS` to the deploy target's alias, then run this read-only request.
 
 ```bash
-sf org display --target-org <alias>
+set -o pipefail
+FORCE_COLOR=0 sf api request rest "/services/data/" --target-org "$ORG_ALIAS" |
+  jq -er 'max_by(.version | tonumber) | .version // empty'
 ```
 
-Look for `"API Version"` in the output (e.g., `63.0`).
+The command prints the highest API version the org reports, such as `63.0`. Compare it
+with the version in the built bundle's GraphQL URL. A bundle that requests `v65.0`
+against a target that supports up to `v63.0` needs to be rebuilt for the target org.
 
 **Prevention:** Always run `sf config set target-org=<deploy-target>` **before** `npm run build`. The workflow (Step 1 of verifying) calls this out, but it's easy to forget when iterating.
 
-**Why it's silent:** The 404 happens in the SDK's GraphQL fetch, which throws a generic network error. The stack trace points at `fetchI18nContext`, but doesn't say "wrong API version"; you have to infer it from the 404. A mismatch of one minor version (e.g., v63 → v64) usually works (backward-compatible); a mismatch of two or more (v63 → v65) reliably breaks.
+**Why it's silent:** The SDK's GraphQL fetch reports a generic network error. Check the failed request's URL to see which API version the bundle is using.
 
-**Not the same as the version floor:** The bake-in above is a *mismatch* problem (two orgs, different versions). Separate from it is a hard floor: runtime label resolution over GraphQL for UI Bundles works from **API v68.0 (the 264 release)** onward. The `platform.labels` field appears in the schema at v67.0, but the end-to-end feature is functional for UI Bundles at 264.4 / v68.0; on an org below that, a localized bundle renders blank or shows raw key names. This is why precondition 4 queries the org's actual maximum API version (via `check-org-api-version.sh`) before starting, rather than trusting the `sourceApiVersion` declared in `sfdx-project.json`: that field records what you declared, not what the org supports, so an org that old can't run this pattern even when the file check passes. Confirm an org's ceiling with `sf org display --target-org <alias>` (the `API Version` row) or by opening `/services/data/` and checking the highest `vNN.0` listed.
+**Not the same as the version floor:** The bake-in above is a *mismatch* problem (two orgs, different versions). Separate from it is a hard floor: runtime label resolution over GraphQL for UI Bundles works from **API v68.0 (the 264 release)** onward. The `platform.labels` field appears in the schema at v67.0, but the end-to-end feature is functional for UI Bundles at 264.4 / v68.0; on an org below that, a localized bundle renders blank or shows raw key names. This is why precondition 4 queries the org's actual maximum API version (via `check-org-api-version.sh`) before starting, rather than trusting the `sourceApiVersion` declared in `sfdx-project.json`: that field records what you declared, not what the org supports, so an org that old can't run this pattern even when the file check passes. Confirm an org's ceiling with `bash <SKILL_DIR>/scripts/check-org-api-version.sh <alias>` or by opening `/services/data/` and checking the highest `vNN.0` listed.
 
 **Version floor is not the same as release timing:** The precondition blocks orgs older than v68.0, but it cannot distinguish patch releases within v68 (264.3 vs 264.4 both report v68.0). If this skill is deployed to orgs mid-rollout (on 264.3, before 264.4 is live), it can still produce non-functional localized bundles. That is a release-coordination concern handled by when the skill ships, not by this check.
 

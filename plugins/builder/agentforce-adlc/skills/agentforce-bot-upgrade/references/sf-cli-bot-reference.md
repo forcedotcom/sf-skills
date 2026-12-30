@@ -1,8 +1,8 @@
 # SF CLI Bot Reference
 
-Essential SF CLI command sequence for Mode A (org-backed retrieval) after inputs are finalized (`--org-alias`, `--bot`, `--bot-version`).
+Essential SF CLI command sequence for Online mode (org-backed retrieval) after inputs are finalized (`--org-alias`, `--bot`, `--bot-version`).
 
-Do not use this reference in Mode B (offline metadata input). In offline mode, skip SF CLI retrieval and continue with extraction/mapping from local XML metadata files.
+Do not use this reference in Offline mode (local metadata input). In offline mode, skip SF CLI retrieval and continue with extraction/mapping from local XML metadata files.
 
 ## 1) Prerequisite checks
 
@@ -24,6 +24,19 @@ sf org login web --instance-url <LOGIN_URL> --alias <ALIAS>
 
 - **`--interactive=false`**: do NOT prompt. Halt with an explicit error: `No authenticated org found for the provided --org-alias; run sf org login web and retry.`
 
+Check the installed sf CLI version. Step 4 uses it to decide whether to mark the committed agent as converted from a bot (`--source-type Bot` needs sf CLI 2.159.7 or later):
+
+```bash
+sf version --json
+```
+
+Read `cliVersion` (for example `@salesforce/cli/2.159.7`) and compare its version number with 2.159.7:
+
+- **2.159.7 or later**: set `source_type_supported=true`.
+- **Older than 2.159.7**: set `source_type_supported=false`. Do not update the CLI and do not prompt. Show this warning to the user right away and add it to the run report: `Warning: sf CLI <version> is older than 2.159.7, so the agent is not marked as converted from a bot. Use sf CLI 2.159.7 or later to mark it.`
+
+This check is the same for `--interactive=true` and `--interactive=false`.
+
 ## 2) Validate bot and version
 
 `BotVersion.VersionNumber` is a numeric field, but `<bot-version>` is supplied in the `v1`/`v2`/`v3` format. Derive `<version-number>` by stripping the leading `v` from `<bot-version>` (e.g. `v1` -> `1`, `v12` -> `12`) and use that numeric value in the SOQL filter. Keep the original `<bot-version>` (`vN`) form for the metadata retrieval in section 3.
@@ -31,7 +44,7 @@ sf org login web --instance-url <LOGIN_URL> --alias <ALIAS>
 Listing bots:
 ```bash
 sf data query --json --target-org <org-alias> \
-  --query "SELECT BotDefinition.MasterLabel FROM BotDefinition WHERE Type = 'Bot'"
+  --query "SELECT MasterLabel FROM BotDefinition WHERE Type = 'Bot'"
 ```
 
 Listing bot versions:
@@ -39,6 +52,20 @@ Listing bot versions:
 sf data query --json --target-org <org-alias> \
   --query "SELECT Id, VersionNumber, Status FROM BotVersion WHERE BotDefinition.Type = 'Bot'"
 ```
+
+Validating the target bot:
+```bash
+sf data query --json --target-org <org-alias> \
+  --query "SELECT Id, DeveloperName, MasterLabel FROM BotDefinition WHERE Type = 'Bot' AND DeveloperName = '<bot-name>'"
+```
+
+Validating the target bot version:
+```bash
+sf data query --json --target-org <org-alias> \
+  --query "SELECT Id, VersionNumber, Status FROM BotVersion WHERE BotDefinition.DeveloperName = '<bot-name>' AND VersionNumber = <version-number>"
+```
+
+Each validation query must return exactly one record. If either returns zero records, the bot or version does not exist in the target org: in interactive mode, show the user the bot/version listing above and ask them to pick a valid entry; in non-interactive mode, halt with an explicit error naming the missing `<bot-name>` or `<bot-version>`.
 
 ## 3) Retrieve bot metadata
 

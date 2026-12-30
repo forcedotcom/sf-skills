@@ -180,16 +180,10 @@ The site plugin injects `SFDC_ENV.language` per request and serves non-default h
 Install these first (Step 4 of the main workflow):
 
 ```bash
-npm install i18next react-i18next i18next-chained-backend i18next-localstorage-backend
+npm install --save-exact i18next@24.2.3 react-i18next@15.7.4 i18next-chained-backend@4.6.2 i18next-localstorage-backend@4.2.0
 ```
 
 Use aligned `@salesforce/platform-sdk`, `@salesforce/vite-plugin-ui-bundle`, and `@salesforce/ui-bundle` packages at **≥11.49.3**. Platform SDK 11.45.0 introduced the `labelFallback` option and shipped `BASE_VALUE` default, but the B2C local-preview entry `@salesforce/vite-plugin-ui-bundle/site` first appears in the 11.49.x line. Version 11.49.3 is therefore the common floor for this B2C-capable workflow. Earlier history: the i18n subpath existed in 11.4.1, 11.7.0 added `reloadI18nContext`, and 11.42.1 added namespace batching for the 100-name labels-query limit.
-
-Known-good companion versions:
-- `i18next` **^24.2.2**
-- `react-i18next` **^15.5.1**
-- `i18next-chained-backend` **^4.6.2**
-- `i18next-localstorage-backend` **^4.2.0**
 
 ---
 

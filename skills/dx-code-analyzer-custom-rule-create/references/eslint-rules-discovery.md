@@ -98,7 +98,7 @@ sf code-analyzer rules --rule-selector eslint | grep -i "@lwc"
 
 When a built-in rule exists:
 
-1. **Create `eslint.config.js`** if it doesn't exist:
+1. **Create `eslint.config.js`** only if you need rule options (a plain core rule like `no-console` is already listed and selectable as `eslint:no-console` without it):
    ```javascript
    module.exports = [
      {

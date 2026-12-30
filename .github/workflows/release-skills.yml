@@ -14,6 +14,7 @@ on:
 permissions:
   contents: write
   packages: write
+  id-token: write # required for npm trusted publishing (OIDC)
 
 jobs:
   release:
@@ -74,11 +75,14 @@ jobs:
           token: ${{ secrets.IDEE_GH_TOKEN }}
           skipIfReleaseExists: true
 
+      # Trusted publishing needs npm >= 11.5.1; Node 22 ships npm 10.x.
+      - name: Upgrade npm for trusted publishing
+        if: ${{ steps.changelog.outputs.skipped == 'false' && steps.release.outputs.id != '' }}
+        run: npm install -g npm@^11.5.1
+
+      # No NPM_TOKEN: npm exchanges the GitHub OIDC token for a short-lived
+      # publish credential and attaches provenance automatically.
       - name: Publish to npm
         id: publish
         if: ${{ steps.changelog.outputs.skipped == 'false' && steps.release.outputs.id != '' }}
-        run: |
-          echo "//registry.npmjs.org/:_authToken=$NPM_TOKEN" > ~/.npmrc
-          npm publish --access public
-        env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --access public

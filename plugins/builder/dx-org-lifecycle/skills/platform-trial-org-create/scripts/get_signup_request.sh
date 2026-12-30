@@ -63,13 +63,15 @@ DELAY=20
 
 usage() { sed -n '2,/^set -uo/p' "$0" | sed '/^set -uo/d; s/^# \{0,1\}//; s/^#//'; }
 
+# Each value-taking flag checks that its value exists: otherwise a trailing flag
+# makes the shift fail without consuming anything and this loop never ends.
 while [ $# -gt 0 ]; do
   case "$1" in
-    --target-org|-o) TARGET_ORG="${2:-}"; shift 2 ;;
-    --id|-i)         SR_ID="${2:-}"; shift 2 ;;
-    --output-dir)    OUTPUT_DIR="${2:-}"; shift 2 ;;
-    --max-attempts)  MAX_ATTEMPTS="${2:-}"; shift 2 ;;
-    --delay)         DELAY="${2:-}"; shift 2 ;;
+    --target-org|-o) [ "$#" -ge 2 ] || die "--target-org requires a value."; TARGET_ORG="${2:-}"; shift 2 ;;
+    --id|-i)         [ "$#" -ge 2 ] || die "--id requires a value."; SR_ID="${2:-}"; shift 2 ;;
+    --output-dir)    [ "$#" -ge 2 ] || die "--output-dir requires a value."; OUTPUT_DIR="${2:-}"; shift 2 ;;
+    --max-attempts)  [ "$#" -ge 2 ] || die "--max-attempts requires a value."; MAX_ATTEMPTS="${2:-}"; shift 2 ;;
+    --delay)         [ "$#" -ge 2 ] || die "--delay requires a value."; DELAY="${2:-}"; shift 2 ;;
     --help|-h)       usage; exit 0 ;;
     *)               die "Unknown argument: $1" ;;
   esac
@@ -91,7 +93,13 @@ read_record() {
     printf '%s' "$resp" | jq -r '"\(.name // .code // "ERROR"): \(.message // "unknown error")"' >&2
     return 1
   fi
-  RESULT="$(printf '%s' "$resp" | jq '.result')"
+  # Keep only the fields the caller reports. The record also carries AuthCode (an
+  # OAuth authorization code); RESULT is printed and written to the output
+  # artifact, so it must never reach the model's context or the artifact.
+  RESULT="$(printf '%s' "$resp" | jq '
+    ["attributes","Id","Status","CreatedOrgId","CreatedOrgInstance","Username",
+     "ResolvedTemplateId","TemplateDescription","LoginUrl","ErrorCode"] as $keep
+    | .result | with_entries(select(.key as $k | $keep | index($k)))')"
   RECORD_STATUS="$(printf '%s' "$RESULT" | jq -r '.Status // ""' | tr '[:upper:]' '[:lower:]')"
   CREATED_ORG_ID="$(printf '%s' "$RESULT" | jq -r '.CreatedOrgId // ""')"
   return 0

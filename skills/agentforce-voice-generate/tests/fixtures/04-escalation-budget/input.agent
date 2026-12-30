@@ -1,0 +1,13 @@
+topic Account_Lookup:
+    label: "Account Lookup"
+    description: "Look up a caller's account after understanding their request."
+
+    reasoning:
+        instructions: ->
+            | Ask the caller for the name on the account.
+            | If you can't understand the caller after a few tries, transfer them to a human agent.
+
+        actions:
+            save_name: @utils.setVariables
+                description: "Store the name the caller provided."
+                with account_name = ...

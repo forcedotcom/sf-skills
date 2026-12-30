@@ -7,6 +7,100 @@ and this plugin adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [2.11.0] — 2026-12-14
+
+### Added
+
+- **Compute is now a recommended companion plugin.** Plugin recommendations can suggest the `compute` plugin, and `/salesforce-development:plugin-install` can install it, when you scaffold, deploy, invoke, observe, scale, retrieve, or tear down Salesforce Compute apps.
+
+### Fixed
+
+- Plugin installs require a named affirmative request or a matching affirmative structured answer; generic replies, negative answers, and stale offers never authorize installation. Source-preview confirmation is single-use on both hosts, and failed confirmation cannot grant consent.
+- Removed automatic install approval and narrowed shell grants in locally owned commands and skills. Normal host permissions apply to installs; imported skill permissions are unchanged.
+- Removed matched prompt words from telemetry and local proposal storage; legacy buffered matched words are no longer sent. Recommendation/install counts and fixed startup signals remain.
+
+### Changed
+
+- Headless 360 opt-in is now a boolean, off by default. Claude users with legacy string settings must explicitly re-enable it after upgrading; those values otherwise stay off. Codex saved preferences and legacy environment overrides remain supported.
+- Updated skills: `platform-data-manage`, `platform-permission-set-generate`.
+
+## [2.10.0] — 2026-12-04
+
+### Changed
+
+- Skills-first enforcement now blocks writes instead of reads. A raw `sf data create`, `update`, `delete`, `upsert` or `import` call (including `sf data import tree`) is blocked until `platform-data-manage` is dispatched, and raw anonymous Apex (`sf apex run`, not `sf apex run test`) is blocked until `platform-apex-anonymous-run` or `platform-data-manage` is dispatched. A read-only `sf data query` now gets only an advisory and runs. Every `sf` call in a compound command is checked, so running one owning skill no longer lets a different blocked call in the same command through, and the legacy `sfdx force:...` and `sf force:...` spellings are checked too. The check also covers the PowerShell tool, not only Bash. PowerShell commands are read on a best-effort basis: `Invoke-Expression`, `Start-Process`, `pwsh -c`, a command name held in a variable, and sub-commands held in a variable or splatted (`sf @args`) are not checked. The block message says every matching call stays blocked, on every prompt, until the owning skill is dispatched. ([sf-skills#379](https://github.com/forcedotcom/sf-skills/issues/379), reported by [@camclarkson-efex](https://github.com/camclarkson-efex))
+- Updated skills: `automation-flow-generate`, `platform-apex-generate`, `platform-custom-field-generate`, `platform-custom-metadata-type-generate`, `platform-custom-object-generate`, `platform-custom-setting-generate`, `platform-lightning-app-coordinate`, `platform-metadata-discovery-get`, `platform-metadata-grounding-get`, `platform-sharing-rules-generate`, `platform-value-set-generate`.
+
+### Added
+
+- On Codex, when an `sf` command the agent runs fails with a permission error on `~/.sf` or `~/.sfdx`, or with a DNS error (`ENOTFOUND`, `EAI_AGAIN`, `getaddrinfo`) while your Codex config does not enable network, the agent gets a note naming the sandbox as the cause instead of reporting the CLI as missing (once the plugin's Codex hooks are trusted). `status` and the startup banner show one row when your Codex config does not appear to allow `sf` writes and network (a heuristic read of `config.toml`). `sf-context codex-sandbox plan` shows, and `apply --yes` writes after your confirmation, a `salesforce-dev` permissions profile in `~/.codex/config.toml` with a backup; it refuses and prints manual steps when it finds a conflicting `sandbox_mode`, `sandbox_workspace_write`, or `permissions` setting, or cannot confirm the result is valid TOML.
+
+### Fixed
+
+- A bare "yes" or "ok" no longer installs a plugin from an offer you never saw. Reply `install <name>` to install a suggested plugin.
+- Plugin text files now check out with LF line endings.
+- The deploy and delete org check now checks the org named with `--target-org` or `-o` when every `sf project deploy` or `delete` in the command names one, instead of the default org. Such a command no longer needs a default org, and it is denied when the named org is unreachable even if the default org is fine. Commands without a literal target org still use the default org. Deny messages name the org that was checked. ([sf-skills#377](https://github.com/forcedotcom/sf-skills/issues/377), reported by [@seb-schi](https://github.com/seb-schi))
+- Skills-first no longer blocks a command that only mentions an `sf` command (in a commit message, a `gh issue create` body or a heredoc), and `npx @salesforce/cli` calls now count. The block message now also names the skills that can satisfy it, and says it repeats on each prompt until one of them is dispatched. ([sf-skills#379](https://github.com/forcedotcom/sf-skills/issues/379), reported by [@camclarkson-efex](https://github.com/camclarkson-efex))
+- Editing or writing a file that no installed skill owns, such as a Markdown note, is no longer blocked by a plugin-install proposal based on your earlier prompt. Plugin recommendations still appear for raw `sf` commands. ([sf-skills#411](https://github.com/forcedotcom/sf-skills/issues/411), reported by [@dmgerow](https://github.com/dmgerow))
+- The plugin-catalog check before raw tool calls no longer repeats recommendations: a plugin already proposed earlier in the session is not listed again, and a later call with nothing new to propose stays silent. A lower-confidence match is still mentioned once and never blocks a call on its own. ([sf-skills#389](https://github.com/forcedotcom/sf-skills/issues/389), reported by [@seb-schi](https://github.com/seb-schi))
+- Bash commands that never run `sf` or `sfdx` skip the plugin-catalog check, so they no longer get a plugin proposal or deny. The deny message now says only this plugin's skills were checked. ([sf-skills#441](https://github.com/forcedotcom/sf-skills/issues/441), reported by [@amajewskiSFDC](https://github.com/amajewskiSFDC))
+- The prompt hook no longer injects connect-org guidance for bare "connect", "sign in" or "log in" prompts, or for prompts about GitHub, connectors, MCP, passkeys or website login pages; it now needs an org context such as "log in to my sandbox" or `sf org login`. When a target org is already set, the guidance no longer asks the model to confirm that target. ([sf-skills#388](https://github.com/forcedotcom/sf-skills/issues/388), reported by [@seb-schi](https://github.com/seb-schi))
+- The plugin no longer leaves empty `.sf` folders in project subfolders such as `force-app/main/default/flows` after a `cd`. Project-local plugin state now lives in the `.sf` folder at the project root (the nearest folder above with `sfdx-project.json`), and `.sf` is created only when something is written. Stray `.sf` folders from earlier versions are ignored and safe to delete. ([sf-skills#421](https://github.com/forcedotcom/sf-skills/issues/421), reported by [@pozil](https://github.com/pozil))
+
+## [2.9.0] — 2026-11-20
+
+### Changed
+
+- Updated skills: `dx-org-manage`, `platform-apex-test-generate`, `platform-custom-application-generate`, `platform-data-and-tooling-api-context-get`, `platform-lightning-app-coordinate`, `platform-metadata-grounding-get`, `platform-report-generate`, `platform-sharing-rules-generate`.
+
+### Fixed
+
+- Codex `status` and `check-tools` report missing MCP launch prerequisites. Run the packaged launcher with `--dry-run` for offline JSON diagnostics.
+- `check-tools` now reports why a tool command failed (exit code and first error line) instead of saying it is not installed, not found, or that no default org is configured. Inside the Codex sandbox, network checks show as not checked unless the Codex network proxy is active and a blocked write under `~/.sf` gets an escalation hint.
+- Read-only `sf` checks no longer report the CLI, Code Analyzer or the default org as missing when `~/.sf` is not writable, such as under the Codex workspace-write sandbox. The README now lists the Codex writable-roots, launch-directory and reinstall requirements.
+- Codex MCP servers now honor Salesforce CLI keychain settings so they can connect to orgs authenticated with a file-backed key.
+- On Codex, `salesforce-lsp`, `salesforce-metadata-experts` and `salesforce-metadata-grounding` now start in your Salesforce DX project even when Codex's shared background service was started from another folder, so they no longer exit with "no Salesforce project". All four Codex MCP servers start in the session folder and find the installed plugin themselves, so they connect in the first session after install and after each plugin update. Headless 360 no longer needs to be enabled again after an update, and setup and `status` stop asking for that. If the plugin cannot be located, the server says so and asks you to start a new Codex session. Node installed only through nvm is now found.
+
+## [2.8.0] — 2026-11-13
+
+### Added
+
+- Skills-first enforcement can now be downgraded. Set `SF_PLUGIN_SKILLS_FIRST` (or the **Skills-first enforcement** plugin option) to `advisory` to warn instead of blocking raw `sf data query`, `sf project retrieve`, `sf apex run test` and `sf project generate manifest`, or to `off` to silence skills-first advice. The default stays `enforce`. Session start shows a one-line notice naming its source (the environment variable or the plugin option) when the mode is not `enforce` (not in `off` UI mode), and the Codex startup banner shows it for the environment variable. The block message now says a skill dispatch resets after `/clear` or compaction. ([sf-skills#417](https://github.com/forcedotcom/sf-skills/issues/417), reported by [@raufeisen](https://github.com/raufeisen))
+
+### Changed
+
+- Resuming a session with `claude --resume` now keeps the skills-first skills Claude already loaded in that session, so their raw `sf` commands are no longer blocked again right after the resume. Starting a new session, `/clear` and compaction still reset it, and only skills loaded by their `salesforce-development:`-qualified name count. ([sf-skills#417](https://github.com/forcedotcom/sf-skills/issues/417), reported by [@raufeisen](https://github.com/raufeisen))
+
+### Fixed
+
+- `platform-destructive-deploy` can now finish a confirmed deletion in production. After validation it shows how many Apex tests ran. If any ran, it promotes the validated job with a confirmed quick deploy, which the deploy gate allows, instead of `sf project deploy start` with destructive changes, which the gate always blocks in production. If none ran, Salesforce won't quick-deploy the validation, so before asking you to confirm, the skill tells you and gives you the exact command to run yourself. The deploy gate's message for a blocked production deletion now points to the quick-deploy route. ([sf-skills#398](https://github.com/forcedotcom/sf-skills/issues/398), reported by [@seb-schi](https://github.com/seb-schi))
+- Standalone `npx skills add forcedotcom/sf-skills` installs no longer include `platform-destructive-deploy`, `platform-environment-validate`, `platform-capability-search` and `platform-lsp-integrate`, which run commands that ship only with the plugin. Name one with `-s` to install it anyway. ([sf-skills#370](https://github.com/forcedotcom/sf-skills/issues/370), reported by [@dmgerow](https://github.com/dmgerow))
+- `platform-destructive-deploy` now asks for production confirmation when the deploy gate is missing or can't confirm the org type (`unknown`, including when Python 3 isn't found), instead of continuing as if the org weren't production. ([sf-skills#370](https://github.com/forcedotcom/sf-skills/issues/370), reported by [@dmgerow](https://github.com/dmgerow))
+- On Windows, hooks no longer open visible `cmd.exe` console windows when a session starts or ends (or on `/clear`). Salesforce CLI calls made by the hooks and by the detached telemetry sender now start without a console window. ([sf-skills#412](https://github.com/forcedotcom/sf-skills/issues/412), reported by [@nvuillam](https://github.com/nvuillam), fix contributed in [sf-skills#413](https://github.com/forcedotcom/sf-skills/pull/413))
+- Plugin recommendations no longer read subagent hand-backs or the Claude in Chrome guide as your words. These host messages could trigger a recommendation you did not ask for, or a denied Write, and the guide could push your own request out of what was matched. ([sf-skills#363](https://github.com/forcedotcom/sf-skills/issues/363), reported by [@Z-kondokazuhiro](https://github.com/Z-kondokazuhiro))
+- On Windows, installing a recommended plugin no longer opens a console window, and works when `claude` or `codex` is installed as an npm `.cmd` shim. If the install hangs, it stops at the timeout instead of hanging the session, and the CLI process behind the shim is also stopped where possible.
+- Installing a recommended plugin now reports a missing `claude` or `codex` as not found on PATH.
+
+## [2.7.0] — 2026-11-06
+
+### Added
+
+- Session start now shows when plugin recommendations are not at the default `standard`
+  sensitivity, or are off: the level and threshold, where it is set, and how to reset it. It
+  appears in Claude Code and Codex inside a Salesforce project, as one line in Claude Code `plain` mode
+  (Codex shows both lines), and not at all in `off` mode.
+- **Packaging is now a recommended companion plugin.** The `dx-packaging` plugin is available for
+  recommendation as of 2.7.0. Plugin recommendations can suggest it, and
+  `/salesforce-development:plugin-install` can install it, when you work on managed-package
+  post-install setup, subscriber push upgrades, or the 2GP cutover for a converted 1GP managed
+  package.
+
+### Changed
+
+- `dx-project-create` drops the `salesforce-metadata-experts` MCP server reference and adds the Vue
+  template and the optional `sf template generate project` flags.
+- Updated skills: `platform-custom-field-generate`, `platform-custom-metadata-type-generate`, `platform-custom-setting-generate`, `platform-flexipage-generate`, `platform-report-generate`.
+
 ## [2.6.0] — 2026-10-30
 
 ### Added

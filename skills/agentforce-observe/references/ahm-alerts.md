@@ -22,9 +22,10 @@ Use this reference when the user wants to:
 7. [Create an alert](#create-an-alert) — POST vs GET field names, `filterContext`, thresholds, full schema, enums, troubleshooting
 8. [Update an alert](#update-an-alert) — PUT in place
 9. [Delete an alert](#delete-an-alert)
-10. [Trigger history — inspect triggered notifications](#trigger-history--inspect-triggered-notifications)
-11. [Verify metric value via Semantic Engine Gateway](#verify-metric-value-via-semantic-engine-gateway-condensed)
-12. [Global troubleshooting](#global-troubleshooting)
+10. [Force-evaluate an alert](#force-evaluate-an-alert) — `/run`, fires real notifications
+11. [Trigger history — inspect triggered notifications](#trigger-history--inspect-triggered-notifications)
+12. [Verify metric value via Semantic Engine Gateway](#verify-metric-value-via-semantic-engine-gateway-condensed)
+13. [Global troubleshooting](#global-troubleshooting)
 
 ---
 
@@ -316,7 +317,7 @@ Pull the `id` of the chosen `_mtc` — it goes into `thresholds.conditions[].lef
 
 ### Screening: does the metric make sense at a short window?
 
-The SDM doesn't block nonsense; apply judgement:
+The SDM doesn't block nonsense. This table is **advice to give the user**; it does not change the creation defaults (10-minute schedule, 15-minute lookback — see "Default schedule and lookback"):
 
 | Metric shape | Smallest useful window | Short-window (≤ 1h) alert? |
 |---|---|---|
@@ -328,7 +329,7 @@ The SDM doesn't block nonsense; apply judgement:
 
 > **Minimum-volume guard.** Even for ratios, check the denominator: a 100% error rate on 1 session in 15 min is noise. The API has no built-in guard — pre-filter via a sub-metric requiring N > threshold sessions, or combine a rate threshold AND an absolute-count threshold in `thresholds.conditions[]`.
 
-Use short-window rate metrics with `schedule.minuteLevelFrequency ≤ 60` and `timeContext.operator = LastNHours|LastNMinutes`; use daily+ metrics only with `minuteLevelFrequency ≥ 1440` and `LastNDays`/`LastNWeeks`.
+See the table above for which windows suit which metric shapes. It is advice for the user only: creation still uses the defaults in "Default schedule and lookback" below unless the user states a schedule or lookback. If the metric is a poor fit for the window used, say so and offer a better one.
 
 ---
 
@@ -397,6 +398,17 @@ Troubleshooting:
 
 `POST /services/data/v66.0/tableau/dataAlerts`. Inputs come from the sections above: `modelApiNameOrId` (SDM `apiName`/`id`), `metricId` (`_mtc` `id`), and `filterContext` (agent name/type from the DLO query above).
 
+### Default schedule and lookback
+
+Unless the user explicitly states a schedule or lookback, **always create with:**
+
+| Setting | Default | Body fields |
+|---|---|---|
+| Schedule (how often it evaluates) | **every 10 minutes** | `"schedule": {"type": "EveryNMinutes", "minuteLevelFrequency": 10}` |
+| Lookback window | **last 15 minutes** | `"timeContext": {"operator": "LastNMinutes", "values": ["15"]}` |
+
+Use **1 hour** (`LastNHours ["1"]`) or **1 day** (`LastNDays ["1"]`) **only when the user asks for it** — never pick them yourself, and never pick them because of the metric type. This overrides the metric-shape screening table above, which is advice for the user, not a default. If the user gives only one of the two (say a 1-hour lookback), keep the default for the other. If the user's request makes the metric a poor fit for the default (for example a daily-count metric at a 15-minute lookback), still create with the default, but tell them and offer the longer window. Always state the schedule and lookback you used when you report the created alert.
+
 ### POST field names ≠ GET field names
 
 The POST input representation uses **different field names and casing** from the GET response:
@@ -448,7 +460,7 @@ Rate metrics are a **0–1 ratio** (the UI multiplies by 100 for display; the al
 {
   "utterance": "<alert name — encoded or freeform string>",
   "dataAlertType": "agenthealthmonitoring",
-  "schedule": { "type": "EveryNMinutes", "minuteLevelFrequency": <integer minutes> },
+  "schedule": { "type": "EveryNMinutes", "minuteLevelFrequency": 10 },   // default; <integer minutes>
   "content": { "type": "Metric", "modelApiNameOrId": ["<SDM ID or apiName>"] },
   "thresholds": {
     "conditions": [
@@ -463,7 +475,7 @@ Rate metrics are a **0–1 ratio** (the UI multiplies by 100 for display; the al
           "filterContext": [
             { "fieldName": "<table.field dot notation>", "operator": "Equals", "values": ["<filter value>"] }
           ],
-          "timeContext": { "operator": "LastNHours", "values": ["<hours>"] }
+          "timeContext": { "operator": "LastNMinutes", "values": ["15"] }   // default; see "Default schedule and lookback"
         },
         "operator": "GreaterOrEqual",
         "rightOperand": { "type": "RawValue", "dataType": "Number", "value": "<threshold as string>" }
@@ -480,7 +492,7 @@ Rate metrics are a **0–1 ratio** (the UI multiplies by 100 for display; the al
 }
 ```
 
-### Example: Escalation Rate ≥ 1% for agent `te1`, checked every 15 minutes
+### Example: Escalation Rate ≥ 1% for agent `te1`, checked every 10 minutes over a 15-minute lookback
 
 Build the body in a private temp file (see the `mktemp` idiom above), then POST it. The literal-value heredoc below shows the exact shape (verified against a real org) with **constant** example values — safe to paste as-is because nothing is substituted:
 
@@ -491,7 +503,7 @@ cat > "$body" <<'JSON'
 {
   "utterance": "te1_AHM_High_AHM_Escalation_Rate_mtc::Service_Agent_Analytics_SDM_1f8_AHM_Above_0.01_AHM_te1",
   "dataAlertType": "agenthealthmonitoring",
-  "schedule": { "type": "EveryNMinutes", "minuteLevelFrequency": 15 },
+  "schedule": { "type": "EveryNMinutes", "minuteLevelFrequency": 10 },
   "content": { "type": "Metric", "modelApiNameOrId": ["2SMSG000000a6TV4AY"] },
   "thresholds": {
     "conditions": [
@@ -506,7 +518,7 @@ cat > "$body" <<'JSON'
           "filterContext": [
             { "fieldName": "Agent_API_Name_lv.AI_Agent_Session_Participant2_AI_Agent_Api_Name", "operator": "Equals", "values": ["te1"] }
           ],
-          "timeContext": { "operator": "LastNHours", "values": ["1"] }
+          "timeContext": { "operator": "LastNMinutes", "values": ["15"] }
         },
         "operator": "GreaterOrEqual",
         "rightOperand": { "type": "RawValue", "dataType": "Number", "value": "0.01" }
@@ -542,14 +554,14 @@ e = os.environ
 json.dump({
   "utterance": e["UTTERANCE"],
   "dataAlertType": "agenthealthmonitoring",
-  "schedule": {"type": "EveryNMinutes", "minuteLevelFrequency": 15},
+  "schedule": {"type": "EveryNMinutes", "minuteLevelFrequency": 10},
   "content": {"type": "Metric", "modelApiNameOrId": [e["MODEL_ID"]]},
   "thresholds": {"conditions": [{
     "leftOperand": {"type": "Metric", "modelApiNameOrId": e["MODEL_ID"], "metricId": e["METRIC_ID"],
       "insightType": "Popc", "factKey": "FACT_KEY_TARGET_PERIOD_VALUE", "params": {},
       "filterContext": [{"fieldName": "Agent_API_Name_lv.AI_Agent_Session_Participant2_AI_Agent_Api_Name",
         "operator": "Equals", "values": [e["AGENT_NAME"]]}],
-      "timeContext": {"operator": "LastNHours", "values": ["1"]}},
+      "timeContext": {"operator": "LastNMinutes", "values": ["15"]}},
     "operator": "GreaterOrEqual",
     "rightOperand": {"type": "RawValue", "dataType": "Number", "value": e["THRESHOLD"]}}],
     "customLogicalOperation": "1"},
@@ -568,7 +580,7 @@ The response (HTTP 200) returns `id` (the alert id, prefix `3VR…`), and a `met
 
 ### Example: unfiltered alert (all agents)
 
-Same body, but `"filterContext": []` and (typically) `minuteLevelFrequency: 60` — no sub-metric is created; the alert references the bare `_mtc` id directly.
+Same body, but `"filterContext": []` and the same defaults (`minuteLevelFrequency: 10`, 15-minute lookback) — no sub-metric is created; the alert references the bare `_mtc` id directly.
 
 ### Available enum values
 
@@ -675,6 +687,30 @@ sf api request rest "/services/data/v66.0/tableau/dataAlerts/$ALERT_ID" -X DELET
 ```
 
 Returns **HTTP 204** (No Content) on success — no response body. Use `--include` to see the status line.
+
+---
+
+## Force-evaluate an alert
+
+`POST /services/data/v66.0/tableau/dataAlerts/{alertId}/run` evaluates one alert immediately. **It is not a dry run.** It runs the production logic, so a breach fires real notifications and emails. For a passive check that fires nothing, read the metric through the Semantic Engine Gateway (see "Verify metric value" below).
+
+**The body must be `{}`.** An empty body makes the CLI fail with `No 'mode' found in 'body' entry`. A successful call returns **HTTP 201** with `{executedAt, id, triggered}`.
+
+```bash
+ALERT_ID="3VR..."   # alert id from the list; a metricId (1HU…) will not work
+printf '{}' | sf api request rest "/services/data/v66.0/tableau/dataAlerts/$ALERT_ID/run" \
+  -X POST -H "Content-Type: application/json" -b "-" -o <org>
+# => {"executedAt":"…","id":"3VR…","triggered":false}
+```
+
+`triggered` is `false` when no session data lands in the alert's window. It reflects current data, not past firings.
+
+### Flow for "eval alert X" / "is X breached?"
+
+1. Resolve the alert by name from the list and confirm exactly one match. Make exactly one `/run` call, against that id.
+2. Read `triggered`.
+3. **`false`:** reply "No threshold breached" with the alert name, condition and window. Say nothing else, then stop.
+4. **`true`:** fetch the just-fired notification (`GET connect/notifications` with `X-UNS-Type-Filter: all`, newest first) and summarize the breach with the current metric value.
 
 ---
 

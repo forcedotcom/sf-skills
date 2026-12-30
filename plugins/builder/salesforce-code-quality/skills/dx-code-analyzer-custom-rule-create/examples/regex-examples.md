@@ -65,7 +65,7 @@ engines:
         severity: 2
         tags: ["Custom", "Security"]
         file_extensions: [".cls", ".trigger"]
-        regex_ignore: "/@isTest|@IsTest|@testSetup|@TestSetup/"
+        regex_ignore: "/@isTest|@IsTest|@testSetup|@TestSetup/g"
 ```
 
 ---

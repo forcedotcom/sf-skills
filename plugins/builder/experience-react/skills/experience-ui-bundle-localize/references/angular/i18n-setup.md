@@ -213,12 +213,12 @@ labels stale. Confirm the route and `SFDC_ENV.language` agree.
 
 ## Dependencies
 
-Install ngx-translate (Step 4 of the main workflow), choosing a `@ngx-translate/core` release
-compatible with the bundle's Angular version (the standalone `provideTranslateService` API is
-v16+; Angular 21 bundles use the current major):
+Check the bundle's Angular version and peer dependencies before installing the reviewed
+ngx-translate release. This release declares Angular 16+ peers. If the bundle cannot satisfy
+those peers, stop and review a compatible exact pin.
 
 ```bash
-npm install @ngx-translate/core
+npm install --save-exact @ngx-translate/core@17.0.0
 ```
 
 Keep the `@salesforce/platform-sdk`, `@salesforce/ui-bundle`, and Angular build-plugin siblings

@@ -4,6 +4,27 @@ Detailed procedures for querying Session Trace Data Model (STDM) via the `Agentf
 
 ---
 
+## Probe STDM Availability (Before Any Deploy)
+
+Read-only. Run this before deploying the helper; it needs nothing installed in the org. Replace `<DATA_SPACE>` with the Phase 0 data space name.
+
+```bash
+sf apex run -o <org> -f /dev/stdin << 'APEX'
+ConnectApi.CdpQueryInput qi = new ConnectApi.CdpQueryInput();
+qi.sql = 'SELECT ssot__Id__c FROM "ssot__AiAgentSession__dlm" LIMIT 1';
+try {
+    ConnectApi.CdpQueryOutputV2 out = ConnectApi.CdpQuery.queryAnsiSqlV2(qi, '<DATA_SPACE>');
+    System.debug('STDM_CHECK:OK rows=' + (out.data != null ? out.data.size() : 0));
+} catch (Exception e) {
+    System.debug('STDM_CHECK:FAIL ' + e.getMessage());
+}
+APEX
+```
+
+`STDM_CHECK:OK` -> STDM is usable: deploy the helper below, but only after the user approves (check `ApexClass` first; it may already be deployed). `STDM_CHECK:FAIL` -> fall back to `observe-preview.md` (Phase 1-ALT2).
+
+---
+
 ## Deploy Helper Class (Once Per Org)
 
 `AgentforceOptimizeService` is a bundled Apex class that queries STDM DMOs and returns clean JSON. Deploy it once; subsequent runs reuse the deployed class.
@@ -110,7 +131,7 @@ The result is a JSON array of `SessionSummary` objects:
 - `end_time` and `duration_ms` may be `null` when the session has no recorded end event -- this is a normal STDM data quality gap, not an error.
 - `end_type` values: `USER_ENDED`, `AGENT_ENDED`, or `null` (in-progress or not recorded). A `null` `end_type` may indicate an abandoned session.
 
-**Session quality filter:** `findSessions` automatically filters to sessions with actual conversation turns by querying `AiAgentInteraction` first. Sessions from `sf agent preview`, `sf agent test`, and Agent Builder that created `AiAgentSession` records but no `AiAgentInteraction` (TURN) records are excluded. If `findSessions` returns an empty list, there are no sessions with actionable data — go directly to Phase 1-ALT (local traces).
+**Session quality filter:** `findSessions` automatically filters to sessions with actual conversation turns by querying `AiAgentInteraction` first. Sessions from `sf agent preview`, `sf agent test`, and Agent Builder that created `AiAgentSession` records but no `AiAgentInteraction` (TURN) records are excluded. If `findSessions` returns an empty list, there are no sessions with actionable data — go directly to Phase 1-ALT2 (local traces).
 
 **How agent filtering works** -- `findSessions` tries two strategies in order:
 

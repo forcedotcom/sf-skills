@@ -3,12 +3,12 @@
 Emit one of these text blocks at the corresponding step in the workflow. Setup is presented as
 **two sequential setup stages** — Stage 1 (enable platform features) must finish before Stage 2
 (install & activate agent templates). Optional Employee Agent escalation follows Stage 2 and runs
-only after the Employee agent is active. Only items with a working child skill appear — hide
-placeholder rows.
+only after the Employee agent is active, and optional Agentforce Orchestrator runs last. Only items
+with a working child skill appear — hide placeholder rows.
 
 ## Naming features in prose (never use bare item numbers)
 
-The `#1`–`#5` labels and the menu's `#` column are internal shorthand for the ordering/delegation
+The `#1`–`#6` labels and the menu's `#` column are internal shorthand for the ordering/delegation
 rules and a **selection handle** in the menu (the user replies `1, 2`). They are **not** feature
 names. In every message the user reads — opt-out/skip, prerequisite/blocked, progress, next-step, and
 the completion summary — refer to each feature by its full menu name, never by a bare number or range.
@@ -37,7 +37,8 @@ name in prose, progress, or the completion summary.
 Agentforce for ITSM Setup (via service-itsm-agentic-setup-agentforce-coordinate)
 
 Here are the features available for Agentforce ITSM. Stage 1 (enable) must finish before
-Stage 2 (install & activate). Employee Agent escalation is available after the Employee agent is active:
+Stage 2 (install & activate). Employee Agent escalation is available after the Employee agent is active,
+and Agentforce Orchestrator runs last:
 
 ┌───┬─────────┬──────────────────────────────┬────────────────────────────────────────────────────────┬────────────────────┬──────────┐
 │ # │ Stage   │ Item                         │ Description                                            │ Action             │ Status   │
@@ -62,6 +63,9 @@ Stage 2 (install & activate). Employee Agent escalation is available after the E
 │   │         │                              │ standalone agent. Re-run this item to add more.        │                    │          │
 │ 5 │ Post    │ Employee Agent escalation    │ Configure human handoff to the General IT queue with   │ Configure handoff  │ Not done │
 │   │ setup   │                              │ failure-threshold directives.                          │                    │          │
+│ 6 │ Post    │ Agentforce Orchestrator      │ Turn on Agentforce Orchestrator and create an IT       │ Turn on + create   │ Not done │
+│   │ setup   │                              │ Service orchestrator from the active Employee agents   │                    │          │
+│   │         │                              │ you pick, with one primary agent.                      │                    │          │
 └───┴─────────┴──────────────────────────────┴────────────────────────────────────────────────────────┴────────────────────┴──────────┘
 
 Reply with the numbers of the features you want to set up (one or more, e.g. `1` or `1, 2`).
@@ -70,11 +74,17 @@ After any Stage 2 agent is created and activated, I'll automatically set up its 
 (Stage 3) so it works when opened — that's not a numbered choice.
 ```
 
+**Picker paging.** `AskUserQuestion` takes at most 4 options per question, so with more than 4 items
+page the picker: each page holds 3 items plus `Show more features →` while more follow, and the last
+page holds the rest. Picks accumulate across pages. Stop when a page comes back without
+`Show more features →` or the last page is answered, and drop the sentinel before queuing.
+
 Stage 1 (Agentforce Studio enablement) is the **foundation** — it enables the org-level platform
 features every agent is built on. Stage 2 items (the Fulfiller agent, the Employee agent, and
 Specialized Agents for Employee) are **installed from a template and activated**; they can be set up
 in any order once Stage 1 is done. The post-setup Employee Agent escalation item requires the
-Employee agent to be active.
+Employee agent to be active, and the post-setup Agentforce Orchestrator item runs after every other
+item.
 
 **Specialized Agents for Employee** is a third Stage 2 item, shown right after the IT Service
 Employee Agent to keep the two employee options together. Both use the same child skill
@@ -92,6 +102,19 @@ Stage 1; this item is where you build and activate an agent from them.
 human — `canEscalate`, outbound routing, a staffed General IT queue, and failure-threshold
 directives. It requires the IT Service Employee Agent to be Active first, so run it only after item 3
 has succeeded.
+
+**Agentforce Orchestrator** is the last post-setup item. It runs the
+`service-itsm-agentic-setup-agentforce-orchestrator-configure` SOR through the `headless-360` MCP
+tools: the SOR turns on Agentforce Orchestrator when the user agrees, creates an IT Service
+orchestrator from the active Employee agents the user picks, with one primary agent, and reads it
+back. Run it after every other queued item, Stage 3 included, so agents built this session can be
+picked. Mark the row from that read-back: the orchestrator confirmed with every picked agent →
+`Done`; the user declined turning the feature on or the create → `Not done`; anything else → surface
+the failure in plain language and leave the row `Not done`. When the org has no active Employee
+agent, the SOR hands off to the Employee agent skill first. A live verdict there marks the IT Service
+Employee Agent `Done`, and once the orchestrator item ends, delegate Stage 3 for that agent, whatever
+the orchestrator item's result. An org without Agentforce Orchestrator can't run this item, and no
+API adds it: say so in plain language.
 
 ## Post-feature progress (Behavior step 5)
 
@@ -114,6 +137,8 @@ Agentforce Studio — enabled successfully
 │   │ (auto)  │ agent(s)                      │             │
 │ 5 │ Post    │ Employee Agent escalation     │ Not done    │
 │   │ setup   │                               │             │
+│ 6 │ Post    │ Agentforce Orchestrator       │ Not done    │
+│   │ setup   │                               │             │
 └───┴─────────┴───────────────────────────────┴─────────────┘
 
 Stage 1 (foundation) is enabled. On to Stage 2 — install and activate the IT
@@ -132,7 +157,9 @@ The `R` (Stage 3) row is not a menu choice. As soon as the Stage 2 queue is drai
 agent went live this session (`Done`), delegate **once** to
 `service-itsm-agentic-setup-agent-runtime-access-assign`, covering every newly-live agent. That skill
 runs its own target-user selection and confirm-to-write gate — this orchestrator only guarantees the
-hand-off happens, never a silent grant. Narrate it like this before delegating:
+hand-off happens, never a silent grant. The one later Stage 3 is for an Employee agent the
+Agentforce Orchestrator item's hand-off creates (see **Agentforce Orchestrator** above). Narrate it
+like this before delegating:
 
 ```text
 Your agent(s) are live. One required follow-up before anyone can use them: an activated agent's
@@ -186,6 +213,8 @@ Agentforce for ITSM Setup — Finished
 │ R │ Stage 3 │ Runtime access for the        │ Not started │
 │   │ (auto)  │ agent(s)                      │             │
 │ 5 │ Post    │ Employee Agent escalation     │ Not done    │
+│   │ setup   │                               │             │
+│ 6 │ Post    │ Agentforce Orchestrator       │ Not done    │
 │   │ setup   │                               │             │
 └───┴─────────┴───────────────────────────────┴─────────────┘
 

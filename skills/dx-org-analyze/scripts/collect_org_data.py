@@ -26,12 +26,56 @@ import hashlib
 import json
 import subprocess
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 
 API_VERSION = "62.0"
+
+# Pagination safety limits (a hostile/buggy server must not loop us forever).
+MAX_PAGES = 50
+MAX_RECORDS = 100000
+
+# Credentials are only ever sent to Salesforce-owned hosts.
+ALLOWED_HOST_SUFFIXES = (".salesforce.com", ".force.com", ".salesforce.mil")
+
+
+def validate_instance_url(url):
+    """Return the normalized instance URL or raise ValueError.
+
+    Requires https, a host ending in .salesforce.com/.force.com/.salesforce.mil,
+    no userinfo, and port 443 (or unspecified).
+    """
+    try:
+        parsed = urllib.parse.urlparse(url)
+        host = (parsed.hostname or "").lower()
+        port = parsed.port  # may raise ValueError on a malformed port
+    except ValueError as e:
+        raise ValueError(f"Invalid instanceUrl: {e}")
+    if parsed.scheme != "https":
+        raise ValueError(f"instanceUrl must use https: {url!r}")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError(f"instanceUrl must not contain credentials: {url!r}")
+    if not host.endswith(ALLOWED_HOST_SUFFIXES):
+        raise ValueError(f"instanceUrl host not an allowed Salesforce domain: {host!r}")
+    if port not in (None, 443):
+        raise ValueError(f"instanceUrl port not allowed: {port}")
+    if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
+        raise ValueError(f"instanceUrl must be a bare origin: {url!r}")
+    return f"https://{host}"
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse redirects so the bearer token is never forwarded to another host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code,
+                                     f"Redirect refused (to {newurl})", headers, fp)
+
+
+_OPENER = urllib.request.build_opener(NoRedirect)
 
 
 def log(msg):
@@ -76,7 +120,7 @@ def rest_request(base_url, access_token, path):
     url = f"{base_url}{path}"
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {access_token}"})
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with _OPENER.open(req, timeout=30) as resp:
             return json.loads(resp.read())
     except urllib.error.HTTPError as e:
         body = e.read().decode("utf-8", errors="replace")
@@ -92,6 +136,8 @@ def _query_all_pages(base_url, access_token, initial_path):
     """Follow nextRecordsUrl to collect all records (REST API returns max 2000 per page)."""
     all_records = []
     path = initial_path
+    seen = {initial_path}
+    pages = 0
     while True:
         r = rest_request(base_url, access_token, path)
         if not isinstance(r, dict) or "error" in r:
@@ -99,10 +145,25 @@ def _query_all_pages(base_url, access_token, initial_path):
                 return r
             log(f"  Warning: pagination interrupted after {len(all_records)} records")
             return {"records": all_records, "totalSize": len(all_records), "done": False}
+        pages += 1
         all_records.extend(r.get("records", []))
         if r.get("done", True) or not r.get("nextRecordsUrl"):
             break
-        path = r["nextRecordsUrl"]
+        nxt = r["nextRecordsUrl"]
+        if not isinstance(nxt, str) or not nxt.startswith("/services/data/"):
+            log(f"  Warning: unexpected nextRecordsUrl, stopping pagination: {str(nxt)[:80]!r}")
+            return {"records": all_records, "totalSize": len(all_records), "done": False,
+                    "error": "unexpected nextRecordsUrl"}
+        if nxt in seen:
+            log(f"  Warning: pagination loop detected at {nxt}")
+            return {"records": all_records, "totalSize": len(all_records), "done": False,
+                    "error": f"pagination loop detected at {nxt}"}
+        if pages >= MAX_PAGES or len(all_records) >= MAX_RECORDS:
+            log(f"  Warning: pagination capped at {pages} pages / {len(all_records)} records")
+            return {"records": all_records[:MAX_RECORDS], "totalSize": min(len(all_records), MAX_RECORDS),
+                    "done": False, "error": f"pagination capped (MAX_PAGES={MAX_PAGES}, MAX_RECORDS={MAX_RECORDS})"}
+        seen.add(nxt)
+        path = nxt
     return {"records": all_records, "totalSize": len(all_records), "done": True}
 
 
@@ -134,6 +195,11 @@ def get_credentials(org_alias):
 
     if not base_url or not access_token:
         log(f"Error: Missing instanceUrl or accessToken for {org_alias}")
+        sys.exit(1)
+    try:
+        base_url = validate_instance_url(base_url)
+    except ValueError as e:
+        log(f"Error: Refusing to send credentials for {org_alias}: {e}")
         sys.exit(1)
 
     log(f"  Instance: {base_url}")

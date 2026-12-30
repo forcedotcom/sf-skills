@@ -2,7 +2,11 @@
 # Sanitize a CMDT record label into a Metadata API-safe DeveloperName.
 #
 # Usage:
-#   scripts/sanitize-developer-name.sh "<LABEL>" [ROW]
+#   scripts/sanitize-developer-name.sh --from-file <FILE>
+#   scripts/sanitize-developer-name.sh "<LABEL>" [ROW]   (literal developer-typed strings only)
+#
+# Prefer --from-file for any label that came from user data: it never puts the
+# label on a shell command line. Output line N is the name for input line N.
 #
 # Args:
 #   LABEL  Source label / key column value to sanitize.
@@ -21,12 +25,43 @@
 # ASCII-only and lossy for accented / non-Latin labels — see references/cmdt-records.md §7.
 
 set -euo pipefail
+# Byte-wise matching: under a UTF-8 locale BSD sed can abort on non-UTF-8 input mid-batch.
+export LC_ALL=C
+
+sanitize() {
+  local label="$1" row="$2" out
+  out=$(printf '%s' "$label" \
+    | sed -E 's/[^A-Za-z0-9]+/_/g; s/^_+//; s/^([0-9])/X\1/; s/_+$//' \
+    | cut -c1-40 | sed -E 's/_+$//')
+  if [ -z "$out" ]; then
+    out="Record_$row"
+  fi
+  printf '%s\n' "$out"
+}
+
+if [ "${1-}" = "--from-file" ]; then
+  FILE="${2-}"
+  if [ -z "$FILE" ] || [ ! -f "$FILE" ] || [ ! -r "$FILE" ]; then
+    echo "Usage: sanitize-developer-name.sh --from-file <FILE>" >&2
+    exit 1
+  fi
+  n=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    if [ -z "$line" ]; then
+      echo "Error: line $n of $FILE is empty; one non-empty label per row, no header" >&2
+      exit 1
+    fi
+    sanitize "$line" "$n"
+  done < "$FILE"
+  exit 0
+fi
 
 LABEL="${1-}"
 ROW="${2:-1}"
 
 if [ -z "$LABEL" ]; then
-  echo "Usage: sanitize-developer-name.sh \"<LABEL>\" [ROW]" >&2
+  echo "Usage: sanitize-developer-name.sh \"<LABEL>\" [ROW] | --from-file <FILE>" >&2
   exit 1
 fi
 
@@ -35,12 +70,4 @@ if ! [[ "$ROW" =~ ^[1-9][0-9]*$ ]]; then
   exit 1
 fi
 
-name=$(printf '%s' "$LABEL" \
-  | sed -E 's/[^A-Za-z0-9]+/_/g; s/^_+//; s/^([0-9])/X\1/; s/_+$//' \
-  | cut -c1-40 | sed -E 's/_+$//')
-
-if [ -z "$name" ]; then
-  name="Record_$ROW"
-fi
-
-printf '%s\n' "$name"
+sanitize "$LABEL" "$ROW"

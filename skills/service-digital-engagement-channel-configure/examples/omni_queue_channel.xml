@@ -14,20 +14,20 @@
     </automatedResponses>
     <embeddedConfig>
         <allowedFileTypes>bmp,csv,doc,docx,gif,jpg,pdf,png,tiff,txt,xls,xml</allowedFileTypes>
-        <authMode>Auth</authMode>
-        <verifiedUserJwtExpirationTime>60</verifiedUserJwtExpirationTime>
+        <anonymousUserJwtExpirationTime>360</anonymousUserJwtExpirationTime>
+        <authMode>UnAuth</authMode>
         <chatAbandonmentTimeout>5</chatAbandonmentTimeout>
         <isAbandonedChatsEnabled>true</isAbandonedChatsEnabled>
         <isAttachmentUploadEnabled>true</isAttachmentUploadEnabled>
-        <isEstimatedWaitTimeEnabled>true</isEstimatedWaitTimeEnabled>
+        <isEstimatedWaitTimeEnabled>false</isEstimatedWaitTimeEnabled>
         <isFallbackMessageEnabled>false</isFallbackMessageEnabled>
         <isFileAttachmentExtUnrestricted>false</isFileAttachmentExtUnrestricted>
-        <isSaveTranscriptEnabled>true</isSaveTranscriptEnabled>
+        <isSaveTranscriptEnabled>false</isSaveTranscriptEnabled>
         <maxFileSize>5</maxFileSize>
     </embeddedConfig>
     <endUserIdleTimeOut>5</endUserIdleTimeOut>
-    <isEstimatedWaitTimeEnabled>true</isEstimatedWaitTimeEnabled>
-    <isQueuePositionEnabled>true</isQueuePositionEnabled>
+    <isEstimatedWaitTimeEnabled>false</isEstimatedWaitTimeEnabled>
+    <isQueuePositionEnabled>false</isQueuePositionEnabled>
     <isSynchronousChatEnabled>false</isSynchronousChatEnabled>
     <isVoiceModeEnabled>false</isVoiceModeEnabled>
     <masterLabel>Customer Support Chat</masterLabel>

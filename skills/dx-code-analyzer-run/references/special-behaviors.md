@@ -59,16 +59,16 @@ When user mentions "AppExchange", "security review", "ISV", "partner":
 ## Diff-Based Scans
 
 When user wants to scan only changed files:
-1. Determine the base reference:
-   - "my changes" / "what I changed" → `git diff --name-only` (unstaged) or `git diff --name-only --cached` (staged)
-   - "branch changes" / "since main" → `git diff --name-only main...HEAD`
-   - "last commit" → `git diff --name-only HEAD~1`
+1. Determine the base reference. `<base>` is the repo's default branch: `git rev-parse --verify -q main || git rev-parse --verify -q master` (or `git symbolic-ref --short refs/remotes/origin/HEAD`). Always add `--diff-filter=d` so deleted files (which make the scan fail) are excluded; untracked new files are not in `git diff`, so add `git ls-files --others --exclude-standard`.
+   - "my changes" / "what I changed" → `git diff --name-only --diff-filter=d` (unstaged) or `git diff --name-only --diff-filter=d --cached` (staged)
+   - "branch changes" / "since main" → `git diff --name-only --diff-filter=d <base>...HEAD`
+   - "last commit" → `git diff --name-only --diff-filter=d HEAD~1`
 2. Filter to scannable file types:
    ```bash
-   git diff --name-only main...HEAD | grep -E '\.(cls|trigger|js|ts|html|css|xml|flow-meta\.xml)$'
+   git diff --name-only --diff-filter=d <base>...HEAD | grep -E '\.(cls|trigger|js|ts|html|css|flow-meta\.xml)$'
    ```
-3. If no scannable files changed: "No scannable files in your diff. Code Analyzer supports: .cls, .trigger, .js, .ts, .html, .css, .xml, .flow-meta.xml"
-4. Pass filtered files as comma-separated `--target` value
+3. If no scannable files changed: "No scannable files in your diff. Code Analyzer supports: .cls, .trigger, .js, .ts, .html, .css, .flow-meta.xml"
+4. Pass each filtered file as its own quoted `--target "<file>"` (comma-separated lists are deprecated)
 
 ## Large Result Sets (500+ violations)
 

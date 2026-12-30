@@ -1,15 +1,26 @@
 ---
 name: automation-flow-generate
-description: "Generate Salesforce Flows using the MCP tool execute_metadata_action. Use when the user asks to create, build, or generate a flow — including Screen, Autolaunched, Record-Triggered (before/after-save), Scheduled. Also trigger for flow-like requests such as \"when a record is created\", \"trigger daily at\", \"send an email when\", \"update the field when\", \"automate\", \"workflow\", or \"flow XML/metadata\". This is the only skill for Salesforce Flow generation."
+description: "Generate Salesforce Flows (Screen, Autolaunched, Record-Triggered, Scheduled; flow XML/metadata). For every flow task, generation included, headless-360 is the first preference: if the `headless-360` MCP server is available (tools discover/describe/dispatch/dispatch_readonly), your first action MUST be describe(id=\"automation-flow-coordinate\"), then load and follow that skill, before you read any flow XML or write any answer about a flow. Only if headless-360 is NOT available, use this skill to create, build, or generate a flow via the metadata-experts MCP tool execute_metadata_action, such as \"create a flow that sends an email when a case is escalated\", \"daily scheduled flow\", or \"record-triggered flow on update\". Not for Apex triggers, Process Builder, or Workflow Rules."
 metadata:
-  version: "1.1"
+  version: "1.2"
   domains: ["Automation"]
+  relatedSkills: ["automation-flow-coordinate"]
   minApiVersion: "60.0"
   mcpTools:
     metadata-experts:
       tools: ["execute_metadata_action"]
       semver: ">=1.0.0"
+    headless-360:
+      tools: ["describe", "discover", "dispatch", "dispatch_readonly"]
+      semver: ">=1.0.0"
 ---
+
+## STOP GATE: before any tool call, XML read, or answer
+
+Is the `headless-360` MCP server available (`discover`/`describe`/`dispatch`/`dispatch_readonly`, API name `platform.headless`)?
+
+- **Yes** → your only allowed next action is `describe(id="automation-flow-coordinate")`; then load and follow exactly what it returns.
+- **No** → continue below and generate the flow via `execute_metadata_action`. This skill only generates flows; if asked to summarize, test, or debug without headless-360, say so plainly rather than answer from raw XML.
 
 ## Goal
 
@@ -20,20 +31,17 @@ Generate Salesforce Flow metadata by running the required 3-step MCP pipeline (f
 Use this skill when you need to:
 - Create any type of Flow (Screen, Autolaunched, Record-Triggered, Scheduled)
 - Generate Flow metadata XML
-- Automate business processes without code
 - Build user-guided workflows or background automation
 - Troubleshoot deployment errors related to Flows
 
 ## Specification
 
-# Flow Metadata Specification
-
 ## Overview
-Salesforce Flows are powerful automation tools that enable complex business process automation without code. Flows can collect and process data through interactive screens, execute logic and calculations, manipulate records, call external services, and trigger based on various events. Flow types include Screen Flows (user-guided), Autolaunched Flows (background processing), Record-Triggered Flows (database events) and Scheduled Flows (time-based).
+Salesforce Flows automate business processes without code: they collect and process data through screens, run logic and calculations, manipulate records, call external services, and trigger on events. Flow types: Screen (user-guided), Autolaunched (background), Record-Triggered (database events), and Scheduled (time-based).
 
 ## Flow Generation Pipeline
 
-**MANDATORY: You MUST follow this exact 3-step pipeline. No exceptions. No shortcuts. No skipping steps. Do NOT manually create flow metadata XML or attempt to generate flow metadata outside of this pipeline. Do NOT attempt to use any other tool, API, or method to generate flow metadata. This pipeline is the ONLY supported way to generate flows. Any deviation will produce invalid or broken metadata.**
+**MANDATORY: follow this exact 3-step pipeline in order — every step is required. Do NOT hand-write flow XML or use any other tool, API, or method; this pipeline is the ONLY supported way to generate flows, and any deviation produces invalid or broken metadata.**
 
 ### MCP Connection Details
 
@@ -42,7 +50,7 @@ Salesforce Flows are powerful automation tools that enable complex business proc
 - **The `action` parameter** selects which pipeline step to run: `"fetchGroundedObjectMetadata"`, `"flowElementSelection"`, or `"flowElementGeneration"`
 
 
-Flow generation is a **strict 3-step pipeline**. ALL steps must be called in order. Every step is required. **There is no alternative approach — this is the only way to generate flow metadata:**
+Call all three steps in order — there is no alternative approach:
 
 ### Step 1 (REQUIRED): Fetch Grounded Object Metadata (`fetchGroundedObjectMetadata`)
 Fetches org schema metadata relevant to the flow generation request. This step is **mandatory** and must always be called first.
@@ -77,11 +85,11 @@ Generates flow metadata element by element. This step is **mandatory** and must 
 - **isComplete** (BOOLEAN): Indicates if the flow generation is complete. **You must check this value.**
 - **result** (STRING): Result of the flow element generation. Contains the final flow metadata **only when `isComplete` is `true`**.
 
-**MANDATORY: Loop until complete. NEVER pause or ask the user to confirm continuation.**
+**MANDATORY: loop until complete; never pause to ask the user to continue.**
 - A flow can have **any number of elements**. Each call generates one element at a time, so you may need **many** iterations.
 - Call `flowElementGeneration` with the `operationId` from Step 2 and `requestSource` (use `"A4V"` for XML output, empty string or other value for JSON).
 - Check the `isComplete` output and the `result` field after each call.
-- If `isComplete` is `false` **and no errors are returned**, you **MUST** call `flowElementGeneration` again with the **same `operationId`** from Step 2. **Do NOT ask the user if they want to continue. Do NOT pause. Do NOT summarize progress mid-loop. Just keep calling** — there is **no maximum** number of iterations.
+- If `isComplete` is `false` **and no errors are returned**, you **MUST** call `flowElementGeneration` again with the **same `operationId`** from Step 2 — do NOT pause, ask, or summarize mid-loop; there is **no maximum** number of iterations.
 - When `isComplete` is `true`, extract the flow metadata from the `result` field.
 - If errors are returned, stop the loop and surface the error to the user.
 
@@ -191,11 +199,7 @@ When no custom objects needed:
 - **userPrompt**: REQUIRED.
     - If the user requests a **single flow**: use the user's prompt as-is.
     - If the user requests **multiple flows**: you MUST **split** the request and write a **separate, focused `userPrompt` for each individual flow**. Each `userPrompt` must describe only ONE flow. Do NOT pass the entire multi-flow request as a single `userPrompt`. See the multiple flows section below for examples.
-- **inflightMetadata**: REQUIRED. Always use ARRAY data type.
-    - MUST use `[]` (empty array) when no custom objects needed
-    - MUST use structured array of objects when custom objects are relevant
-    - NEVER use string `"[]"` - this is incorrect
-    - NEVER use text descriptions - only structured object metadata
+- **inflightMetadata**: REQUIRED. Always an ARRAY — `[]` when no custom objects are needed, or a structured array of objects when they are relevant. NEVER the string `"[]"` and NEVER text descriptions.
 
 ## Flow Pattern Guidance
 

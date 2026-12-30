@@ -100,13 +100,16 @@ public with sharing class Industries_QuoteByProductCallable implements System.Ca
                 'errors' => new List<Map<String, Object>>()
             };
         } catch (Exception e) {
+            // Keep exception detail in server-side debug logs only; callers get a stable generic message
+            // so query structure and permission details are not exposed to OmniStudio clients.
+            System.debug(LoggingLevel.ERROR, 'Industries_QuoteByProductCallable query failed: ' + e.getTypeName());
             return new Map<String, Object>{
                 'success' => false,
                 'data' => new Map<String, Object>{ 'quotes' => new List<Map<String, Object>>() },
                 'errors' => new List<Map<String, Object>>{
                     new Map<String, Object>{
                         'code' => 'QUERY_ERROR',
-                        'message' => e.getMessage()
+                        'message' => 'Unable to retrieve quotes. Contact your administrator if the problem persists.'
                     }
                 }
             };

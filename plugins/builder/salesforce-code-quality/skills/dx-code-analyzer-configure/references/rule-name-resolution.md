@@ -28,8 +28,10 @@ When you are NOT 100% certain of the exact full rule name:
 1. **Do NOT guess** — a wrong name silently fails (the override is ignored with no error)
 2. **Look up the rule first** using the `sf code-analyzer rules` command with grep:
    ```bash
-   sf code-analyzer rules --rule-selector all 2>&1 | grep -i "<USER_KEYWORD>"
+   # <USER_KEYWORD> must match [A-Za-z0-9_ .-]+ (no quotes, backticks, $): else ask for a plain keyword
+   sf code-analyzer rules --rule-selector all 2>&1 | grep -iF -- '<USER_KEYWORD>'
    ```
+   Single-quote the keyword and use `-F` so user text is never interpreted by the shell. If PMD/CPD/SFGE rules are missing from the output entirely, Java is unavailable (see `diagnostic-flow.md`), so PMD names cannot be resolved yet.
 3. **If grep returns exactly one match** → use that exact rule name in the YAML
 4. **If grep returns multiple matches** → present them to the user and ask which one they meant
 5. **If grep returns 0 matches** → try broader keywords or tell the user no rule matched

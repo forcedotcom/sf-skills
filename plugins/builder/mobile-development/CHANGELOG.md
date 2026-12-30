@@ -7,6 +7,18 @@ and this plugin adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-12-14
+
+### Changed
+
+- Updated skills: `mobile-apps-create`.
+
+## [0.3.0] — 2026-12-04
+
+### Changed
+
+- Updated skills: `mobile-platform-native-capabilities-integrate`.
+
 ## [0.2.1] — 2026-09-21
 
 ### Fixed

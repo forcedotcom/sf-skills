@@ -11,7 +11,7 @@ All five org defaults are set via dedicated headless routes on `BillingGettingSt
 ## Step 1: Default Legal Entity
 
 ```text
-dispatch PATCH /headless/invoke/platform/billing-invoice-configurations/set-default-legal-entity-org-value
+dispatch setup.platform.billing-invoice-configurations.setDefaultLegalEntityOrgValue
 {"defaultLegalEntity": "<LEGAL_ENTITY_ID>"}
 ```
 
@@ -20,7 +20,7 @@ dispatch PATCH /headless/invoke/platform/billing-invoice-configurations/set-defa
 ## Step 2: Default Billing Treatment
 
 ```text
-dispatch PATCH /headless/invoke/platform/currency-conversion-guided-setup/set-default-billing-treatment-org-value
+dispatch setup.platform.currency-conversion-guided-setup.setDefaultBillingTreatmentOrgValue
 {"defaultBillingTreatment": "<ADVANCE_BT_ID>"}
 ```
 
@@ -29,7 +29,7 @@ dispatch PATCH /headless/invoke/platform/currency-conversion-guided-setup/set-de
 ## Step 3: Default Tax Treatment
 
 ```text
-dispatch PATCH /headless/invoke/platform/billing-settings/set-default-tax-treatment-org-value
+dispatch setup.platform.billing-settings.setDefaultTaxTreatmentOrgValue
 {"defaultTaxTreatment": "<TAX_TREATMENT_ID>"}
 ```
 
@@ -38,7 +38,7 @@ dispatch PATCH /headless/invoke/platform/billing-settings/set-default-tax-treatm
 ## Step 4: DPE Template — GL Account Period Summary
 
 ```text
-dispatch PATCH /headless/invoke/platform/billing-prerequisites/set-default-leap-sum-dpetemplate-name-org-value
+dispatch setup.platform.billing-prerequisites.setDefaultLeapSumDPETemplateNameOrgValue
 {"defaultLeapSumDPETemplate": "CreateGLAccountingPeriodSummaryRecord"}
 ```
 
@@ -47,7 +47,7 @@ dispatch PATCH /headless/invoke/platform/billing-prerequisites/set-default-leap-
 ## Step 5: DPE Template — Accounting Period Closure/Reopen
 
 ```text
-dispatch PATCH /headless/invoke/platform/billing-prerequisites/set-default-leap-reop-dpetemplate-name-org-value
+dispatch setup.platform.billing-prerequisites.setDefaultLeapReopDPETemplateNameOrgValue
 {"defaultLeapReopDPETemplate": "LegalEntityAccountingPeriodClosureBillingSuite"}
 ```
 

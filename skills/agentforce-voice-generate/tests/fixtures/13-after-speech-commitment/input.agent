@@ -1,0 +1,18 @@
+subagent wrap_up:
+    label: "Wrap Up"
+    description: "Close the call and log the outcome."
+    reasoning:
+        instructions: ->
+            | Ask the caller whether there's anything else.
+            | If the caller asks you to tell the driver something, say "I've noted that for the driver."
+            | Before you hang up, call log_call_result. While it runs, output nothing.
+        actions:
+            log_call_result: @actions.Log_Call_Result
+                with outcome = ...
+
+    actions:
+        Log_Call_Result:
+            description: "Write the call outcome to the VoiceCall record."
+            inputs:
+                outcome: string
+            target: "flow://Log_Call_Result"

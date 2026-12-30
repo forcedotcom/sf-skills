@@ -6,12 +6,23 @@
 # Exits non-zero with a message on stderr when zero or more than one such file
 # exists — the reference implementation refuses to guess an ambiguous site.
 #
-# Usage: scripts/derive-site-name.sh [search-dir]
+# With --prefix, prints the site's URL path prefix instead: the value of the
+# <urlPathPrefix> element in that same network file (this is what
+# AuthConfig.Url is built from; for generated sites it is "{name}vforcesite").
+# Falls back to the base name when the element is absent or empty. Refuses
+# (exit 1) if the prefix contains anything outside [A-Za-z0-9_-].
+#
+# Usage: scripts/derive-site-name.sh [--prefix] [search-dir]
 #   search-dir defaults to the current directory; the file is located
 #   recursively, so both <packageDir>/main/default/networks/ and a project-root
 #   networks/ layout resolve correctly.
 set -euo pipefail
 
+mode="name"
+if [[ "${1:-}" == "--prefix" ]]; then
+  mode="prefix"
+  shift
+fi
 search_dir="${1:-.}"
 
 if [[ ! -d "$search_dir" ]]; then
@@ -37,4 +48,20 @@ if (( count > 1 )); then
 fi
 
 base="$(basename "${matches[0]}")"
-echo "${base%.network-meta.xml}"
+base="${base%.network-meta.xml}"
+
+if [[ "$mode" == "name" ]]; then
+  echo "$base"
+  exit 0
+fi
+
+# --prefix: read <urlPathPrefix> (first occurrence), trim whitespace.
+prefix="$(sed -n 's:.*<urlPathPrefix>\(.*\)</urlPathPrefix>.*:\1:p' "${matches[0]}" | head -n 1 | tr -d '[:space:]')"
+if [[ -z "$prefix" ]]; then
+  prefix="$base"
+fi
+if [[ ! "$prefix" =~ ^[A-Za-z0-9_-]+$ ]]; then
+  echo "derive-site-name: refusing urlPathPrefix with unexpected characters in '${matches[0]}'" >&2
+  exit 1
+fi
+echo "$prefix"

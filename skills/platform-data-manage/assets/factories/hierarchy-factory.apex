@@ -329,6 +329,8 @@ public class TestDataFactory_Hierarchy {
             'tasks', 'events', 'cases', 'opportunities', 'contacts', 'accounts'
         };
 
+        List<String> failedKeys = new List<String>();
+        DmlException lastError;
         for (String key : deleteOrder) {
             if (hierarchy.containsKey(key)) {
                 List<SObject> records = hierarchy.get(key);
@@ -336,10 +338,15 @@ public class TestDataFactory_Hierarchy {
                     try {
                         delete records;
                     } catch (DmlException e) {
+                        failedKeys.add(key);
+                        lastError = e;
                         System.debug('Cleanup error for ' + key + ': ' + e.getMessage());
                     }
                 }
             }
+        }
+        if (!failedKeys.isEmpty()) {
+            throw new DmlException('Cleanup failed for: ' + String.join(failedKeys, ', ') + '. Last error: ' + lastError.getMessage());
         }
     }
 

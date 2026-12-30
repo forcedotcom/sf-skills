@@ -3,6 +3,7 @@ name: platform-custom-setting-generate
 description: "Use to create, generate, or validate Salesforce Custom Setting metadata. Trigger on custom settings (hierarchy/list), customSettingsType, SetupOwnerId, per-profile/per-user config overrides, feature flags/toggles, kill switches, or admin on/off switches (e.g. bypass triggers during a data load); also \"create a custom setting\" or a setting that silently deployed as a regular object. A kill switch is just a checkbox on a hierarchy setting — generate ONLY the setting, never an Apex trigger/handler. DO NOT TRIGGER for Custom Metadata Types (use platform-custom-metadata-type-generate), business-record objects (use platform-custom-object-generate), or secrets/tokens (use a Named Credential)."
 metadata:
   version: "1.0"
+  tags: ["setup"]
   minApiVersion: "60.0"
   domains: ["Platform"]
   relatedSkills:
@@ -247,8 +248,9 @@ When a user asks to store an API key, password, token, client secret, or certifi
    for a credential and the value will be readable.
 2. **Recommend the right component** — a **Named Credential** with an **External Credential** for callout
    auth. Say plainly that this skill does not generate those.
-3. **If the user still insists, comply** — generate the setting but keep the warning in the response. Do not
-   silently refuse, and do not silently obey.
+3. **If the user still insists, refuse to store the secret.** Generate the rest of the setting without a
+   credential-bearing field (or with a placeholder such as `Credential_Ref__c` holding the *name* of a Named
+   Credential), and say why (a custom setting cannot encrypt values). Non-secret config such as an endpoint URL is fine. Never place a real secret in a field or a chat command.
 
 Never route a secret to `Protected` visibility as a compromise: if `Protected` is unavailable (above),
 the no-silent-downgrade rule applies with full force, because the downgrade would publish the secret.
@@ -267,6 +269,8 @@ admins" — do all of the following:
 2. **State the limitation in one line:** setting values are data, not metadata, so they are not deployed.
 3. **Give ready-to-run commands inline in the chat response**, fully substituted with the real object and
    field API names and the actual values — not a placeholder template, and not written to a file.
+   **Secrets are excluded from value substitution:** for a field that would hold an API key, password,
+   token, or client secret, output a placeholder and point to a Named Credential.
 
 All three shapes below are verified working.
 
@@ -277,7 +281,7 @@ lookup is needed.
 
 ```bash
 sf data create record --sobject Feature_Flags__c \
-  --values "Enable_Beta__c=true Max_Retries__c=3" \
+  --values 'Enable_Beta__c=true Max_Retries__c=3' \
   --target-org <alias>
 ```
 
@@ -290,7 +294,7 @@ in place of the Profile Id (extrapolated from the profile case, not separately v
 sf data query --query "SELECT Id FROM Profile WHERE Name='System Administrator'" --target-org <alias>
 
 sf data create record --sobject Feature_Flags__c \
-  --values "SetupOwnerId=00eXXXXXXXXXXXXXXX Enable_Beta__c=false" \
+  --values 'SetupOwnerId=00eXXXXXXXXXXXXXXX Enable_Beta__c=false' \
   --target-org <alias>
 ```
 
@@ -302,14 +306,21 @@ An override row coexists with the org-default row; it does not replace it.
 
 ```bash
 sf data create record --sobject Country_Codes__c \
-  --values "Name='US' Iso_Code__c='USA' Dial_Prefix__c='+1'" \
+  --values 'Name="US" Iso_Code__c="USA" Dial_Prefix__c="+1"' \
   --target-org <alias>
 ```
 
-### Quoting
+### Quoting and safety
 
-Wrap the whole `--values` argument in double quotes; single-quote any value with a space or shell-special
-character (`Environment_Label__c='org default'`). Plain numbers, booleans, and Ids need no inner quotes.
+Never interpolate user-provided values directly into shell arguments: `x$(...)`, a backtick, or an embedded `"`
+runs code or splits arguments.
+
+- Wrap the whole `--values` argument in **single** quotes; double-quote an inner value with a space
+  (`--values 'Environment_Label__c="org default"'`).
+- Reject (do not escape) any value containing `'`, `"`, a backtick, `$`, `\`, or a newline; ask for a different
+  value or have the user run the write themselves.
+- Before presenting any write command, read `references/command-safety.md` and apply it (identifier checks,
+  Profile-name quoting, production-org check).
 
 ### Consuming a setting in Apex
 
@@ -405,8 +416,9 @@ Before generating custom setting XML, verify:
 
 ### Values Checks
 - [ ] If the user asked for values, was the data-not-metadata limitation stated explicitly?
-- [ ] Were `sf` commands given **inline in the response**, fully substituted with real API names and real values — not written to a file, not left as a template?
+- [ ] Were `sf` commands given **inline in the response**, fully substituted with real API names and real values (secret or rejected values get a placeholder) — not written to a file, not left as a template?
 - [ ] For a Hierarchy org default, is `SetupOwnerId` omitted rather than guessed?
+- [ ] Is every value free of shell metacharacters, and was the org checked per `references/command-safety.md`?
 - [ ] For a List row, is `Name` supplied?
 
 ### Consumption Checks

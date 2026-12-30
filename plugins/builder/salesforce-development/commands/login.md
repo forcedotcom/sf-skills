@@ -1,7 +1,10 @@
 ---
 description: Authenticate to a new Salesforce org via the browser (sf org login web). Optionally set the org as the project's default target.
 allowed-tools:
-  - Bash
+  - Bash(sf org login web:*)
+  - Bash(sf org login device-code:*)
+  - Bash(sf config set target-org:*)
+  - Bash(sf org display:*)
 argument-hint: "[--alias <name>] [--instance-url <url>] [--set-default]"
 ---
 

@@ -34,10 +34,13 @@ set -euo pipefail  # exit on error (-e), undefined vars (-u), and propagate pipe
 #   0  every t() key is registered (or there are no t() calls / no manifest to
 #      cross-check — nothing to gate)
 #   1  one or more call-site keys are missing from the manifest — stop and register them
+#  74  inspection error — a required source check could not complete.
 #  64  usage error — the source dir does not exist, an option is malformed, or the
 #      requested framework is unknown. This is NOT a "keys missing" result; do not
 #      scaffold or register. Fix the input and re-run. (64 = EX_USAGE, kept out of
 #      the 0/1 semantic range so exit 1 uniquely means "keys missing".)
+
+source "$(dirname "${BASH_SOURCE[0]}")/inspection.sh" || exit 74
 
 FRAMEWORK="react"
 SRC_DIR=""
@@ -71,7 +74,11 @@ if [ ! -d "$SRC_DIR" ]; then
   exit 64
 fi
 
-MANIFEST=$(find "$SRC_DIR" -type f -name 'label-manifest.ts' | head -1 || true)
+MANIFEST=$(find -H "$SRC_DIR" -type f -name 'label-manifest.ts') \
+  || inspection_error "finding the label manifest under $SRC_DIR"
+if [[ "$MANIFEST" == *$'\n'* ]]; then
+  inspection_error "selecting a unique label manifest under $SRC_DIR"
+fi
 
 # Collect translation call sites, keeping the trailing key segment (drop any
 # "ns:" prefix). Use POSIX character classes and explicit boundaries, not \b / \s:
@@ -81,10 +88,11 @@ MANIFEST=$(find "$SRC_DIR" -type f -name 'label-manifest.ts' | head -1 || true)
 if [ "$FRAMEWORK" = "react" ]; then
   # React: t("Key") / t('Key') in .tsx/.jsx. (^|[^A-Za-z0-9_]) before t( stops
   # "insertText(" / "print(" from matching as t(.
-  CALLED=$(grep -rhoE "(^|[^A-Za-z0-9_])t\([[:space:]]*[\"'\`][^\"'\`]+[\"'\`]" "$SRC_DIR" \
-             --include='*.tsx' --include='*.jsx' 2>/dev/null \
+  CALLED=$(scan_grep -rhoE "(^|[^A-Za-z0-9_])t\([[:space:]]*[\"'\`][^\"'\`]+[\"'\`]" "$SRC_DIR" \
+             --include='*.tsx' --include='*.jsx' \
            | sed -E "s/.*[\"'\`]([^\"'\`]+)[\"'\`].*/\1/; s/.*://" \
-           | sort -u || true)
+           | LC_ALL=C sort -u) \
+    || inspection_error "extracting React translation calls"
 else
   # Angular / ngx-translate: keys appear in .html templates (and inline .ts
   # templates) via the `translate` pipe and the `[translate]` binding, and in .ts
@@ -98,22 +106,23 @@ else
   CALLED=$(
     {
       # pipe form:            'Key' | translate       (.html + inline templates)
-      grep -rhoE "[\"'\`][^\"'\`]+[\"'\`][[:space:]]*\|[[:space:]]*translate" "$SRC_DIR" \
-        --include='*.html' --include='*.ts' 2>/dev/null || true
+      scan_grep -rhoE "[\"'\`][^\"'\`]+[\"'\`][[:space:]]*\|[[:space:]]*translate" "$SRC_DIR" \
+        --include='*.html' --include='*.ts' &&
       # property-binding form: [translate]="'Key'"    (literal string only)
-      grep -rhoE "\[translate\][[:space:]]*=[[:space:]]*[\"'][[:space:]]*['\"\`][^'\"\`]+['\"\`]" "$SRC_DIR" \
-        --include='*.html' --include='*.ts' 2>/dev/null || true
+      scan_grep -rhoE "\[translate\][[:space:]]*=[[:space:]]*[\"'][[:space:]]*['\"\`][^'\"\`]+['\"\`]" "$SRC_DIR" \
+        --include='*.html' --include='*.ts' &&
       # service call, single key:  translate.instant/get/stream('Key'
-      grep -rhoE "[Tt]ranslate[A-Za-z0-9_]*[[:space:]]*\.[[:space:]]*(instant|get|stream)[[:space:]]*\([[:space:]]*[\"'\`][^\"'\`]+[\"'\`]" "$SRC_DIR" \
-        --include='*.ts' 2>/dev/null || true
+      scan_grep -rhoE "[Tt]ranslate[A-Za-z0-9_]*[[:space:]]*\.[[:space:]]*(instant|get|stream)[[:space:]]*\([[:space:]]*[\"'\`][^\"'\`]+[\"'\`]" "$SRC_DIR" \
+        --include='*.ts' &&
       # service call, array keys:  translate.get(['A','B'])  (stops at the ])
-      grep -rhoE "[Tt]ranslate[A-Za-z0-9_]*[[:space:]]*\.[[:space:]]*(instant|get|stream)[[:space:]]*\([[:space:]]*\[[^]]*\]" "$SRC_DIR" \
-        --include='*.ts' 2>/dev/null || true
+      scan_grep -rhoE "[Tt]ranslate[A-Za-z0-9_]*[[:space:]]*\.[[:space:]]*(instant|get|stream)[[:space:]]*\([[:space:]]*\[[^]]*\]" "$SRC_DIR" \
+        --include='*.ts'
     } \
-    | grep -oE "['\"\`][^'\"\`]+['\"\`]" \
+    | scan_grep -oE "['\"\`][^'\"\`]+['\"\`]" \
     | sed -E "s/['\"\`]//g; s/.*://" \
-    | sort -u || true
-  )
+    | LC_ALL=C sort -u
+  ) \
+    || inspection_error "extracting Angular translation calls"
 fi
 
 if [ -z "$CALLED" ]; then
@@ -122,7 +131,8 @@ if [ -z "$CALLED" ]; then
 fi
 if [ -z "$MANIFEST" ]; then
   echo "ERROR: ${CALL_LABEL} call sites exist but no label-manifest.ts was found under $SRC_DIR -> register them" >&2
-  echo "$CALLED" | sed 's/^/  missing: /' >&2
+  printf '%s\n' "$CALLED" | sed 's/^/  missing: /' >&2 \
+    || inspection_error "reporting keys without a manifest"
   exit 1
 fi
 
@@ -152,17 +162,22 @@ REGISTERED=$(awk '
                }
              ' "$MANIFEST" \
              | sed -E 's://.*$::' \
-             | grep -oE "[\"'\`][^\"'\`]+[\"'\`]" \
+             | scan_grep -oE "[\"'\`][^\"'\`]+[\"'\`]" \
              | sed -E "s/[\"'\`]//g; s/.*://" \
-             | sort -u || true)
+             | LC_ALL=C sort -u) \
+  || inspection_error "reading manifest keys from $MANIFEST"
 
-MISSING=$(comm -23 <(echo "$CALLED") <(echo "$REGISTERED") || true)
+MISSING=$(LC_ALL=C comm -23 <(printf '%s\n' "$CALLED") <(printf '%s\n' "$REGISTERED")) \
+  || inspection_error "comparing called and registered keys"
 
 if [ -n "$MISSING" ]; then
   echo "ERROR: ${CALL_LABEL} keys not registered in label-manifest.ts (they render as literal key names at runtime):" >&2
-  echo "$MISSING" | sed 's/^/  /' >&2
+  printf '%s\n' "$MISSING" | sed 's/^/  /' >&2 \
+    || inspection_error "reporting missing label keys"
   exit 1
 fi
 
-echo "all $(echo "$CALLED" | wc -l | tr -d ' ') ${CALL_LABEL} key(s) registered in the manifest -> proceed"
+COUNT=$(printf '%s\n' "$CALLED" | wc -l | tr -d '[:space:]') \
+  || inspection_error "counting checked translation keys"
+echo "all $COUNT ${CALL_LABEL} key(s) registered in the manifest -> proceed"
 exit 0

@@ -3,7 +3,7 @@
 ## Read Current State
 
 ```text
-dispatch GET /headless/invoke/platform/billing-settings/get-billing-general-setting-states
+dispatch setup.platform.billing-settings.getBillingGeneralSettingStates_BillingGettingStartedController
 ```
 
 Returns a map of all current billing setting states. Compare each key against the desired values below and write only settings that differ.
@@ -18,7 +18,7 @@ Returns a map of all current billing setting states. Compare each key against th
 **Desired:** `true`
 
 ```text
-dispatch PATCH /headless/invoke/platform/billing-settings/set-txn-journal-creation-enabled
+dispatch setup.platform.billing-settings.setTxnJournalCreationEnabled
 {"TxnJournalCreationEnabled": true}
 ```
 
@@ -30,7 +30,7 @@ dispatch PATCH /headless/invoke/platform/billing-settings/set-txn-journal-creati
 **Desired:** `true`
 
 ```text
-dispatch PATCH /headless/invoke/platform/billing-settings/set-payment-schedule-automation-enabled
+dispatch setup.platform.billing-settings.setPaymentScheduleAutomationEnabled
 {"paymentScheduleAutomation": true}
 ```
 
@@ -42,7 +42,7 @@ dispatch PATCH /headless/invoke/platform/billing-settings/set-payment-schedule-a
 **Desired:** `true`
 
 ```text
-dispatch PATCH /headless/invoke/platform/billing-settings/set-apply-converted-neg-il
+dispatch setup.platform.billing-settings.setApplyConvertedNegIL
 {"applyConvertedNegIL": true}
 ```
 
@@ -54,7 +54,7 @@ dispatch PATCH /headless/invoke/platform/billing-settings/set-apply-converted-ne
 **Desired:** `true`
 
 ```text
-dispatch PATCH /headless/invoke/platform/billing-settings/set-payment-application-to-inv-enabled
+dispatch setup.platform.billing-settings.setPaymentApplicationToInvEnabled
 {"PaymentApplicationToInvEnabled": true}
 ```
 
@@ -95,7 +95,7 @@ dispatch PATCH /tooling/sobjects/BillingSettings/<id>
 **Desired:** `BillingContext__stdctx`
 
 ```text
-dispatch PATCH /headless/invoke/platform/billing-settings/set-billing-ctx-def-org-value-and-get-mapping
+dispatch setup.platform.billing-settings.setBillingCtxDefOrgValueAndGetMapping
 {"selectedContextDefinition": "BillingContext__stdctx"}
 ```
 
@@ -107,14 +107,14 @@ dispatch PATCH /headless/invoke/platform/billing-settings/set-billing-ctx-def-or
 
 **First, get available mapping options** (returned by the context definition setter):
 ```text
-dispatch PATCH /headless/invoke/platform/billing-settings/set-billing-ctx-def-org-value-and-get-mapping
+dispatch setup.platform.billing-settings.setBillingCtxDefOrgValueAndGetMapping
 {"selectedContextDefinition": "BillingContext__stdctx"}
 ```
 
 This returns the available mappings. Then set the source mapping:
 
 ```text
-dispatch PATCH /headless/invoke/platform/billing-tax-configurations/set-billing-cxt-def-mapping-org-value
+dispatch setup.platform.billing-tax-configurations.setBillingCxtDefMappingOrgValue
 {"selectedMapping": "OrderEntitiesMapping"}
 ```
 
@@ -125,7 +125,7 @@ dispatch PATCH /headless/invoke/platform/billing-tax-configurations/set-billing-
 **Desired:** `BSGEntitiesMapping`
 
 ```text
-dispatch PATCH /headless/invoke/platform/billing-settings/set-billing-intra-cxt-def-mapping-org-value
+dispatch setup.platform.billing-settings.setBillingIntraCxtDefMappingOrgValue
 {"selectedIntraContextCustomMapping": "BSGEntitiesMapping"}
 ```
 
@@ -138,7 +138,7 @@ dispatch PATCH /headless/invoke/platform/billing-settings/set-billing-intra-cxt-
 - `EM` = Exact Match, `EA` = Exact Account, `OI` = Oldest Invoice, `HI` = Highest Invoice
 
 ```text
-dispatch PATCH /headless/invoke/platform/billing-settings/set-rules-based-application-order-org-value
+dispatch setup.platform.billing-settings.setRulesBasedApplicationOrderOrgValue
 {"rulesBasedApplicationOrder": "{\"first\":\"Payments\",\"rules\":[\"EM\",\"EA\",\"OI\",\"HI\"]}"}
 ```
 
@@ -250,22 +250,22 @@ dispatch PATCH /setup/org/values/INS_BRK_BILLING_CTX_TNX_MAPPING
 
 **Read current state:**
 ```text
-dispatch GET /headless/invoke/platform/document-generation-setting/get-init-data
+dispatch setup.platform.document-generation-setting.getInitData
 ```
 Returns `{ canUserAccessDocGenSettingsUI, nameSpacePrefix }`.
 
 **Check if already enabled:**
 ```text
-dispatch GET /headless/invoke/platform/document-generation-setting/fetch-doc-gen-setting-records
+dispatch setup.platform.document-generation-setting.fetchDocGenSettingRecords
 ```
 Returns count of existing DocGen setting records. If `0`, the feature is not yet enabled.
 
 **Enable via billing setup route** (after billing is on):
 ```text
-dispatch PATCH /headless/invoke/platform/accounting-guided-setup/setup-billing-doc-gen-and-fetch-invoice-template-data
+dispatch setup.platform.accounting-guided-setup.setupBillingDocGenAndFetchInvoiceTemplateData
 {"BillingDocGenEnabled": true}
 ```
 
 > This route was validated in the route corpus. On the probe org it returned `NOT_IMPLEMENTED` because billing was not yet enabled — this is expected. Run this step after Phase 1 Step 3 (billing enablement) completes.
 
-**Verify:** re-call `GET /headless/invoke/platform/document-generation-setting/fetch-doc-gen-setting-records` and confirm count > 0.
+**Verify:** re-call `setup.platform.document-generation-setting.fetchDocGenSettingRecords` and confirm count > 0.

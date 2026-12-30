@@ -2,7 +2,7 @@
   "schemaVersion": "1.0",
   "generatedFrom": {
     "marketplace": ".claude-plugin/marketplace.json",
-    "marketplaceSha256": "bee2c19f94f103525ec9e8bc1494b40bb89b63d1ffa2ab8312f8bf2fe6609f63"
+    "marketplaceSha256": "bdd0089e51d88c0787a0fcd213f1a6876b4b505a07c53ed861b8dbc594faa321"
   },
   "plugins": [
     {
@@ -56,6 +56,54 @@
           "commerce",
           "storefront"
         ]
+      }
+    },
+    {
+      "name": "compute",
+      "source": "./plugins/builder/compute",
+      "match": {
+        "description": "Scaffold, deploy, invoke, observe, scale, retrieve, and tear down Salesforce Compute apps using the sf compute CLI. Covers: generating a new Compute app from a template, deploying and promoting to an org with an async fire-and-poll loop, invoking deployed operations from Apex, observing app status and runtime logs, scaling dyno capacity in response to load symptoms, retrieving source metadata from an org, and removing an app and its org metadata. Use when working with Compute apps — scaffolding, deploying, invoking, monitoring, tuning, or removing them.",
+        "keywords": [
+          "compute app",
+          "sf compute",
+          "compute deploy",
+          "compute scale",
+          "compute observe",
+          "compute retrieve",
+          "compute generate",
+          "custom app",
+          "python app",
+          "java service",
+          "node app",
+          "offload apex",
+          "dyno scaling"
+        ],
+        "examplePrompts": [
+          "scaffold a new Compute app",
+          "check if the Compute plugin is installed",
+          "deploy my Compute app to production",
+          "observe my Compute app logs",
+          "scale my Compute app to handle more traffic",
+          "retrieve Compute source metadata from my org",
+          "set up a Python app on Compute",
+          "offload this Apex logic to a custom Compute service"
+        ],
+        "anchorTerms": [
+          "compute"
+        ],
+        "anchorCompanions": {
+          "compute": [
+            "app",
+            "apps",
+            "deploy",
+            "scale",
+            "observe",
+            "retrieve",
+            "generate",
+            "plugin",
+            "dyno"
+          ]
+        }
       }
     },
     {
@@ -287,7 +335,7 @@
       "name": "dx-org-lifecycle",
       "source": "./plugins/builder/dx-org-lifecycle",
       "match": {
-        "description": "Administer Salesforce environments, Dev Hubs, and sandbox lifecycle: manage or inspect Dev Hub status and scratch allocation, configure and refresh sandboxes, run post-copy automation, provision trials, inspect expiration, assign permission sets, set the default target, and perform package post-install configuration. Use for environment setup and maintenance, especially Dev Hub administration, sandbox refresh, post-copy configuration, time-limited provisioning, access assignment, target selection, or managed-package setup.",
+        "description": "Administer Salesforce environments, Dev Hubs, and sandbox lifecycle: manage or inspect Dev Hub status and scratch allocation, configure and refresh sandboxes, run post-copy automation, provision trials, inspect expiration, assign permission sets, and set the default target. Use for environment setup and maintenance, especially Dev Hub administration, sandbox refresh, post-copy configuration, time-limited provisioning, access assignment, or target selection.",
         "keywords": [
           "salesforce environment lifecycle",
           "dev hub",
@@ -301,16 +349,14 @@
           "expiration check",
           "permission set assignment",
           "default target",
-          "target selection",
-          "package post install"
+          "target selection"
         ],
         "examplePrompts": [
           "inspect Dev Hub status and show my scratch allocation",
           "configure post-copy steps for my Salesforce sandbox refresh",
           "create a Salesforce trial environment for this demo",
           "switch my default Salesforce target",
-          "assign a Salesforce permission set to a user",
-          "run post-install configuration for this managed package"
+          "assign a Salesforce permission set to a user"
         ],
         "anchorTerms": [
           "sandbox",
@@ -319,9 +365,65 @@
           "environment",
           "permission",
           "default",
-          "target",
-          "package"
+          "target"
         ]
+      }
+    },
+    {
+      "name": "dx-packaging",
+      "source": "./plugins/builder/dx-packaging",
+      "match": {
+        "description": "Set up managed packages after installation, operate subscriber push upgrades, and finalize the 2GP cutover for converted 1GP managed packages: automate configuration after installation, plan and schedule controlled rollouts, monitor or abort package push jobs across subscriber fleets, and check eligibility and plan the 2GP cutover, which is finalized only after explicit confirmation.",
+        "keywords": [
+          "salesforce packaging",
+          "managed package",
+          "package post install",
+          "package setup",
+          "push upgrade",
+          "subscriber org",
+          "package rollout",
+          "2gp cutover",
+          "2gp",
+          "unlocked package"
+        ],
+        "examplePrompts": [
+          "finish setup for this managed package after installation",
+          "set package permissions and layouts after installing LMA",
+          "plan a batched push upgrade for my package subscribers",
+          "monitor this PackagePushRequest",
+          "abort a scheduled package push upgrade",
+          "finalize the 2GP cutover for my converted 1GP managed package",
+          "check whether my converted 1GP package is eligible for the 2GP cutover",
+          "plan the 2GP cutover for my converted managed package"
+        ],
+        "anchorTerms": [
+          "post",
+          "push",
+          "installing",
+          "lma",
+          "fma",
+          "packagepushrequest",
+          "packagesubscriber",
+          "2gp"
+        ],
+        "anchorCompanions": {
+          "post": [
+            "install"
+          ],
+          "push": [
+            "upgrade"
+          ],
+          "installing": [
+            "package"
+          ],
+          "2gp": [
+            "move",
+            "moves",
+            "moved",
+            "moving",
+            "cutover"
+          ]
+        }
       }
     },
     {

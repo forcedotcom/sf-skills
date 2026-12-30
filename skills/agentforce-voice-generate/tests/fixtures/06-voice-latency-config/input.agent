@@ -1,0 +1,8 @@
+connection telephony:
+    adaptive_response_allowed: True
+
+modality voice:
+    voice_id: "vX7kQm2LpRa9TnBcYdEf"
+    outbound_speed: 0.9
+    outbound_stability: 0.85
+    outbound_similarity: 0.85

@@ -15,7 +15,7 @@ Use these templates only after resolving the reference values in the target org.
 </conditions>
 ```
 
-For a UI-renderable object-level (OLS/GOVERNANCE `TupleRead`) policy, both `OBJECT` and `FIELD` entity-type conditions are required and must be OR'd together — see the OLS section in `policy-shapes.md` and the entity-type discriminator rule in `ui-compatibility.md`. Omitting the pair still deploys and works at runtime, but crashes the Policy Builder on open (UI-only failure, not a persistence failure). FLS/masking policies use `FIELD` only — do not add an `OBJECT` condition for those.
+For a UI-renderable object-level OLS policy, the entity-type section is either the `OBJECT`/`FIELD` pair OR'd together, or a lone `OBJECT` condition (the objects-only variant); an ANY-scope field-only GOVERNANCE allow uses a lone `FIELD` condition. See the OLS section in `policy-shapes.md` and the entity-type discriminator rule in `ui-compatibility.md`. A prior observation indicates the policy can persist without an entity-type section, but that does not establish runtime enforcement; the shape is reported to crash Policy Builder on open. Do not claim UI compatibility or runtime enforcement for it. FLS/masking policies use `FIELD` only — do not add an `OBJECT` condition for those.
 
 ## Standard Tag
 
@@ -63,7 +63,30 @@ For a UI-renderable object-level (OLS/GOVERNANCE `TupleRead`) policy, both `OBJE
 
 Use the complete `principalExpression` template in `principal-expression.md`. Its right-side comparison is normally `<valueText>...</valueText>`.
 
-For FLS or masking, instantiate the Entity Type template once with `FIELD`. For OLS, instantiate it twice, first with `OBJECT` and then with `FIELD`.
+For FLS or masking, instantiate the Entity Type template once with `FIELD`. For OLS, instantiate it twice, first with `OBJECT` and then with `FIELD`, or once with `OBJECT` for the objects-only variant. An ANY-scope field-only allow uses a lone `FIELD` condition; a FIELD-scope allow also uses `FIELD` but has a distinct `resourceScopeType` and action pairing (see `policy-shapes.md`).
+
+## Data Space
+
+Two conditions, used together; see `policy-shapes.md` "Data space gate" for grouping. `{DATASPACE_SCOPE_ID}` is the `DataSpaceScope` Id from `reference-resolution.md`. Do not add a `<valueReferenceType>`.
+
+```xml
+<conditions>
+    <clause>WHEN</clause>
+    <contextPath>SESSION_DATASPACE</contextPath>
+    <operator>EQUALS</operator>
+    <policyRuleValueSet>
+        <valueReference>{DATASPACE_SCOPE_ID}</valueReference>
+    </policyRuleValueSet>
+</conditions>
+<conditions>
+    <clause>WHEN</clause>
+    <operator>CONTAINS_ANY</operator>
+    <policyRuleValueSet>
+        <valueReference>{DATASPACE_SCOPE_ID}</valueReference>
+    </policyRuleValueSet>
+    <resourcePath>OBJECT_DATASPACE</resourcePath>
+</conditions>
+```
 
 ## RLS Record Field Equals Principal Attribute
 

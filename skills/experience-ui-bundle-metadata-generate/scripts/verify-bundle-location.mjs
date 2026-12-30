@@ -17,6 +17,10 @@
 //
 // Always invoke via `node` (never as a bare executable) so this works on
 // Windows cmd/PowerShell as well as macOS/Linux/Git Bash.
+//
+// The remediation hint is printed as JSON ({ executable, argv }), never as a
+// shell command line: the output directory comes from the caller, and a value
+// with quotes, `$(...)` or backticks would run as code if pasted into a shell.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -32,6 +36,17 @@ if (args.length < 1 || args.length > 3) {
 const BUNDLE_NAME = args[0];
 const CUSTOM_OUTPUT_DIR = args[1] ?? "";
 const FRAMEWORK = args[2] ?? "";
+
+// `sf template generate ui-bundle -n` accepts letters and digits only, so
+// anything else is a mistake (or an injection attempt) and is never echoed.
+if (!/^[A-Za-z0-9]+$/.test(BUNDLE_NAME)) {
+  console.log("ERROR: Bundle name must contain only letters and digits.");
+  process.exit(1);
+}
+if (/[\u0000-\u001f\u007f]/.test(CUSTOM_OUTPUT_DIR)) {
+  console.log("ERROR: Output directory must not contain control characters.");
+  process.exit(1);
+}
 
 // Pick the remediation template and the expected entry-HTML location from the
 // framework. When the framework is not supplied we stay lenient: default the
@@ -86,19 +101,18 @@ function checkScaffoldComplete(bundlePath, outputDir = "") {
   }
 
   if (missing.length > 0) {
-    let scaffoldCmd = `sf template generate ui-bundle -n ${BUNDLE_NAME} --template ${TEMPLATE}`;
-    if (outputDir) {
-      scaffoldCmd = `${scaffoldCmd} --output-dir "${outputDir}"`;
-    }
-    console.error(`ERROR: Bundle found at ${bundlePath}, but the scaffold is incomplete. Missing:`);
+    const argv = ["template", "generate", "ui-bundle", "-n", BUNDLE_NAME, "--template", TEMPLATE];
+    if (outputDir) argv.push("--output-dir", outputDir);
+    console.error(`ERROR: Bundle found at ${JSON.stringify(bundlePath)}, but the scaffold is incomplete. Missing:`);
     for (const item of missing) {
       console.error(`  - ${item}`);
     }
     console.error("");
-    console.error("This usually means 'sf template generate ui-bundle' was never run — metadata");
-    console.error("files alone were hand-authored instead. Run the scaffold command now:");
-    console.error(`  ${scaffoldCmd}`);
-    console.error("Metadata files are configuration ON TOP of the scaffold, not a substitute for it.");
+    console.error("This usually means 'sf template generate ui-bundle' was never run and the");
+    console.error("metadata files were written by hand. The scaffold command, as data:");
+    console.error(JSON.stringify({ executable: "sf", argv }));
+    console.error("Check these values, then run `sf` with exactly these arguments. Do not paste");
+    console.error("this output into a shell. Skip it if the user asked for metadata only.");
     return false;
   }
   return true;
@@ -108,12 +122,12 @@ if (CUSTOM_OUTPUT_DIR) {
   const customPath = path.join(CUSTOM_OUTPUT_DIR, BUNDLE_NAME);
   if (isDir(customPath)) {
     if (checkScaffoldComplete(customPath, CUSTOM_OUTPUT_DIR)) {
-      console.log(`OK: Bundle found at ${customPath} (custom output-dir location, scaffold complete)`);
+      console.log(`OK: Bundle found at ${JSON.stringify(customPath)} (custom output-dir location, scaffold complete)`);
       process.exit(0);
     }
     process.exit(1);
   }
-  console.log(`ERROR: Bundle not found at custom output-dir location: ${customPath}`);
+  console.log(`ERROR: Bundle not found at custom output-dir location: ${JSON.stringify(customPath)}`);
   console.log("Check that --output-dir matched what was passed to the scaffold command.");
   process.exit(1);
 }

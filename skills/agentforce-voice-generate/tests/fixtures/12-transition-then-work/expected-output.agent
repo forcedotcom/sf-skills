@@ -1,0 +1,32 @@
+variables:
+    postal_code: mutable string = ""
+        description: "Postcode the caller gave, or from the account."
+    repair_attempts: mutable number = 0
+        description: "Counts turns where the caller could not be understood."
+
+start_agent router:
+    description: "Route the caller."
+    before_reasoning:
+        if @variables.postal_code is None or @variables.postal_code == "":
+            transition to @subagent.collect_postcode
+    reasoning:
+        instructions: ->
+            | Route the caller to the right subagent.
+
+subagent collect_postcode:
+    label: "Collect Postcode"
+    description: "Get the caller's postcode."
+    reasoning:
+        instructions: ->
+            | Ask the caller for their postcode.
+    after_reasoning:
+        if @variables.repair_attempts >= 3:
+            set @variables.repair_attempts = 0
+            transition to @subagent.handover
+
+subagent handover:
+    label: "Handover"
+    description: "Hand the call to a human agent."
+    reasoning:
+        actions:
+            to_human: @utils.escalate

@@ -13,7 +13,11 @@
 #   2  usage error (no flow files given)
 #   3  validation skipped (no target org) — output was still produced
 
-set -uo pipefail
+# -e is on, so every command whose failure this script handles itself (to emit
+# PASS/FAIL lines and a specific exit code) captures its status in the same
+# statement (`cmd && RC=0 || RC=$?`, `cmd || handler`) — a bare `cmd` followed by
+# `$?` would exit before the handler ran.
+set -euo pipefail
 
 SKIP_MSG="Output generated. Deployment validation skipped (no target org configured)."
 
@@ -51,13 +55,21 @@ if [[ $BUNDLE -eq 1 ]]; then
     fi
   done
 
-  WORKDIR=$(mktemp -d -t dcflow-bundle.XXXXXX)
+  # A staging failure must fail the validation, not silently dry-run a partial
+  # (or empty) project that then "passes".
+  stage_fail() {
+    echo "FAIL  (bundle)"
+    echo "      ERROR: $1"
+    echo "VALIDATION SUMMARY: 0 passed, 1 failed, 0 skipped (org: $ALIAS)"
+    exit 1
+  }
+  WORKDIR=$(mktemp -d -t dcflow-bundle.XXXXXX) || stage_fail "could not create staging dir"
   trap 'rm -rf "$WORKDIR"' EXIT
-  mkdir -p "$WORKDIR/force-app/main/default/flows"
+  mkdir -p "$WORKDIR/force-app/main/default/flows" || stage_fail "could not create staging project"
   for FLOW in "${FLOWS[@]}"; do
-    cp "$FLOW" "$WORKDIR/force-app/main/default/flows/$(basename "$FLOW")"
+    cp "$FLOW" "$WORKDIR/force-app/main/default/flows/$(basename "$FLOW")" || stage_fail "could not stage $FLOW"
   done
-  cat > "$WORKDIR/sfdx-project.json" <<'JSON'
+  cat > "$WORKDIR/sfdx-project.json" <<'JSON' || stage_fail "could not write sfdx-project.json"
 {
   "packageDirectories": [{"path": "force-app", "default": true}],
   "namespace": "",
@@ -70,8 +82,7 @@ JSON
     --dry-run \
     --source-dir "force-app/main/default/flows" \
     --target-org "$ALIAS" \
-    --json 2>&1)
-  RC=$?
+    --json 2>&1) && RC=0 || RC=$?
   rm -rf "$WORKDIR"
 
   if [[ $RC -eq 0 ]]; then
@@ -103,11 +114,17 @@ for FLOW in "${FLOWS[@]}"; do
   fi
 
   # Bootstrap a minimal SFDX project per flow for isolated dry-run attribution.
-  WORKDIR=$(mktemp -d -t dcflow-validate.XXXXXX)
+  if ! WORKDIR=$(mktemp -d -t dcflow-validate.XXXXXX) \
+     || ! mkdir -p "$WORKDIR/force-app/main/default/flows" \
+     || ! cp "$FLOW" "$WORKDIR/force-app/main/default/flows/$NAME"; then
+    echo "FAIL  $NAME"
+    echo "      ERROR: could not stage $FLOW for validation"
+    failed=$((failed + 1))
+    if [[ -n "$WORKDIR" ]]; then rm -rf "$WORKDIR"; fi
+    continue
+  fi
   trap 'rm -rf "$WORKDIR"' EXIT
-  mkdir -p "$WORKDIR/force-app/main/default/flows"
-  cp "$FLOW" "$WORKDIR/force-app/main/default/flows/$NAME"
-  cat > "$WORKDIR/sfdx-project.json" <<'JSON'
+  if ! cat > "$WORKDIR/sfdx-project.json" <<'JSON'
 {
   "packageDirectories": [{"path": "force-app", "default": true}],
   "namespace": "",
@@ -115,14 +132,20 @@ for FLOW in "${FLOWS[@]}"; do
   "sourceApiVersion": "67.0"
 }
 JSON
+  then
+    echo "FAIL  $NAME"
+    echo "      ERROR: could not write sfdx-project.json"
+    failed=$((failed + 1))
+    rm -rf "$WORKDIR"
+    continue
+  fi
 
   # Non-destructive validation: --dry-run validates but never saves to the org.
   OUTPUT=$(cd "$WORKDIR" && sf project deploy start \
     --dry-run \
     --source-dir "force-app/main/default/flows" \
     --target-org "$ALIAS" \
-    --json 2>&1)
-  RC=$?
+    --json 2>&1) && RC=0 || RC=$?
 
   rm -rf "$WORKDIR"
 

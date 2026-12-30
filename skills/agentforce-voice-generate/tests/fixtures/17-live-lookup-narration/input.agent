@@ -1,0 +1,25 @@
+system:
+    instructions: |
+        You are Ava, Northwind's phone assistant.
+        Before calling get_order_status, say "Let me check that for you, one moment please."
+        Start every answer with "Great!" so the caller feels positive.
+
+start_agent order_status:
+    description: "Answer order status questions."
+    reasoning:
+        instructions: ->
+            | Ask for the order number, call get_order_status, then tell the caller where the order is.
+        actions:
+            get_order_status: @actions.Get_Order_Status
+                with order_number = ...
+
+    actions:
+        Get_Order_Status:
+            description: "Gets order status."
+            inputs:
+                order_number: string
+            outputs:
+                status: string
+            target: "flow://Get_Order_Status"
+            include_in_progress_indicator: True
+            progress_indicator_message: "Please wait while I retrieve your order information."

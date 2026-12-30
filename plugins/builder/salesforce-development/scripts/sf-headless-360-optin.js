@@ -8,7 +8,9 @@ const os = require('node:os');
 const SHUTDOWN_GRACE_MS = 1000;
 
 function enabled(value) {
-  return ['1', 'true', 'enabled', 'on'].includes(String(value || '').trim().toLowerCase());
+  // Claude's boolean editor renders legacy string options as false. Never let
+  // those hidden legacy values enable the service behind an off-looking UI.
+  return value === 'true';
 }
 
 function write(message) {
@@ -75,6 +77,9 @@ async function main() {
     return;
   }
   if (!enabled(process.env.SF_HEADLESS_360_ENABLED)) {
+    if (process.env.SF_HEADLESS_360_ENABLED === 'enabled') {
+      process.stderr.write('[salesforce-headless-360] legacy string setting ignored; re-enable with the boolean control in /plugin configuration\n');
+    }
     await runDisabled();
     return;
   }

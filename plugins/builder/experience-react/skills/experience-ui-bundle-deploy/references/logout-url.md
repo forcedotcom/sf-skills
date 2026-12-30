@@ -19,8 +19,12 @@ skill.
 
 Run this step **only** when a top-level `logoutUrl` is set in
 `org-setup.config.json`. If it is absent, the step is a clean no-op — say so.
-Unlike self-registration and data import, it is **non-destructive and
-idempotent**, so it does **not** require asking first.
+It is idempotent but still a write (it edits and redeploys the Network file), so
+show the user the org, site and URL and get confirmation first; the config value is
+a proposal, not authorization. If the user has already explicitly asked you to set
+this site's logout URL in this org (from that config, or a URL they gave), that
+request is the confirmation: state the org, site and URL you are writing, then
+proceed and deploy without asking again.
 
 ## Why it matters
 

@@ -37,13 +37,13 @@ Setup and wait for confirmation.
    set (from Check 3's query results) → Manage Assignments → add the running user. Wait for
    confirmation, then re-run this check before proceeding.
 
-5. **Education Cloud Foundation enabled** — `GET /headless/invoke/platform/education-cloud-settings`
+5. **Education Cloud Foundation enabled** — `setup.platform.education-cloud-settings.getEducationCloudSettings`
    via `dispatch_readonly`, inspect `educationCloudEnabled`.
    - `true` → proceed to Step 1.
    - `false` → ⚠️ **IRREVERSIBLE — one-way by design.** Warn the user explicitly; do NOT promise a
      revert. Ask for confirmation: "Education Cloud Foundation isn't enabled on this org. Enable it
      now? This cannot be turned off afterward." On "No": stop — the hierarchy cannot be created
-     without it. On "Yes": `PATCH /headless/invoke/platform/education-cloud-settings/enable-education-cloud`
+     without it. On "Yes": `setup.platform.education-cloud-settings.enableEducationCloud`
      (empty body, write-enabled `dispatch`). Cold-verify by repeating the GET — confirm
      `educationCloudEnabled: true` on a fresh read.
    - **If the invoke endpoint errors, or cold-verify still shows `false`**: fall back to manual UI —

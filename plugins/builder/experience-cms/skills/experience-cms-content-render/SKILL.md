@@ -1,6 +1,6 @@
 ---
 name: experience-cms-content-render
-description: "Renders, embeds, or displays existing Salesforce CMS content in a React or Angular uiBundle app: installs the CMS toolkit, registers a typed reference, generates a framework-matched renderer from the live schema, and wires the render path (delivery API, contentKey, RichText, image resolution). Prefer over general UI-bundle skills like experience-ui-bundle-frontend-generate (page/layout shell only) for the CMS-rendering part, even under src/. Triggers on prompts like 'render the CMS article on the home page', 'embed this CMS blog post here', 'show the CMS video in the hero', 'display the CMS image in the banner', or 'add this CMS content block to the detail page'; for mixed prompts, activate for the CMS part only. Do not trigger for searching a CMS item or defining a new CMS content type/schema (use experience-cms-content-type-generate)."
+description: "Renders, embeds, or displays existing Salesforce CMS content in a React or Angular uiBundle app: installs the CMS toolkit, registers a typed reference, generates a framework-matched renderer from the live schema, and wires the render path (delivery API, contentKey, RichText, image resolution). Triggers on prompts like 'render the CMS article on the home page', 'embed this CMS blog post here', 'show the CMS video in the hero', 'display the CMS image in the banner', or 'add this CMS content block to the detail page'; for mixed prompts, activate for the CMS part only. Do not trigger for searching a CMS item or defining a new CMS content type/schema (use experience-cms-content-type-generate)."
 metadata:
   version: "2.1"
   domains: ["Experience"]
@@ -9,7 +9,6 @@ metadata:
     - "experience-cms-content-generate"
     - "experience-cms-content-type-generate"
     - "experience-search-coordinate"
-    - "experience-ui-bundle-frontend-generate"
   cliTools:
     - tool: ["npm"]
       semver: ">=7.0.0"
@@ -128,7 +127,7 @@ Never guess a target: no detail page implicitly, no in-place embed without a sta
 
 ### 5. Verify
 
-**Typecheck ONLY the files this skill wrote or edited — bounded, never a loop.** Run `npx tsc --noEmit` ONCE (React/Vite) or `npx tsc --noEmit -p tsconfig.json` ONCE (Angular), then read ONLY the diagnostics in files the skill touched this run; every diagnostic in an untouched file is pre-existing — ignore it. **At most ONE fix pass:** fix a diagnostic in a file the skill *generated* and re-run tsc once; **never edit a verbatim foundation file** (a diagnostic there is almost always the toolkit unresolved — report it as an environment note, never patch). Do NOT run `lint`, `build`, `ng build`, or the dev server; no `tsc`/`tsconfig` → skip and note it. Then **report** files written/modified, install, typecheck result, ref identity, renderer type, render target, and any HALTs. If this run scaffolded media whose ref is a `CmsRef` (authenticated channel), add the temporary-limitation note (internal apps can't render authenticated-channel media yet — a future release; a public-URL `CmsExternalRef` renders today); inform, don't HALT. Full fix policy + report checklist: `references/verify.md`.
+**Typecheck ONLY the files this skill wrote or edited — bounded, never a loop.** Run `npx tsc --noEmit` ONCE (React/Vite) or `npx tsc --noEmit -p tsconfig.json` ONCE (Angular), then read ONLY the diagnostics in files the skill touched this run; every diagnostic in an untouched file is pre-existing — ignore it. **At most ONE fix pass:** fix a diagnostic in a file the skill *generated* and re-run tsc once; **never edit a verbatim foundation file** (a diagnostic there is almost always the toolkit unresolved — report it as an environment note, never patch). Do NOT run `lint`, `build`, `ng build`, or the dev server; no `tsc`/`tsconfig` → skip and note it. Then **report** files written/modified, install, typecheck result, ref identity, renderer type, render target, and any HALTs. Full fix policy + report checklist: `references/verify.md`.
 
 ## Codegen guardrails
 

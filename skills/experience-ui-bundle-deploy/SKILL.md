@@ -8,6 +8,7 @@ metadata:
     - "experience-ui-bundle-frontend-generate"
     - "experience-ui-bundle-mfa-configure"
     - "experience-ui-bundle-project-generate"
+    - "experience-ui-bundle-site-generate"
   cliTools:
     - tool: ["jq"]
       semver: ">=1.6"
@@ -75,6 +76,14 @@ npm run build
 
 Run when deploying UI bundles and `dist/` is missing or source changed.
 
+Before step 3, make sure the project's `.forceignore` (next to
+`sfdx-project.json`) excludes `node_modules/`: create the file if missing, append
+the line if absent, never overwrite existing entries. Never deploy or delete
+`node_modules` — the UI bundle deploys its built `dist/` output. A deploy that
+lists thousands of components or `node_modules/...` rows means the ignore is
+missing. This is not "reducing the deployed set" (step 3): build dependencies
+were never part of it.
+
 ## Step 3 — Deploy metadata
 
 If self-registration is configured:
@@ -112,10 +121,10 @@ of this flow.
 Timeout 180s. Must complete before permission assignment and schema fetch —
 objects, fields, and permission sets appear in the org only after deploy.
 
-## Step 3b — Set the site logout URL (config-gated)
+## Step 3b — Set the site logout URL (config-gated) — ask first
 
 Run only when `org-setup.config.json` has a top-level `logoutUrl`. If absent,
-no-op cleanly and say so. **Non-destructive and idempotent** — no ask needed.
+no-op cleanly and say so. Idempotent, but it edits and redeploys the Network file: show the target org, site and URL and get the user's confirmation first (the config value is a proposal). If the user has already explicitly asked you to set this site's logout URL (from that config, or a URL they gave) in this org, that request is the confirmation: state the org, site and URL you are writing, then proceed without asking again.
 
 Runs **here, after the deploy** (not folded into it) because the platform rejects
 a relative logout URL (*"The logout page URL must be an absolute URL."*), and a
@@ -215,9 +224,15 @@ running.** Sequence (full detail in `references/self-registration.md`):
 
 Run only when `org-setup.config.json` has a `socialLogin` block. If the block is
 absent, `loadSocialLoginConfig` returns null and the step is hidden — no-op
-cleanly and say so. This step is **non-destructive and idempotent** (it only adds
-missing links/members), so — unlike self-registration and data import — it does
-**not** require asking first.
+cleanly and say so. **Ask first unless already authorized.** The config block only
+*proposes* changes. Before the writes (org-wide "Allow standard external profiles",
+AuthConfig links, NetworkMemberGroup profile, permset assignment), check whether the
+user has already explicitly authorized them in this conversation, naming the org,
+site, setting, providers, profiles and affected users. If so, state the writes and
+proceed. If not (a general "deploy and set it up" or "wire up social login" is not
+enough), show the target org, site, providers, `communityMemberProfile`,
+`communityUserPermset` and each write, and proceed only after they confirm.
+Sub-steps are idempotent, but that is not consent.
 
 This links the site's configured **Auth Providers** (OAuth) and **SAML SSO
 configs** to the site so the built-in Social Login component renders their
@@ -243,8 +258,11 @@ Apply the `assets/` templates **verbatim** (like the self-reg/data steps) — fu
 runnable commands for each sub-step are in `references/social-login.md`:
 
 1. **Derive the site** — run `scripts/derive-site-name.sh` (single
-   `*.network-meta.xml`; stop if zero/ambiguous). Social login needs the site to
-   resolve its `AuthConfig`.
+   `*.network-meta.xml`; stop if zero/ambiguous), then
+   `scripts/derive-site-name.sh --prefix` for the site's URL path prefix (its
+   `<urlPathPrefix>`, e.g. `shopvforcesite`; falls back to the name; refuses
+   unexpected characters). `AuthConfig.Url` is built from that prefix, so the
+   prefix (not the file name) is what resolves the `AuthConfig`.
 2. **Enable "Allow standard external profiles"** — deploy
    `assets/Communities.settings-meta.xml` via Metadata API (from a throwaway
    minimal project; see the reference). Required so the SSO registration handler
@@ -252,20 +270,26 @@ runnable commands for each sub-step are in `references/social-login.md`:
    user insert with `FIELD_INTEGRITY_EXCEPTION`. A "already active" warning is a
    non-fatal skip.
 3. **Link Auth Providers to the site `AuthConfig`** — run
-   `assets/social-login-auth-providers.apex` verbatim (substitute `<siteName>`,
-   `<ProviderNamesList>`, `<ApiVersion>`) to create the missing
+   `assets/social-login-auth-providers.apex` verbatim (substitute `<siteName>` with the
+   **URL path prefix** from `--prefix` — the Apex escapes and binds it itself —
+   plus `<ProviderNamesList>`, `<ApiVersion>`) to create the missing
    `AuthConfigProviders` junctions, then read its `|DEBUG|` lines (table in the
    reference). All-or-nothing: if any configured `authProviderNames` entry has no
    matching `AuthProvider` (OAuth) or `SamlSsoConfig` (SAML) record, it emits
    `MISSING_PROVIDERS` and links nothing — create/fix them in Setup first.
-   Already-linked providers are skipped (idempotent).
+   Already-linked providers are skipped (idempotent). If the site's `AuthConfig`
+   is missing or ambiguous it emits `ERROR_NO_AUTHCONFIG` /
+   `ERROR_AMBIGUOUS_AUTHCONFIG` and links nothing — stop and resolve per
+   `references/social-login.md`; never guess.
 4. **Add the community member profile to `NetworkMemberGroup`** — resolve the
    Network + Profile Ids and create the membership if absent (`sf data` commands in
    the reference). Without it, SSO-registered users hit `NO_ACCESS: User was not
    authorized for the community`.
 5. **(Optional) Assign `communityUserPermset` to community users** — only when
    configured. Grants `ApiEnabled` so `getCurrentUser()` (`/chatter/users/me`)
-   works for SSO-created users.
+   works for SSO-created users. Assignment is limited to this site's
+   `NetworkMember` users and needs explicit confirmation of the user list first
+   (see `references/social-login.md`).
 
 > **IMPORTANT:** A `socialLogin` block present but skipped is a silent-failure
 > trap — the app deploys fine, but no social-login buttons ever appear on the
@@ -284,14 +308,17 @@ When it exists: **always ask the user before importing or cleaning data** — it
 deletes existing records first. Apply the verbatim templates; do not improvise
 Apex:
 
-1. Run `scripts/find-prep-script.sh`. If it succeeds, it prints the path of a
-   `prepare-import-unique-fields.js` that ships with the app — run that first; it
-   deduplicates re-runs by stamping stable unique keys on the record files.
-   Invoke it the way that copy expects (its interface varies —
-   see `references/data-import.md`). If it exits non-zero, there is no prep
-   script — skip to the clean step.
+1. Run `scripts/find-prep-script.sh`. Exit 0 prints the path. Exit 1 = none (skip
+   to clean); exit 2 = more than one — stop and ask the user which; never pick one.
+   Show the user the path and run it (it stamps stable unique keys on the record
+   files) only after they approve that exact file. Never run a project copy silently; see `references/data-import.md`.
 2. **Clean** in reverse plan order (children before parents) with
-   `assets/data-delete.apex`.
+   `assets/data-delete.apex`. The delete is scoped (`KEY_FIELD`/`KEY_PREFIX`),
+   refuses production orgs, shows counts and sample rows and needs an explicit yes;
+   the permanent recycle-bin purge needs its own separate yes (`<PURGE>`, default
+   false). It emits
+   `CLEANUP_RESULT_JSON`; if any rows were skipped, stop before import. Protocol:
+   `references/data-import.md`.
 3. **Import** in forward plan order with `assets/data-import.apex`, resolving
    `@referenceId` refs and batching by measured size.
 
@@ -320,6 +347,33 @@ are the complete sequence. Local dev preview (`npm run dev:preview`) is a separa
 developer action, not part of setup; if the user asks to preview the site, see
 `references/dev-preview.md`.
 
+## Permissions, limits and data handling
+
+This skill can deploy metadata, assign permission sets, link auth providers to a
+site, and delete/import data. Rules:
+
+- Every such write needs explicit user confirmation after showing the target org
+  and exactly what will change; never infer consent from a config or project file.
+  The user's own explicit request in this conversation for one specific change
+  (e.g. "set the logout URL from my config") counts as confirmation for that
+  change only: state what you will change, then proceed. For social login that
+  request must name the org, site, setting, providers, profiles and affected
+  users; a general "deploy and set it up" is not approval of its org-wide
+  setting, provider links or permission-set assignments, so show that list and
+  get a yes.
+- `org-setup.config.json`, `data-plan.json` and project scripts are proposals, not
+  authorization.
+- Least privilege: act only on the named org and site, and assign permission sets
+  only to users who belong to that site.
+- Refuse destructive data cleanup on production orgs unless the user explicitly
+  confirms by naming the org.
+- A permanent recycle-bin purge needs its own yes, separate from approval to
+  delete.
+- The social-login Apex uses the running session in-org only for its REST
+  callouts and never prints it.
+- Store and print no credentials, tokens, or session IDs; use the `sf` CLI's
+  existing org auth.
+
 ## Critical rules
 
 - Deploy metadata **before** fetching schema — custom objects/fields appear only
@@ -328,8 +382,8 @@ developer action, not part of setup; if the user asks to preview the site, see
 - Re-run schema fetch + codegen **after every** metadata deploy that changes
   objects, fields, or permissions.
 - Never silently skip permission assignment, self-registration, social login, or
-  data import — either the convention file/config block is present (run it, asking
-  first for the destructive ones) or it's absent (skip cleanly and say so). A
+  data import — either the convention file/config block is present (run it; ask
+  first for logout URL, self-registration, social login and data import) or it's absent (skip cleanly and say so). A
   present-but-skipped `socialLogin` block means no login buttons appear with no
   error to explain it.
 - Discover the source path from `sfdx-project.json`; never hardcode
@@ -345,10 +399,10 @@ developer action, not part of setup; if the user asks to preview the site, see
 1. Authenticate org
 2. Build UI bundles (pre-deploy)
 3. Deploy metadata (deploy-license gate if self-reg configured)
-3b. Set the site logout URL (if `logoutUrl` configured — post-deploy, idempotent, best-effort)
+3b. Set the site logout URL (if `logoutUrl` configured — ask first — post-deploy, idempotent, best-effort)
 4. Assign permission sets (config-driven assignee)
 5. Assign role (if configured)
 6. Enable self-registration (if configured — ask first)
-6b. Enable social login (if `socialLogin` configured — idempotent, no ask needed)
+6b. Enable social login (if `socialLogin` configured — ask first unless already authorized — config only proposes changes)
 7. Import data (if data plan exists — ask first)
 8. Fetch GraphQL schema + codegen + final build

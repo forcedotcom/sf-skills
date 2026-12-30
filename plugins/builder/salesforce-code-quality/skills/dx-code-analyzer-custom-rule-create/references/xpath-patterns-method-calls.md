@@ -7,11 +7,11 @@
 ### Ban System.debug (non-test classes)
 
 ```xpath
-//MethodCallExpression[@FullMethodName='System.debug']
+//MethodCallExpression[lower-case(@FullMethodName)='system.debug']
   [not(ancestor::UserClass[ModifierNode[@Test = true()]])]
 ```
 
-**AST evidence:** `MethodCallExpression` has `@FullMethodName='System.debug'`. Test classes have `ModifierNode[@Test = true()]`.
+**AST evidence:** `MethodCallExpression` has `@FullMethodName` in the caller's own casing (`system.debug` for a lowercase call), and Apex is case-insensitive, so compare with `lower-case(...)`. Test classes have `ModifierNode[@Test = true()]`.
 
 **Catches:** `System.debug('anything');` in production classes
 **Does NOT catch (correct):** Same call inside `@IsTest` classes
@@ -19,21 +19,21 @@
 ### Ban Database.query (dynamic SOQL — SOQL injection risk)
 
 ```xpath
-//MethodCallExpression[@FullMethodName='Database.query']
+//MethodCallExpression[lower-case(@FullMethodName)='database.query']
 ```
 
-**AST evidence:** `MethodCallExpression[@FullMethodName='Database.query']` (line 118 of verified AST)
+**AST evidence:** `MethodCallExpression[lower-case(@FullMethodName)='database.query']` (line 118 of verified AST)
 
 To exclude test classes:
 ```xpath
-//MethodCallExpression[@FullMethodName='Database.query']
+//MethodCallExpression[lower-case(@FullMethodName)='database.query']
   [not(ancestor::UserClass[ModifierNode[@Test = true()]])]
 ```
 
 ### Ban Test.isRunningTest() in production code
 
 ```xpath
-//MethodCallExpression[@FullMethodName='Test.isRunningTest']
+//MethodCallExpression[lower-case(@FullMethodName)='test.isrunningtest']
   [not(ancestor::UserClass[ModifierNode[@Test = true()]])]
 ```
 
@@ -44,10 +44,10 @@ To exclude test classes:
 ```
 
 Common examples:
-- `@FullMethodName='System.debug'`
-- `@FullMethodName='Database.query'`
-- `@FullMethodName='Test.isRunningTest'`
-- `@FullMethodName='UserInfo.getUserId'`
+- `lower-case(@FullMethodName)='system.debug'`
+- `lower-case(@FullMethodName)='database.query'`
+- `lower-case(@FullMethodName)='test.isrunningtest'`
+- `lower-case(@FullMethodName)='userinfo.getuserid'`
 - `@FullMethodName='Limits.getQueries'`
 
 ---

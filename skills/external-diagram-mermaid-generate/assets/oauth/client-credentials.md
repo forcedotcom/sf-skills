@@ -41,10 +41,10 @@ sequenceDiagram
     Note over C,SF: Client Credentials Flow (RFC 6749 Section 4.4)
 
     C->>C: 1. Retrieve Client Credentials
-    Note over C: client_id = CONSUMER_KEY<br/>client_secret = CONSUMER_SECRET
+    Note over C: client_id = CONSUMER_KEY<br/>client_secret = (from secret store)
 
     C->>SF: 2. POST /services/oauth2/token
-    Note over C,SF: grant_type=client_credentials<br/>client_id=CONSUMER_KEY<br/>client_secret=CONSUMER_SECRET
+    Note over C,SF: grant_type=client_credentials<br/>client_id=CONSUMER_KEY<br/>client_secret=(from secret store)
 
     SF->>SF: 3. Validate Client Credentials
     Note over SF: Verify client_id exists<br/>Verify client_secret matches
@@ -111,10 +111,11 @@ sequenceDiagram
 ## Token Request
 
 ```bash
-curl -X POST https://login.salesforce.com/services/oauth2/token \
-  -d "grant_type=client_credentials" \
-  -d "client_id=YOUR_CONSUMER_KEY" \
-  -d "client_secret=YOUR_CONSUMER_SECRET"
+# Credentials come from environment variables (loaded from your secret manager),
+# and the body is piped on stdin so the secret never appears in the process list.
+printf 'grant_type=client_credentials&client_id=%s&client_secret=%s' \
+  "$SF_CLIENT_ID" "$SF_CLIENT_SECRET" |
+curl -X POST https://login.salesforce.com/services/oauth2/token --data @-
 ```
 
 ## Response Example
@@ -132,26 +133,42 @@ curl -X POST https://login.salesforce.com/services/oauth2/token \
 
 ### Python
 ```python
+import os
 import requests
+
+# Only send tokens to Salesforce-owned HTTPS hosts: instance_url comes from a server response
+from urllib.parse import urlparse
+
+def validated_instance_url(url):
+    p = urlparse(url)
+    host = p.hostname or ''
+    if (p.scheme != 'https' or p.username or p.password or p.port not in (None, 443)
+            or not host.endswith(('.salesforce.com', '.force.com'))):
+        raise ValueError('Untrusted instance_url')
+    return f'https://{host}'
 
 response = requests.post(
     'https://login.salesforce.com/services/oauth2/token',
     data={
         'grant_type': 'client_credentials',
-        'client_id': 'YOUR_CONSUMER_KEY',
-        'client_secret': 'YOUR_CONSUMER_SECRET'
-    }
+        'client_id': os.environ['SF_CLIENT_ID'],
+        'client_secret': os.environ['SF_CLIENT_SECRET']  # from your secret manager
+    },
+    timeout=30
 )
+response.raise_for_status()
 
 token_data = response.json()
 access_token = token_data['access_token']
-instance_url = token_data['instance_url']
+instance_url = validated_instance_url(token_data['instance_url'])
 
-# Make API call
+# Make API call (no redirects: a redirect must not carry the bearer token elsewhere)
 headers = {'Authorization': f'Bearer {access_token}'}
 api_response = requests.get(
     f'{instance_url}/services/data/v66.0/sobjects/Account',
-    headers=headers
+    headers=headers,
+    allow_redirects=False,
+    timeout=30
 )
 ```
 
@@ -159,21 +176,33 @@ api_response = requests.get(
 ```javascript
 const axios = require('axios');
 
+// Only send tokens to Salesforce-owned HTTPS hosts: instance_url comes from a server response
+function validatedInstanceUrl(value) {
+  const u = new URL(value);
+  const ok = u.protocol === 'https:' && !u.username && !u.password &&
+    (u.port === '' || u.port === '443') &&
+    /\.(salesforce|force)\.com$/i.test(u.hostname);
+  if (!ok) throw new Error('Untrusted instance_url');
+  return `https://${u.hostname}`;
+}
+
 const response = await axios.post(
   'https://login.salesforce.com/services/oauth2/token',
   new URLSearchParams({
     grant_type: 'client_credentials',
-    client_id: 'YOUR_CONSUMER_KEY',
-    client_secret: 'YOUR_CONSUMER_SECRET'
-  })
+    client_id: process.env.SF_CLIENT_ID,
+    client_secret: process.env.SF_CLIENT_SECRET // from your secret manager
+  }),
+  { timeout: 30000 }
 );
 
-const { access_token, instance_url } = response.data;
+const { access_token } = response.data;
+const instanceUrl = validatedInstanceUrl(response.data.instance_url);
 
-// Make API call
+// Make API call (maxRedirects: 0 so the bearer token cannot be forwarded by a redirect)
 const apiResponse = await axios.get(
-  `${instance_url}/services/data/v66.0/sobjects/Account`,
-  { headers: { Authorization: `Bearer ${access_token}` } }
+  `${instanceUrl}/services/data/v66.0/sobjects/Account`,
+  { headers: { Authorization: `Bearer ${access_token}` }, maxRedirects: 0, timeout: 30000 }
 );
 ```
 
@@ -229,5 +258,5 @@ const apiResponse = await axios.get(
 
 Replace these placeholders:
 - `CONSUMER_KEY` → Your Connected App's Consumer Key
-- `CONSUMER_SECRET` → Your Connected App's Consumer Secret
+- Client secret → Never place it in a diagram or template (diagrams are shared and committed); store it in a secret manager and read it at runtime
 - `login.salesforce.com` → Or `test.salesforce.com` for sandbox

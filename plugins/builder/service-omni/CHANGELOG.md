@@ -7,6 +7,18 @@ and this plugin adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-12-04
+
+### Changed
+
+- Updated skills: `service-omni-agent-users-create`, `service-omni-supervisor-users-create`.
+
+## [0.3.0] — 2026-11-20
+
+### Changed
+
+- Updated skills: `service-omni-command-center-configure`.
+
 ## [0.2.0] — 2026-10-30
 
 ### Changed

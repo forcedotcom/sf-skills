@@ -9,9 +9,9 @@ metadata:
   domains: ["Developer Experience"]
   cliTools:
     - tool: ["jq"]
-      semver: ">=1.6.0"
+      semver: "1.7.1"
     - tool: ["sf"]
-      semver: ">=2.0.0"
+      semver: "2.153.5"
 ---
 
 # Org Expiration Check
@@ -56,8 +56,12 @@ Do **not** trigger this skill for:
   `Organization.TrialExpirationDate` field, read via SOQL (`sf data query`).
   This field is `null` for paid/production orgs, which therefore report **no
   trial expiration** — that is expected, not an error.
-- **Scratch orgs:** the `expirationDate` reported by `sf org list` (no SOQL
-  query is issued for scratch orgs).
+- **Scratch orgs:** the `expirationDate` reported by `sf org list`. When that
+  is missing, the script reads the org's own `Organization.TrialExpirationDate`
+  instead, so most scratch orgs still get a real date. Scratch orgs always
+  expire, so a date that is still missing after that lookup is a complete
+  result: `expiration_unknown`, days remaining unknown. It is not a paid org
+  and it is not an authentication failure.
 
 ## Steps
 
@@ -81,22 +85,40 @@ Do **not** trigger this skill for:
 
    `<skill_dir>` is the absolute path to the directory containing this SKILL.md.
 
-2. Relay the script output to the user. When an org could not be queried,
-   surface the `sf org login web` command the script prints so the user can
-   authenticate. Pick optional flags based on what the user asked for (see
-   below): `--preserve` when they want to save their work, `--renew` when they
-   ask how to extend, `--json`/`--csv` for automation, `--fail-if-expiring`
-   for a cron/CI gate.
+   When the user did not name an org and no default `target-org` is set, the
+   script exits with a "no default" message. Do not stop there: re-run it with
+   `--all` so the user still gets the dates. Add `--preserve` or `--renew`
+   only when the user asked about backups or renewal. A plain "when does it
+   expire" question gets `--all` alone, with no backup or renewal text.
+   Read the script's complete output. Never pipe it through `head`, `tail`
+   or any other truncation, because the backup and renewal text comes last.
+
+2. Relay the script output to the user and answer the question from it.
+   When the user asked about "my" org and the script reported several, list
+   them concisely and keep any backup or renewal text to what was asked for.
+   Give the expiration date and the days remaining. When the script reported
+   a date, say whether the org is still active or already lapsed and how many
+   days remain. When the expiration date was not reported, say that first:
+   the expiration date was not reported and the days remaining are unknown.
+   A scratch org still expires, so this is not a paid org with no clock.
+   That is the answer, and it is not an authentication failure.
+
+   When an org could not be queried, surface the `sf org login web` command
+   the script prints. Pick optional flags from what the user asked for:
+   `--preserve` when they want to save their work, `--renew` when they ask
+   how to extend, `--json`/`--csv` for automation, `--fail-if-expiring` for
+   a cron/CI gate. Include the backup commands or the renewal guidance the
+   script printed for that request.
 
 ## Options
 
 | Flag | Purpose |
 |------|---------|
 | `--all`, `-a` | Check every authenticated org. |
-| `--within <days>`, `-w` | Show only orgs expiring within N days (includes already-expired; omits paid/production). `--within=30` also works. |
+| `--within <days>`, `-w` | Show only orgs expiring within N days (includes already-expired and any org whose expiry could not be determined; omits paid/production). `--within=30` also works. |
 | `--json` | Emit a JSON array of org records (data only). |
 | `--csv` | Emit CSV rows (data only). |
-| `--preserve` | Print backup commands for expiring/expired orgs. |
+| `--preserve` | Print backup commands for expired, expiring, or date-unchecked orgs. |
 | `--renew` | Print trial/DE extension & reactivation guidance. |
 | `--fail-if-expiring[=N]` | Exit 3 if any org expires within N days (default 7). |
 | `--no-scratch` | Exclude scratch orgs (trial/DE only). |
@@ -107,8 +129,10 @@ Flag order is flexible and flags combine (e.g. `--all --within 30 --json`).
 ## Prioritized output
 
 Human output is grouped by urgency — **Expired** first, then **Expiring soon**
-(within 7 days, flagged `Warning`), then **Active**, then **No trial expiration**,
-then any orgs that could not be queried — and ends with a one-line summary:
+(within 7 days, flagged `Warning`), then **Active**, then any scratch org whose
+expiration date **was not reported**, then any org whose expiration date
+**could not be parsed**, then **No trial expiration**, then any orgs that could
+not be queried — and ends with a one-line summary:
 
 ```text
 Org expiration status for all authenticated orgs:
@@ -133,8 +157,12 @@ Summary: 1 expired, 1 expiring within 7 day(s), 2 active, 1 with no expiration.
 
 For dashboards, spreadsheets, or scheduled jobs, use `--json` or `--csv` to get
 machine-readable records (no prose). Each record has `org`, `kind`,
-`expirationDate`, `daysRemaining` (negative = expired, `null` = no expiration),
-`status`, and `orgId`. This is deterministic and needs no LLM in the loop.
+`expirationDate`, `daysRemaining` (negative = expired, `null` = none or unknown),
+`status` (`expired`, `expiring_soon`, `active`, `date_parse_incomplete`,
+`expiration_unknown`, `no_expiration`, or `auth_error`), and `orgId`. With
+`--within`, orgs whose expiry is unknown (`auth_error`,
+`date_parse_incomplete`, `expiration_unknown`) are kept, never silently
+dropped. This is deterministic and needs no LLM in the loop.
 
 ```bash
 # JSON, filtered to orgs expiring within 30 days:
@@ -143,7 +171,11 @@ bash "<skill_dir>/scripts/check_expiration.sh" --all --within 30 --json
 
 **Cron watchdog** — `--fail-if-expiring[=N]` exits `3` (and prints an `ALERT:`
 line to stderr) if any org expires within N days (default 7), so a scheduled
-job can page you before an org lapses:
+job can page you before an org lapses. If a date could not be parsed, or a
+scratch org's expiration date was not reported, it exits `1` and prints
+`ALERT: org(s) could not be date-checked`, so an unchecked org does not pass
+the gate. A normal read of that same result exits `0`. A real expiry breach
+(`3`) takes precedence:
 
 ```bash
 # crontab: every morning at 9, alert if anything expires within 7 days
@@ -155,8 +187,11 @@ job can page you before an org lapses:
 
 When an org expires you lose access to its metadata and data. `--preserve`
 prints ready-to-run backup commands (metadata manifest + `retrieve`, and a bulk
-data export) for each expiring or already-expired org. It only *prints* the
-commands — review and run them yourself:
+data export) for each org that is expired, expiring, or whose expiration date
+could not be checked. Org aliases are
+single-quoted, and each backup directory appends a checksum of the raw alias
+so distinct aliases cannot share a folder. It only *prints* the commands —
+review and run them yourself:
 
 ```bash
 bash "<skill_dir>/scripts/check_expiration.sh" my-trial --preserve
@@ -164,8 +199,12 @@ bash "<skill_dir>/scripts/check_expiration.sh" my-trial --preserve
 
 ## Extend or renew a trial / Developer Edition org (`--renew`)
 
-`--renew` prints the current guidance for keeping an org alive, and surfaces the
-Org IDs of at-risk orgs so the steps are actionable:
+Pass `--renew` when the user asks how to extend or renew, and relay what the
+script prints. A scratch org cannot be extended; the script says so instead of
+printing partner or Developer Edition steps.
+
+`--renew` prints the current guidance for keeping a trial or Developer Edition
+org alive, and surfaces the Org IDs of at-risk orgs so the steps are actionable:
 
 - **Partners:** request a Trial Org extension (up to +12 months) via
   `partners.salesforce.com` → **Ask Agentforce** → "I want to extend my Trial
@@ -190,10 +229,14 @@ Org IDs of at-risk orgs so the steps are actionable:
 - `3` `--fail-if-expiring` threshold breached (at least one org expiring)
 
 When both apply, a `--fail-if-expiring` breach (`3`) takes precedence over an
-auth error (`1`): the alerting signal wins so a watchdog still fires. If your
-job must also detect unreachable orgs, run `--json` and inspect the records for
-`status: "auth_error"` in addition to checking the exit code. Note that an org
-whose credentials fail cannot be date-checked, so it never counts toward a
+auth error, an unparseable date, or an unreported scratch expiration (`1`):
+the alerting signal wins so a watchdog still fires. An unparseable date or an
+unreported scratch expiration exits `1` under `--fail-if-expiring` and does
+not count as a threshold breach. A read without that flag exits `0` for an
+unreported scratch expiration. If your job
+must also detect unreachable orgs, run `--json` and inspect the records for
+`status: "auth_error"` in addition to checking the exit code. An org whose
+credentials fail cannot be date-checked, so it never counts toward a
 `--fail-if-expiring` breach on its own.
 
 `--fail-if-expiring` with no explicit number treats a following **all-numeric**
@@ -211,7 +254,7 @@ in and then re-run:
   my-trial                       not authenticated — no saved credentials for this org
 
   To authenticate, run one of:
-    sf org login web --alias "my-trial"
+    sf org login web --alias 'my-trial'
     sf org login web --alias <my-alias> --instance-url https://test.salesforce.com
   Then re-run this check. List existing logins with:  sf org list
 ```
@@ -239,4 +282,5 @@ sf org list --json
 - `sf org list` exposes a `trailExpirationDate` (note the typo) field that is
   often `null`; the script does not rely on it for trial/DE orgs — it uses the
   SOQL `TrialExpirationDate`, which is reliable. It does use `expirationDate`
-  from the list for scratch orgs.
+  from the list for scratch orgs. A scratch org with no `expirationDate` is
+  `expiration_unknown`, not a paid org and not an authentication failure.

@@ -1,0 +1,23 @@
+connection telephony:
+    adaptive_response_allowed: True
+
+modality voice:
+    inbound:
+        filler_words_detection: True              # [review needed] polarity: confirm on a test call (H05)
+        keywords:
+            - "Coastline Checking"
+            - "AutoSweep"
+            - "Harborview Savings"
+    outbound:
+        persona_id: "<catalog hash for this voice on v3>"   # [review needed] H09 lookup
+        model:
+            id: "eleven_v3_conversational"
+            parameters:
+                stability: 0.85                   # [consider] kept from source; v3 default is 0.5, lower by ear (H03)
+    additional_configs:
+        beepboop_config:
+            max_wait_time_ms: 500
+        speak_up_config:
+            speak_up_first_wait_time_ms: 10000
+            speak_up_follow_up_wait_time_ms: 10000
+            speak_up_message: "Take your time. I'm here when you're ready."

@@ -183,14 +183,19 @@ per-batch uniqueness check (step 7) is required on top of it. Apply these steps 
 7. Across the **whole batch**, enforce uniqueness (see below) — steps 1–6 guarantee a *valid* name, not a
    *distinct* one.
 
-Canonical implementation — invoke the skill-local script (same `$LABEL` at a given `$ROW` → same valid name;
-the empty-guard lives **in the script**, not in prose):
+Canonical implementation — the skill-local script (same label at a given row → same valid name; the
+empty-guard lives **in the script**, not in prose). Labels are untrusted, so pass them by file, never on a command line (a label with `$(...)`, a backtick, or `"`
+would execute inside double quotes). Write one label per line, then:
 
 ```bash
-scripts/sanitize-developer-name.sh "$LABEL" "$ROW"
+scripts/sanitize-developer-name.sh --from-file labels.txt   # line N of output = row N
 ```
 
-Equivalent inline form of what the script runs:
+Replace any CR/LF inside a label with a space before writing the file. Use the temp file only for this batch and
+delete it afterwards. A label must also fit `MasterLabel` (40 characters).
+
+Equivalent inline form of what the script runs — reference only, do not run it: labels never go into shell
+variables or command lines:
 
 ```bash
 name=$(printf '%s' "$LABEL" \
@@ -231,6 +236,8 @@ with no deploy error.
 So after deriving names for **all** rows, detect duplicates before writing any file:
 
 ```bash
+# Build pairs.tsv without the shell touching labels: `paste names.txt labels.txt > pairs.tsv`
+# (names.txt = the script's stdout saved to a file, labels.txt = the labels file).
 # pairs.tsv = one line per source row, "<derived_name>\t<source_label>", in source order
 # Print each derived name produced by more than one label, with the source labels that collided:
 sort pairs.tsv | awk -F'\t' '{g[$1]=g[$1] (g[$1]?", ":"") $2; n[$1]++} END{for (k in n) if (n[k]>1) print k" <= "g[k]}'

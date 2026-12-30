@@ -29,7 +29,7 @@
 
 | Problem | Cause | Fix |
 |---------|-------|-----|
-| "Could not locate Java" | Java not installed or not on PATH | Install Java 11+ or set `engines.pmd.java_command` in config |
+| "Could not locate Java" / `ENOENT ... astDumpResults.json` from `ast-dump` | Java not installed or not on PATH | Install Java 11+ or set `engines.pmd.java_command` in config. `ast-dump.js` ignores that setting and uses the `java` on PATH, so put Java 11+ on PATH (or set `JAVA_HOME`) for it |
 | "Language not supported" | Invalid language identifier | Use: apex, visualforce, html, xml, javascript |
 | "File not found" for ruleset | Wrong path in `custom_rulesets` | Path is relative to `code-analyzer.yml` location |
 | Rule not listed after creation | XML format wrong | Verify against template in `assets/pmd-ruleset-template.xml` |
@@ -107,7 +107,7 @@ sf code-analyzer run --rule-selector regex:MyRuleName --target ./clean-file.cls
 | ESLint config not found | Wrong path or auto-discover off | Set `eslint_config_file` explicitly or enable `auto_discover_eslint_config` |
 | Deprecated rules excluded | ESLint engine filters deprecated rules | Use replacement rule name (check ESLint docs) |
 | `eslint_config_file` path in `code-analyzer.yml` fails at startup | Code Analyzer validates the path at load time | **Create `eslint.config.js` BEFORE adding it to `code-analyzer.yml`.** File must exist first. |
-| Core rule (e.g., `no-restricted-globals`) not appearing in `sf code-analyzer rules` | Rule not enabled in `eslint.config.js` | Core ESLint rules only appear after you enable them in config AND Code Analyzer loads it. Always validate after configuration. |
+| Core rule (e.g., `no-restricted-globals`) not selected by a scan | Core rules are listed by `sf code-analyzer rules` but are not in `Recommended` | Select explicitly (`eslint:no-restricted-globals`); options need `eslint.config.js` + `eslint_config_file`. Always validate after configuration. |
 | Created same rule in both Regex AND PMD — double-flagging | Rule defined in two engines | A rule should live in ONE engine only. Use PMD when structural exclusions (e.g., test classes) are needed; Regex for simple text patterns with no exclusions. |
 
 ## PMD Apex Rule Issues
@@ -116,7 +116,7 @@ sf code-analyzer run --rule-selector regex:MyRuleName --target ./clean-file.cls
 
 | Problem | Cause | Fix |
 |---------|-------|-----|
-| Rule works but wrong severity shows | Severity set in wrong place | Regex: edit `severity` under `engines.regex.custom_rules.<RuleName>` in `code-analyzer.yml`. PMD: set `<priority>` in the ruleset XML. |
+| Rule works but wrong severity shows | Severity set in wrong place | Regex: edit `severity` under `engines.regex.custom_rules.<RuleName>` in `code-analyzer.yml`. PMD: set `<priority>` in the ruleset XML (1=Critical, 2=High, 3=Moderate, 4=Low, 5=Info), or override with `rules.pmd.<RuleName>.severity` in `code-analyzer.yml` (config wins over XML). |
 | Too many false positives | Pattern too broad | Regex: tighten pattern, then add `regex_ignore` for edge cases. PMD: tighten XPath with `[not(...)]` predicates. |
 | Want to customize threshold on a built-in rule | Can't modify built-in ruleset files | Use `<rule ref="category/...">` with nested `<properties>` override — see `references/advanced-pmd-patterns.md`. |
 
@@ -129,7 +129,7 @@ sf code-analyzer run --rule-selector regex:MyRuleName --target ./clean-file.cls
 | "engines.regex.custom_rules" not recognized | Wrong nesting level | Ensure correct hierarchy: `engines` → `regex` → `custom_rules` → `RuleName` |
 | Multiple config files conflict | Both `.yml` and `.yaml` exist | Delete one — `.yaml` takes precedence over `.yml` |
 | Custom ruleset path not found | Path not relative to config_root | `custom_rulesets` paths resolve relative to `code-analyzer.yml` directory |
-| Rule severity override not working | Wrong config location | Use `rules.pmd.RuleName.severity` in config, not inside ruleset XML |
+| Rule severity override not working | Wrong config location or rule name | Use `rules.pmd.<RuleName>.severity` in `code-analyzer.yml` (not inside the ruleset XML); the name must match the rule's `name` exactly |
 | Can't disable a specific rule | Wrong field name | Use `rules.pmd.RuleName.disabled: true` in `code-analyzer.yml` |
 
 ## Exclusion Issues

@@ -1,7 +1,8 @@
 ---
 description: Sign out of one or all Salesforce orgs (sf org logout). Confirms before destructive action.
 allowed-tools:
-  - Bash
+  - Bash(sf org list:*)
+  - Bash(sf org logout:*)
 argument-hint: "[--target-org <alias>] [--all]"
 ---
 

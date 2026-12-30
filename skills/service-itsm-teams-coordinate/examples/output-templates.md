@@ -27,9 +27,9 @@ Microsoft Teams for ITSM Setup (via service-itsm-teams-coordinate)
 └───┴────────────────────────────────────────────┴──────────────────────┘
 
 Next: send me the Azure app's Client ID and Tenant ID here. For the Client Secret, DON'T paste it in
-chat — instead copy-paste this one command into the prompt (put your secret's Value between the
-single quotes), then tell me it's done:
-  ! umask 077; printf '%s' 'PASTE-CLIENT-SECRET-HERE' > <secret-file> && echo written
+chat or this prompt — open a separate terminal window and run this command there (it asks for the
+secret's Value without showing it), then tell me it's done:
+  (umask 077; mkdir -p "$(dirname <secret-file>)" && printf 'Client secret value: ' >&2 && IFS= read -rs S && [ -n "$S" ] && printf '%s' "$S" > <secret-file> && echo && echo written; unset S)
 I'll read it from that file and write everything into the Named Credential and Auth Provider
 automatically.
 ```
@@ -40,11 +40,13 @@ Status values: `Not started`, `In progress`, `Waiting (<what for>)`, `Blocked`, 
 
 - **HALT 1 (Stage 2 — Azure/Entra app):** deliver the child's app-registration instructions
   (including the Microsoft Graph permissions) and end with: *"Send me the **Client ID**
-  and **Tenant ID** here. For the **Client Secret**, please don't paste it in chat — copy-paste this
-  one command into the prompt with your secret's Value between the single quotes, then tell me it's
-  done: `! umask 077; printf '%s' 'PASTE-CLIENT-SECRET-HERE' > <secret-file> && echo written`. I'll
-  read it from that file and populate the Named Credential and Auth Provider automatically — no
-  manual Setup entry needed."* (Substitute the real job/temp path for `<secret-file>`.) Then wait.
+  and **Tenant ID** here. For the **Client Secret**, please don't paste it in chat or this prompt —
+  open a separate terminal window, run this command there (it asks for the secret's Value without
+  showing it), then tell me it's done:
+  `(umask 077; mkdir -p "$(dirname <secret-file>)" && printf 'Client secret value: ' >&2 && IFS= read -rs S && [ -n "$S" ] && printf '%s' "$S" > <secret-file> && echo && echo written; unset S)`.
+  I'll read it from that file and populate the Named Credential and Auth Provider automatically — no
+  manual Setup entry needed."* (Substitute the real absolute job/temp path for `<secret-file>`.) Then
+  wait. If the user pastes the secret into chat anyway, tell them to rotate it in Azure.
 - **HALT 2 / HALT 3 (Stages 3 & 4 — app install):** deliver the Microsoft Marketplace link + help
   doc, then: *"Install the app in your Microsoft Teams admin center, then reply **installed** and
   I'll continue. Note: the Azure/Microsoft email the user signs in with must match that Salesforce

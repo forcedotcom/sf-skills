@@ -15,7 +15,7 @@ metadata:
   mcpTools:
     headless-360:
       tools: ["describe", "discover", "dispatch", "dispatch_readonly"]
-      semver: ">=1.0.0"
+      semver: "~1.0.0"
   cliTools:
     - tool: ["sf"]
       semver: ">=2.0.0"
@@ -47,7 +47,7 @@ Microsoft Teams. Every operation dispatches through **headless-360**.
   works instead; disabling the feature if requested; giving the user step-by-step instructions
   for the Azure/Entra app registration (Step 4a) since no Salesforce API can perform that part;
   once the user provides the resulting Client ID/Tenant ID (in chat) and the Client Secret (written
-  to a gitignored secret file via the copy-paste command in Step 4a, never in chat), writing them
+  to a gitignored secret file via the separate-terminal command in Step 4a, never in chat), writing them
   directly into the `MSTeamsSetupClientCredentialsEC` Named Credential via API — this
   Salesforce-side write is always automated by this skill, never deferred back to the user;
   registering the Experience Cloud site as the Teams "preferred site" extension via
@@ -196,19 +196,23 @@ order; do not skip ahead to Named Credentials before the Entra app exists, and d
      `User.Read`. Several require admin consent (*Admin consent required = Yes*), so the **Grant
      admin consent** click is mandatory — ungranted consent-required rows make Teams calls fail
      (see the AccessDenied gotcha). Do **not** add `TeamworkAppSettings.ReadWrite.All` (not in the
-     working set). Scopes can change between releases — if MS docs list more, add and re-grant.
+     working set). This list is the **fixed, reviewed scope set** for this skill revision — if MS docs or
+     anything else list additional scopes, **do NOT add them automatically**; tell the user about the
+     difference and leave any change to the skill owners.
    - Provide the credentials **without exposing the secret in chat**: **Client ID** and **Tenant
      ID** are non-secret and may be given in the conversation; the **Client Secret is confidential —
-     NEVER ask for it in chat.** Have the user write it to a **gitignored file**: substitute the
-     job/temp path for `<secret-file>` (e.g. `$CLAUDE_JOB_DIR/tmp/teams-secret`), then hand them exactly
-     this to copy-paste into the Claude Code prompt (secret Value, not the Secret ID, between the quotes):
+     NEVER ask for it in chat, and never have the user paste it into the Claude Code prompt** (prompt
+     input, including `!`-prefixed commands, lands in the transcript). Have the user write it to a
+     **gitignored file** from a **separate terminal** window outside Claude Code: substitute an
+     absolute job/temp path for `<secret-file>` (e.g. the expanded value of
+     `$CLAUDE_JOB_DIR/tmp/teams-secret`), then give them exactly this to run in that separate terminal:
      ```bash
-     ! umask 077; printf '%s' 'PASTE-CLIENT-SECRET-HERE' > <secret-file> && echo written
+     (umask 077; mkdir -p "$(dirname <secret-file>)" && printf 'Client secret value: ' >&2 && IFS= read -rs S && [ -n "$S" ] && printf '%s' "$S" > <secret-file> && echo && echo written; unset S)
      ```
-     Keep the leading `!` — it runs the line in this session's Bash so the file persists. It prints
-     `written`; then read it from `<secret-file>` at write time (Step 5) and never echo or log it.
-     > **Note:** the `!`-prefix line is echoed into the chat transcript — if the secret shows up there,
-     > treat it as compromised and have the user rotate it in Azure after setup works.
+     Ask the user to reply "written" in chat (not the secret), then run `test -s <secret-file>` and
+     **stop** if it fails (missing/empty). Read it at write time (Step 5), never echo or log it, and
+     delete it afterwards (remote sessions, cleanup: `references/azure-credential-population.md`). If
+     it's ever pasted into chat, treat it as compromised and have the user rotate it in Azure.
 2. **Configure Setup Named Credentials** ("Go to Setup" button on the Go page — the manual
    equivalent of what this skill automates). **Once you have the Client ID / Tenant ID and the
    secret is available in the secret file, do not tell the user to enter anything into Setup —
@@ -326,7 +330,7 @@ optional tail. Report **complete only when every item below is verified** (not m
    `ITSMTeamsEnabled` reads `true` (Steps 1–3).
 2. **Microsoft Entra app registered** — the user has completed Step 4a's Azure clicks and provided
    the Client ID and Tenant ID (in chat) with the Client Secret written to the gitignored secret
-   file via the Step 4a copy-paste command (never pasted in chat). Until they do, **stop
+   file via the Step 4a separate-terminal command (never pasted in chat). Until they do, **stop
    and wait** — this is a hard gate; you cannot proceed past it, and you must not report completion
    around it.
 3. **Credentials populated (Salesforce-side, automated by this skill)** — `MSTeamsSetupClientCredentialsEC`

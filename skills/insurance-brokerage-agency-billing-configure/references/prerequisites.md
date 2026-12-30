@@ -111,13 +111,13 @@ dispatch PATCH /setup/org/preferences/InsBrokerageEnabled
 
 **Read:**
 ```text
-dispatch GET /headless/invoke/platform/billing-settings/get-billing-general-setting-states
+dispatch setup.platform.billing-settings.getBillingGeneralSettingStates_BillingGettingStartedController
 ```
 Inspect `BillingEnabled` key in the returned map.
 
 **Enable (if `BillingEnabled` is false):**
 ```text
-dispatch PATCH /headless/invoke/platform/billing-settings/set-billing-setup-enabled
+dispatch setup.platform.billing-settings.setBillingSetupEnabled
 {"billingOrgPrefValue": true}
 ```
 

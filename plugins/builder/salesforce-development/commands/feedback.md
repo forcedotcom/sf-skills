@@ -3,7 +3,10 @@ description: Record a quick 1-5 satisfaction rating as local usage telemetry. Ma
 argument-hint: "[optional: a number 1-5]"
 disable-model-invocation: true
 allowed-tools:
-  - Bash(${CLAUDE_PLUGIN_ROOT}/scripts/sf-context:*)
+  - Bash(${CLAUDE_PLUGIN_ROOT}/scripts/sf-context feedback-eligibility:*)
+  - Bash(${CLAUDE_PLUGIN_ROOT}/scripts/sf-context feedback-record:*)
+  - 'Bash("${CLAUDE_PLUGIN_ROOT}/scripts/sf-context" feedback-eligibility:*)'
+  - 'Bash("${CLAUDE_PLUGIN_ROOT}/scripts/sf-context" feedback-record:*)'
 ---
 
 Collect a quick satisfaction rating about this plugin as usage telemetry. Like every other event

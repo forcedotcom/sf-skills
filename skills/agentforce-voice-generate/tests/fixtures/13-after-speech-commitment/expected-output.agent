@@ -1,0 +1,29 @@
+variables:
+    call_complete: mutable boolean = False
+        description: "True once the caller has nothing else to ask."
+
+subagent wrap_up:
+    label: "Wrap Up"
+    description: "Close the call and log the outcome."
+    reasoning:
+        instructions: ->
+            | Ask the caller whether there's anything else.
+            | You can't add delivery notes on this call. If the caller asks, say so plainly and tell them the tracking link in their email lets them add one.
+            | Never say anything was saved, noted or sent unless an action in this call did it and returned success.
+            | When the caller has nothing else, thank them and say goodbye in one short sentence.
+        actions:
+            mark_complete: @utils.setVariables
+                description: "Call only when the caller says they have nothing else."
+                with call_complete = True
+
+    after_reasoning:
+        if @variables.call_complete:
+            run @actions.Log_Call_Result
+                with outcome = "resolved"
+
+    actions:
+        Log_Call_Result:
+            description: "Write the call outcome to the VoiceCall record."
+            inputs:
+                outcome: string
+            target: "flow://Log_Call_Result"

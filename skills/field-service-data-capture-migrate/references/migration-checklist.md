@@ -38,7 +38,7 @@ Step-by-step manual validation checklist for migrated flows.
 
 - [ ] **Attach to test parent record** — this skill does not script this step (it would be a data-record write, out of the deploy-metadata-only scope). Attach the migrated form to a test parent record (ServiceAppointment/WorkOrder/etc.) manually via Setup's Data Capture assignment UI before continuing.
 - [ ] **Verify Forms tab prerequisites** — all three must pass before the form appears on FSL Mobile:
-  - `DynamicDataCapture` and `WorkPlan` internal sharing model (`EntityDefinition.InternalSharingModel`) must be `ReadWrite`, not `Private`
+  - `DynamicDataCapture` and `WorkPlan` internal sharing model (`EntityDefinition.InternalSharingModel`) must be `ReadWrite`, not `Private`. **This skill never changes it.** Widening an org-wide default (OWD) exposes every record of those objects to all internal users, so it needs the org's security owner to approve it first. Check the current value, and if it is `Private`, tell the SE and let the security owner change it in Setup → Sharing Settings (`/lightning/setup/SecuritySharing/home`). Do not change it on the SE's behalf.
   - `FieldServiceSettings.DoesShareSaWithAr__c` and `DoesShareSaParentWoWithAr__c` must both be `true`
   - If any setting changed, re-save affected `AssignedResource` records so the new sharing rules apply
 - [ ] **Device: sign out + back in** (required after any OWD/sharing change above)
@@ -109,7 +109,7 @@ Migration is successful when:
 
 | Issue | Likely Cause | Fix |
 |-------|--------------|-----|
-| Form doesn't appear in Forms tab | DDC/WorkPlan OWD is Private | Set to ReadWrite, re-save AssignedResources, sign out/in on device |
+| Form doesn't appear in Forms tab | DDC/WorkPlan OWD is Private | Ask the security owner to approve and set ReadWrite in Setup → Sharing Settings (see Mobile Testing), then re-save AssignedResources and sign out/in on device |
 | Field missing on mobile | Not in Briefcase | Add object/field to Briefcase Builder |
 | Lookup returns no results | `lookupObject` not configured | Add to spec and redeploy |
 | File upload fails | `parentRecordId` not wired | Converter should auto-wire; verify XML |

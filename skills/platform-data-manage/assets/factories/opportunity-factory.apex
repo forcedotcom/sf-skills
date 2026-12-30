@@ -29,11 +29,12 @@ public class TestDataFactory_Opportunity {
      * @return List of Opportunity records
      */
     public static List<Opportunity> create(Integer count, Boolean doInsert) {
-        // Create a parent Account
-        Account parentAccount = new Account(Name = 'Test Parent Account for Opportunities');
-        insert parentAccount;
-
-        return createForAccount(count, parentAccount.Id, doInsert);
+        if (doInsert) {
+            Account parentAccount = new Account(Name = 'Test Parent Account for Opportunities');
+            insert parentAccount;
+            return createForAccount(count, parentAccount.Id, doInsert);
+        }
+        return createForAccount(count, null, doInsert);
     }
 
     /**

@@ -13,7 +13,7 @@ metadata:
   mcpTools:
     headless-360:
       tools: ["describe", "discover", "dispatch", "dispatch_readonly"]
-      semver: ">=1.0.0"
+      semver: "~1.0.0"
   accessCheck: "OrgPreferences.ITSMTeamsEnabled"
 allowed-tools: |
   Read AskUserQuestion
@@ -172,9 +172,15 @@ verified blocker is **API Enabled**: both dialog permsets read `PermissionsApiEn
 with `PermissionsApiEnabled = true` resolves the login. That permset is **org-wide, created once**
 and shared with IT Service — resolve-or-create, then assign:
 
-1. **Reuse if it already exists** (an API-Enabled permset — commonly `Teams_Employee_ApiAccess`):
-   `SELECT Id, Name, PermissionsApiEnabled FROM PermissionSet WHERE Name = 'Teams_Employee_ApiAccess'`.
-   If found with `PermissionsApiEnabled = true`, take its `Id` and skip to step 3.
+1. **Reuse only the skill-owned permset** — exact name `Teams_Employee_ApiAccess`, never another
+   API-Enabled permset:
+   `SELECT FIELDS(ALL) FROM PermissionSet WHERE Name = 'Teams_Employee_ApiAccess' AND IsOwnedByProfile = false LIMIT 1`,
+   plus `SELECT COUNT() FROM ObjectPermissions WHERE ParentId = '<permset Id>'` and
+   `SELECT COUNT() FROM SetupEntityAccess WHERE ParentId = '<permset Id>'`.
+   Reuse it (take its `Id`, skip to step 3) only when `PermissionsApiEnabled = true`, **every other**
+   `Permissions*` field is `false`, and both counts are `0`. If it exists but grants **anything** else,
+   **do not reuse or modify it** — stop, list the other `Permissions*` fields that are `true` (and any
+   non-zero count), and let the user decide.
 2. **Otherwise create it once** (`PermissionsApiEnabled` is createable — verified):
    ```text
    mcp__headless-360__dispatch(
@@ -185,7 +191,9 @@ and shared with IT Service — resolve-or-create, then assign:
    ```
    Capture the returned `Id`. Because it's shared org-wide, don't recreate it if a later run (or the
    IT Service skill) already made it — step 1's query is the guard.
-3. **Assign it** to each confirmed fulfiller, alongside the two dialog permsets:
+3. **Assign it** to each confirmed fulfiller, alongside the two dialog permsets — only after
+   explicit authorization: name the permset, state that it grants API Enabled, list the users, and
+   get a yes via `AskUserQuestion` before the first assignment:
    ```text
    mcp__headless-360__dispatch(
      method: "POST",

@@ -19,7 +19,7 @@ engines:
         file_extensions:                 # Optional — Default: all text files
           - ".cls"
           - ".trigger"
-        regex_ignore: "/exception/i"     # Optional — Matches excluded from violations
+        regex_ignore: "/exception/ig"    # Optional — Matches excluded from violations
 ```
 
 ## Field Details
@@ -128,7 +128,7 @@ ignores:
 ```yaml
 # Flag System.debug everywhere EXCEPT in lines with "// OK" comment
 regex: "/System\\.debug/g"
-regex_ignore: "/\\/\\/ OK/"
+regex_ignore: "/\\/\\/ OK/g"
 ```
 
 ## Validation Rules
@@ -171,4 +171,4 @@ engines:
         file_extensions: [".cls", ".trigger"]
 ```
 
-⚠️ **Note on test-class exclusion:** The `regex_ignore` field is per-LINE only. Adding `regex_ignore: "/@isTest/i"` does NOT exclude entire test classes — it only skips lines that literally contain `@isTest`. For SOQL rules that should skip test classes, use PMD/XPath instead (which can structurally check `[not(ancestor::UserClass[ModifierNode[@Test = true()]])]`). See the "Excluding Test Classes" section in SKILL.md.
+⚠️ **Note on test-class exclusion:** The `regex_ignore` field is per-LINE only. Adding `regex_ignore: "/@isTest/ig"` does NOT exclude entire test classes — it only skips lines that literally contain `@isTest`. For SOQL rules that should skip test classes, use PMD/XPath instead (which can structurally check `[not(ancestor::UserClass[ModifierNode[@Test = true()]])]`). See the "Excluding Test Classes" section in SKILL.md.

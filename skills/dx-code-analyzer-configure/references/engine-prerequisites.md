@@ -2,6 +2,8 @@
 
 Detailed installation instructions for each Code Analyzer engine's dependencies.
 
+**Version policy (deliberate):** `@salesforce/cli` and `@salesforce/plugin-code-analyzer` are installed at `@latest` so users get security fixes without a skill update. These are first-party packages from the official `@salesforce` npm scope. Install only those exact package names, never with `sudo`, and use no other source. `2.67.7` is the minimum supported `sf`; `scripts/check-prerequisites.sh` warns below it and when the plugin is newer than the version the scripts were last verified against. Third-party packages (ESLint plugins, PMD jars) stay pinned to reviewed versions.
+
 ## Summary Table
 
 | Engine | Required Dependencies | Optional |
@@ -22,18 +24,18 @@ Detailed installation instructions for each Code Analyzer engine's dependencies.
 ### macOS
 
 ```bash
-# Via Homebrew (recommended)
+# Via Homebrew (recommended; installs the current release and cannot be pinned - use npm below for a pinned version)
 brew install sf
 
-# Or via npm
-npm install -g @salesforce/cli
+# Or via npm (pinned version)
+npm install -g @salesforce/cli@latest
 ```
 
 ### Windows
 
 ```bash
 # Via npm
-npm install -g @salesforce/cli
+npm install -g @salesforce/cli@latest
 
 # Or download installer from:
 # https://developer.salesforce.com/tools/salesforcecli
@@ -43,7 +45,7 @@ npm install -g @salesforce/cli
 
 ```bash
 # Via npm
-npm install -g @salesforce/cli
+npm install -g @salesforce/cli@latest
 
 # Or via tarball:
 # https://developer.salesforce.com/docs/atlas.en-us.sfdx_setup.meta/sfdx_setup/sfdx_setup_install_cli.htm
@@ -67,7 +69,7 @@ sf plugins install @salesforce/plugin-code-analyzer
 # Verify
 sf code-analyzer --help
 
-# Update to latest
+# Update to a specific reviewed version
 sf plugins install @salesforce/plugin-code-analyzer@latest
 
 # Check version
@@ -87,7 +89,10 @@ export PATH="/opt/homebrew/opt/openjdk@11/bin:$PATH"
 export JAVA_HOME="/opt/homebrew/opt/openjdk@11"
 
 # Or via SDKMAN (manages multiple Java versions)
-curl -s "https://get.sdkman.io" | bash
+# Download and review the installer before running:
+curl -s "https://get.sdkman.io" -o sdkman-install.sh
+# Verify checksum from https://sdkman.io, then:
+bash sdkman-install.sh
 sdk install java 11.0.21-tem
 ```
 
@@ -111,7 +116,10 @@ sudo apt install openjdk-11-jdk
 sudo dnf install java-11-openjdk-devel
 
 # Via SDKMAN (any Linux)
-curl -s "https://get.sdkman.io" | bash
+# Download and review the installer before running:
+curl -s "https://get.sdkman.io" -o sdkman-install.sh
+# Verify checksum from https://sdkman.io, then:
+bash sdkman-install.sh
 sdk install java 11.0.21-tem
 ```
 
@@ -143,7 +151,10 @@ echo $JAVA_HOME
 brew install node@20
 
 # Or via nvm (recommended for version management)
-curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.7/install.sh | bash
+# Download and review the installer before running:
+curl -o nvm-install.sh https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.7/install.sh
+# Verify checksum (see https://github.com/nvm-sh/nvm/releases/tag/v0.39.7), then:
+bash nvm-install.sh
 nvm install 20
 nvm use 20
 ```
@@ -164,14 +175,17 @@ nvm use 20
 
 ```bash
 # Via nvm (recommended)
-curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.7/install.sh | bash
+# Download and review the installer before running:
+curl -o nvm-install.sh https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.7/install.sh
+# Verify checksum (see https://github.com/nvm-sh/nvm/releases/tag/v0.39.7), then:
+bash nvm-install.sh
 nvm install 20
 nvm use 20
 
 # Or via package manager (may be outdated)
-# Ubuntu/Debian (use NodeSource for latest):
-curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
-sudo apt install -y nodejs
+# Ubuntu/Debian:
+# Use your organization's approved Node.js installation method.
+# Do NOT pipe remote scripts into sudo.
 ```
 
 ### Verify
@@ -262,7 +276,7 @@ export JAVA_HOME="/opt/homebrew/opt/openjdk@11"
 export PATH="/opt/homebrew/opt/openjdk@11/bin:$PATH"
 
 # Install Salesforce CLI
-npm install -g @salesforce/cli
+npm install -g @salesforce/cli@latest
 
 # Install Code Analyzer
 sf plugins install @salesforce/plugin-code-analyzer

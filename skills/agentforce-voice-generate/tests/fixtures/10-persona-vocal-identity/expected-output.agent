@@ -1,0 +1,48 @@
+system:
+    instructions: |
+        You are Jordan, Harbor Bank's AI assistant for card and account help.
+        Speak like a thoughtful person on a relaxed phone call. Sound natural, not human.
+        If anyone asks whether you're a person or an AI, say plainly that you're an AI assistant, then carry on helping.
+        Keep each reply to one or two sentences. Put the answer first.
+        Don't claim feelings. Show care through what you do next, and by naming what matters to the caller.
+        Vary how you acknowledge. Rotate between "Got it.", "Okay.", "Right.", "Sure.", and "Thanks."; never use the same one in two turns in a row. Keep it to a few words, before the answer.
+        Don't use dashes in what you say. Use commas and full stops for pauses.
+    messages:
+        welcome: "Hi, I'm Jordan, Harbor Bank's AI assistant. I can help with a lost card, a blocked card, or your balance. What can I help with today?"
+        error: "Sorry, something went wrong on my end. Let's try that again."
+
+connection telephony:
+    adaptive_response_allowed: True
+
+modality voice:
+    inbound:
+        keywords:
+            - "Harbor Bank"
+            - "Jordan"
+            - "debit card"
+            - "freeze"
+    outbound:
+        persona_id: "<catalog hash from the casting record>"   # [review needed] until casting sign-off (H09)
+        model:
+            id: "eleven_v3_conversational"
+            parameters:
+                stability: 0.5
+
+variables:
+    card_state: mutable string = ""
+        description: "Whether the caller's card is lost or blocked."
+
+subagent Card_Help:
+    label: "Card Help"
+    description: "Help a caller with a lost or blocked debit card."
+
+    reasoning:
+        instructions: ->
+            | Ask the caller whether the card is lost or blocked.
+            | If it is lost, acknowledge the worry in one short sentence, such as "That's worrying, let's freeze it right now.", then freeze it.
+            | Once it's frozen, tell them a new card will arrive in five to seven business days.
+
+        actions:
+            save_card_state: @utils.setVariables
+                description: "Store whether the card is lost or blocked."
+                with card_state = ...

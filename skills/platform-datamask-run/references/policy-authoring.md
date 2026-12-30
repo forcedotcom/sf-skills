@@ -1,7 +1,8 @@
 # Authoring a DataMaskPolicy
 
-`DataMaskPolicy` is a **thin Metadata API shell**. Only three elements serialize into its
-metadata — `<label>`, `<description>`, `<runOnRefresh>`. Object and field membership is **NOT**
+`DataMaskPolicy` is a **thin Metadata API shell**. Only five elements serialize into its
+metadata — `<label>`, `<description>`, `<runOnRefresh>`, `<policyType>` and the optional `<locale>` (see
+"Setting the masking locale"). Object and field membership is **NOT**
 part of the Metadata API shape (`DataMaskPolicy` has `childXmlNames: []` — there is no inline
 `<policyObjects>` / `<policyFields>`). Membership lives in two separate **Tooling API** entities,
 `DataMaskPolicyObject` and `DataMaskPolicyField`, which you insert as rows.
@@ -28,9 +29,9 @@ If a policy already targets the object/fields you need, use its `Id` and skip au
 
 ## Step 1 — Metadata-deploy the thin shell
 
-The `.dataMaskPolicy` metadata file carries ONLY these three elements. `<masterLabel>`,
-`<developerName>`, `<sampleSize>`, and any membership element are **rejected** — they are not part
-of the type. (There is **no `sampleSize` field anywhere** on `DataMaskPolicy` — to mask only a
+The `.dataMaskPolicy` metadata file carries ONLY `<label>`, `<description>`, `<runOnRefresh>`, `<policyType>`
+and the optional `<locale>`. `<masterLabel>`, `<developerName>`, `<sampleSize>`, and any membership element
+are **rejected** — they are not part of the type. (There is **no `sampleSize` field anywhere** on `DataMaskPolicy` — to mask only a
 subset of records, use the row filter on `DataMaskPolicyObject`; see "Masking only a subset" below.)
 
 ```xml
@@ -39,8 +40,12 @@ subset of records, use the row filter on `DataMaskPolicyObject`; see "Masking on
     <label>Contact PII Mask</label>
     <description>Masks core Contact PII in sandbox.</description>
     <runOnRefresh>false</runOnRefresh>
+    <policyType>dataMask</policyType>
 </DataMaskPolicy>
 ```
+
+`<policyType>` is required: an org that enforces it rejects the deploy with *"Required field is
+missing: policyType"*. Use `dataMask` to mask data (`generate` is the other value).
 
 Deploy it in **mdapi (metadata) format** with a `package.xml`. `DataMaskPolicy` has **no
 source-format SDR registry entry**, so a `--source-dir` deploy fails with *"Could not infer a
@@ -54,9 +59,11 @@ a `package.xml`:
         <members>Contact_PII_Mask</members>
         <name>DataMaskPolicy</name>
     </types>
-    <version>67.0</version>
+    <version>68.0</version>
 </Package>
 ```
+
+Use API version 68.0 or later.
 
 ```bash
 sf project deploy start --metadata-dir <mdapi-dir> --target-org <alias>
@@ -92,14 +99,20 @@ Each `DataMaskPolicyField` carries a `MaskingCategory` plus a `MaskValue` — th
 were wrong; that column does not exist).
 
 - `MaskingCategory` — `library` (pick a value from the built-in library, the common case),
-  `characters` (random characters), or `replaceRandom` (random replacement).
+  `characters` (random characters), `replaceRandom` (random replacement), or `numberRange`.
 - `MaskValue` depends on the category:
-  - `library` — a snake_case library token identifying the value set. Verified tokens include:
-    `first_name`, `last_name`, `email`, `phone`, `street`, `city`, `state`, `postal_code`,
-    `country`, `account_name`, `URL`.
-  - `characters` and `replaceRandom` — the field's Salesforce type (for example `Text`, `Date`).
-    Left empty, the run fails with `UNKNOWN_EXCEPTION` ("Mask Value is required for Replace Random
-    field").
+  - `library` — a snake_case library token identifying the value set. Verified tokens:
+    `first_name`, `last_name`, `full_name`, `name`, `email`, `phone`, `street`, `city`, `state`,
+    `postal_code`, `postal_code_ca`, `country`, `country_abbr`, `ssn`, `account_name`, `URL`.
+    Use the token exactly as written here (the frontend name, not an internal name).
+  - `characters` and `replaceRandom` — the field's **type group**, not its raw type: `Text` for
+    Text, Text Area, Long Text Area, Rich Text Area, Encrypted and Address; `Date` for Date and
+    Date/Time; `Number` for Number, Percent and Currency; Time, Checkbox, Phone, Email and URL are
+    their own groups. A raw type such as `Long Text Area` fails the run with `UNKNOWN_EXCEPTION`
+    ("Mask With Random is not supported for field type Long Text Area"). Left empty, the run fails
+    with `UNKNOWN_EXCEPTION` ("Mask Value is required for Replace Random field").
+  - `numberRange` — no `MaskValue`; set `MinMaskValue` and `MaxMaskValue` instead (the UI defaults
+    are `0` and `100`; Geolocation latitude `-90`/`90`, longitude `-180`/`180`).
 
 ## Choosing the fields from Core's classification
 
@@ -108,32 +121,50 @@ classifier computes. Use the same source here so the skill and the UI recommend 
 this once per target object, before inserting any `DataMaskPolicyField` row.
 
 1. **Call the classification operation** through the `project-codey` server's `dispatch_readonly`
-   tool. It takes a `path`, not an operationId: `path`
-   `/headless/invoke/platform/datamask/data-mask-policy/get-object-fields-with-masking-info`, `method`
-   `GET`, and `query_params` `{objectApiName: <object>, includePicklistValues: false,
+   tool. Pass the operation id as the `fully-qualified-operation-id` argument. Send no `path` and no
+   `method`. The id is
+   `platform.datamask.data-mask-policy.getObjectFieldsWithMaskingInfo`. Pass
+   `query_params` `{objectApiName: <object>, includePicklistValues: false,
    includeFilterOnlyFields: false}` (for example `objectApiName: "Contact"`). Omit `policyObjectId` (a
-   new object has no `DataMaskPolicyObject` row yet). If this path 404s, re-resolve it with `find_route`
-   rather than guessing. The `.../data-mask-policy-builder/...` route serves the same operation but does
-   not take the two picklist/filter params.
+   new object has no `DataMaskPolicyObject` row yet). If the id is not found, call `describe` on this
+   skill again and copy the id exactly rather than guessing. The `.../data-mask-policy-builder/...` route
+   serves the same operation but does not take the two picklist/filter params.
 2. **Read the response.** The result is `{status_code, body}`, where `body` is an array with one entry
    per field. Each entry carries `apiName`, `label`, `type`, and `recommendedPiiType` (`null` when Core
    has no recommendation). Any other shape counts as a failed call (step 4).
-3. **Map each recommendation to a treatment.** Core returns tokens such as `last_name`, `street`,
-   `phone`, `characters`, and `replaceRandom`. Compare `recommendedPiiType` case-insensitively with the
-   verified `MaskValue` tokens in "Field treatment columns" above. `characters` and `text` are the same
-   category.
-   - A verified token → `MaskingCategory=library`, `MaskValue=<that token>`.
-   - `characters`/`text` → `MaskingCategory=characters`. `replaceRandom` → `MaskingCategory=replaceRandom`.
-     Both also require `MaskValue` = the field's Salesforce type as Core reports it in `type` (for example
-     `Text`, `Date`). The UI's "Mask With" menu offers `Random Characters` for `characters`.
-   - Any other recommendation (for example `title`, `full_name`, `full_address`, `credit_card`, `ssn`,
-     `password`, `date`, `numberRange`) has no `MaskingCategory` or verified token here. **Report it as
-     unmapped. Do not guess a `MaskValue`.**
+3. **Map each recommendation to a treatment**, the way the UI does. Compare `recommendedPiiType`
+   case-insensitively. Core has already applied the sensitivity feature flag and the field's
+   compliance categories, so do not re-derive the decision from `sensitivity` or `categories`.
+   - A verified library token (see "Field treatment columns") → `MaskingCategory=library`,
+     `MaskValue=<that token>`. This also holds for a Long Text Area or Rich Text Area field (for
+     example a `street` field): the UI hides library values for those types, the backend accepts
+     them.
+   - `characters` → `MaskingCategory=characters`; `replaceRandom` → `MaskingCategory=replaceRandom`.
+     Both need `MaskValue` = the field's **type group** (`Text`, `Date`, ...), never the raw `type`.
+   - `numberRange` → `MaskingCategory=numberRange` with the `MinMaskValue`/`MaxMaskValue` defaults.
+   - Any other recommendation (`title`, `middle_name`, `salutation`, `suffix`, `country_code`,
+     `state_code`, `credit_card`, `sin`, `nino`, `password`, `full_address`, `date`, `datetime`,
+     `picklist`) is one the UI does not apply either. **Leave the field unmasked and report it
+     as unmapped, with its sensitivity, so the user can add it by choice. Do not guess a `MaskValue`.**
    - A field with no `recommendedPiiType` is not masked. List it in the report.
+   - If the object has a subset filter and a recommended field is also the filter field (for example
+     `LastName`), masking it changes the value the filter matches on, so a second run of the same
+     policy matches nothing. Mention this in the report.
+   - If the policy object already exists (its Id starts with `8po`), the UI does not auto-apply
+     recommendations to it. Add only the fields the user asked for and list the other
+     recommendations as suggestions.
 4. **Fall back only when the call fails** (refused, errored, the `project-codey` server is unavailable,
    or the response shape is unrecognized). Then use the static table below and state in the report that
    the field list came from the static table, not from Core. When the call succeeds, Core's answer is
    authoritative. Do not add fields from the static table.
+
+### Custom fields: check access for the masking service
+
+The masking service runs as the org's Platform Integration User. On a test sandbox, custom
+(`__c`) fields were silently left unchanged when that user had no field-level access to them; the
+job still ended `completed` and wrote no per-field detail rows. Standard fields were unaffected.
+After a run that includes custom fields, sample a few records. If a custom field did not change,
+check field access for the integration user before re-running.
 
 ## Fallback treatments (static table)
 
@@ -163,6 +194,49 @@ Match the `MaskValue` to the field's semantics — do **not** apply one blanket 
 | MailingCountry | `library` | `country` |
 
 Do not mask system fields (`Id`, `CreatedDate`, `OwnerId`, etc.).
+
+## Setting the masking locale
+
+A policy carries an optional masking **locale** (`DataMaskPolicy.Locale`) that tells the mask engine
+which language to generate replacement values in. Leave it alone unless the user asks for a
+non-English locale; the default is `en_US`.
+
+- **How to set it.** Add `<locale>` to the Step 1 shell, next to `<runOnRefresh>`:
+  ```xml
+  <DataMaskPolicy xmlns="http://soap.sforce.com/2006/04/metadata">
+      <label>Contact PII Mask</label>
+      <description>Masks core Contact PII in sandbox.</description>
+      <runOnRefresh>false</runOnRefresh>
+      <policyType>dataMask</policyType>
+      <locale>fr_FR</locale>
+  </DataMaskPolicy>
+  ```
+  For a policy that already exists, redeploy the same member with `<locale>` set. Retrieve it first
+  and resend its current `<label>`, `<description>`, `<runOnRefresh>` and `<policyType>` so the redeploy
+  does not overwrite them. The retrieved file carries the stored `<locale>`. An update that omits
+  `<locale>` keeps the stored value, so resend it only to change it.
+- **Allowed values** are the `DataMaskLocale` API values: `en_US` (default), `bg_BG`, `zh_CN`, `zh_TW`,
+  `hr_HR`, `cs_CZ`, `da_DK`, `nl_NL`, `en_AU`, `en_CA`, `en_GB`, `et_EE`, `fi_FI`, `fr_FR`, `de_DE`,
+  `el_GR`, `hi_IN`, `hu_HU`, `it_IT`, `ja_JP`, `ko_KR`, `lv_LV`, `lt_LT`, `ne_NP`, `no_NO`, `fa_IR`,
+  `pl_PL`, `pt_BR`, `pt_PT`, `ro_RO`, `ru_RU`, `sl_SI`, `es_MX`, `es_ES`, `sv_SE`, `th_TH`, `tr_TR`,
+  `uk_UA`. Match the user's request to exactly one of them yourself; ask when it is ambiguous (for
+  example "Spanish" is `es_ES` or `es_MX`, "Chinese" is `zh_CN` or `zh_TW`, "Portuguese" is `pt_BR` or
+  `pt_PT`). Do not guess. A value outside the list fails the deploy with *"'<value>' is not a valid
+  value for the enum 'DataMaskLocale'"* and leaves the stored locale unchanged.
+- **It can be switched off for an org.** Masking locale is enabled on the server, not by a setting in
+  the org. When it is not enabled for the org, create and update both store `en_US` and ignore what
+  was sent, with no error. That includes an update that omits `<locale>`, which resets a policy that
+  had another locale to `en_US`. There is no reliable way to read the state first, so set the
+  locale and verify.
+- **Verify after writing**, because a switched-off locale is silent:
+  ```bash
+  sf data query --use-tooling-api --target-org <alias> \
+    --query "SELECT Id, Locale FROM DataMaskPolicy WHERE Id = '<policyId>'"
+  ```
+  If `Locale` is not the value you sent, say so in the report instead of reporting success, and name
+  the likely cause: masking locale is not enabled for the org, so `Locale` reads back `en_US`. Tell
+  the user it is enabled on the server and cannot be changed from the org or by this skill; the Data
+  Mask team can say whether it is enabled for the org. Do not redeploy in a loop.
 
 ## Editing membership
 

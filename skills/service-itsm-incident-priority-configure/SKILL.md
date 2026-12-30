@@ -37,14 +37,10 @@ Writes are **idempotent** (skipped when the current state already matches the ta
 
 1. `sf` CLI ≥ 2.60 (verify with `sf --version`).
 2. The target org is authenticated with `sf` — one of `sf org list` should show it as `Connected`.
-3. Incident Management is enabled on the org — the master pref for the Service Cloud ITSM
-   Incident feature (Setup Discovery `apiName = service-cloud-itsm-incident`). Read directly
-   at preflight time via `GET /services/data/v67.0/connect/setup/discovery/features` and
-   filter to `apiName == "service-cloud-itsm-incident"` (the setup-org-preferences endpoint
-   for the master is not exposed on this surface — `IncidentMgmtEnabled` /
-   `ITSMIncidentMgmtEnabled` both 404). If `status != "ENABLED"`, delegate to
-   `service-itsm-incident-mgmt-configure` inline to enable it (that skill runs its own
-   read-before-write + confirm-to-write against the same route), then resume Phase 1.
+3. IT Service Enablement (`service-cloud-itsm-setup`) and Incident Management
+   (`service-cloud-itsm-incident`) are both exact `ENABLED`, read with the single-feature
+   status route (never the all-features list). Gate procedure: Phase 1 step 2 and
+   `references/sf-cli-invocation.md`.
 4. The calling user has `CustomizeApplication` (View Setup + Setup Admin).
 
 If any precondition is unmet, the CLI surfaces the raw error verbatim — **do not fabricate state,
@@ -59,7 +55,7 @@ details, the picklist extraction recipe, and gotchas live in `references/sf-cli-
 
 | Concern | Transport | HTTP status |
 |---------|-----------|-------------|
-| Master Incident Mgmt pref (read) | `sf api request rest` GET on `/services/data/v67.0/connect/setup/discovery/features`, filter `apiName == "service-cloud-itsm-incident"` for `status` | 200 |
+| Master Incident Mgmt pref (read) | `sf api request rest` GET on `/services/data/v67.0/connect/setup/discovery/feature/service-cloud-itsm-incident/status`, read `status` | 200 |
 | Matrix enable flag (read/write) | `sf api request rest` on `/services/data/v67.0/setup/org/preferences/IncPriorityMatrixEnabled` | 200 |
 | Manual override (read/write) | `sf api request rest` on `/services/data/v67.0/setup/org/preferences/IncPriorityOverrideEnabled` | 200 |
 | Matrix rows (read) | `sf data query --use-tooling-api` on `ServiceOpPriorityConfig` | 200 |
@@ -93,41 +89,15 @@ All steps are sequential. **Always read before you write.** All calls go through
 
 ### Phase 0 — Reuse what the session already knows
 
-Each Phase 1 / Phase 2 read below carries a **skip-if-already-known** clause. Before
-calling any `sf` command, check whether an earlier turn in this session already produced
-the same fact **from a successful `sf` invocation tied to the current `--target-org`**
-(a prior run of this skill, or an earlier `sf` call in the same conversation). Session
-context here is per `--target-org <alias>`, so a different alias is a different session.
-**An explicit user statement is NOT cache-eligible** — the picklist values, pref
-booleans, matrix rows, and fallback priority all drive client-side validation and
-duplicate prevention on Phase-4 mutations, so a mistaken or stale user assertion can
-bypass those safeguards and create invalid or duplicate rows. When the only source is
-a user statement (or you cannot identify a specific prior `sf` response), re-read.
-
-- **`sf --version`** — if the CLI version was already reported this session, skip step 1.
-- **Incident `describe` (active `Impact` / `Urgency` / `Priority` picklists)** — if the
-  Incident describe was already read for the current `--target-org` this session and the
-  three picklists are in context, skip step 2 and reuse them.
-- **`IncPriorityMatrixEnabled` / `IncPriorityOverrideEnabled` pref values** — if either
-  was already read this session AND has not been PATCHed since, skip its Phase-2 read.
-- **`ServiceOpPriorityConfig` rows** — if the current-org Incident rows were already
-  read this session AND no `POST` / `PATCH` / `delete` on `ServiceOpPriorityConfig` has
-  been dispatched since, skip step 5 and reuse the row list.
-- **`StandardValueSet:IncidentPriority` default** — if the fallback priority was already
-  read this session AND no `StandardValueSet:IncidentPriority` deploy has run since,
-  skip step 6.
-
-**When in doubt, re-check.** Skip only when the fact is unambiguously in context, the
-`--target-org` alias is unchanged, and no Phase-4 write since (a pref PATCH, a
-`ServiceOpPriorityConfig` POST/PATCH/delete, or a `StandardValueSet:IncidentPriority`
-deploy) could have invalidated it. A wrong skip on a live org is worse than a re-read.
+Each Phase 1 / Phase 2 read has a **skip-if-already-known** clause. Skip a read only when
+a successful `sf` call for the same `--target-org` already produced it and no Phase-4 write
+since could have changed it. A user statement is never cache-eligible. When in doubt,
+re-read. Full rules: `references/session-reuse.md`.
 
 ### Phase 1 — Preflight
 
 1. *(Skip if `sf --version` was already reported this session — see Phase 0.)* `sf --version` to confirm the CLI is available.
-2. **Master Incident Management pref — direct read** *(Skip only if the master pref was
-   already read this session for the current `--target-org` AND the value was `ENABLED`
-   AND no write elsewhere in this session could have flipped it — see Phase 0.)* `sf api request rest "/services/data/v67.0/connect/setup/discovery/features" --method GET --target-org <alias>`. Parse the response and filter the `features[]` array to the element where `apiName == "service-cloud-itsm-incident"`; read its `status` field. If `status == "ENABLED"`, proceed to step 3. **If `status != "ENABLED"`, delegate to `service-itsm-incident-mgmt-configure` inline to enable the master pref** (that skill runs its own confirm-to-write against the same route), then re-read this step to verify `status == "ENABLED"` before continuing. If the delegation is declined by the user, halt — Priority Matrix cannot function while the master is off. This is a **direct read of the master pref**, not a proxy — the Incident describe check that follows is a secondary sanity check, not the master-state signal.
+2. **IT Service Enablement and Incident Management gates — direct reads.** Read `.../connect/setup/discovery/feature/service-cloud-itsm-setup/status` first, then `.../service-cloud-itsm-incident/status`. Only exact `ENABLED` continues. **Exact `NOT_ENABLED`: go straight to the `IncidentMgmt` SOR and have it run its `confirm-itsm-enable` step with scope set to setup, before any plan summary or question of your own.** That step asks the one Yes/No question; a No halts and you ask nothing more. Never ask it yourself or say the user already confirmed. Re-read to verify exact `ENABLED`. An incident status of `ENABLED` with blocked reason `IT_SERVICE_NOT_ENABLED` is not ready. Details: `references/sf-cli-invocation.md`.
 3. *(Skip if the Incident describe for the current `--target-org` — including active `Impact` / `Urgency` / `Priority` picklists — is already in context this session — see Phase 0.)* `sf api request rest "/services/data/v67.0/sobjects/Incident/describe" --method GET --target-org <alias>`. A **200** with `Impact` / `Urgency` / `Priority` picklist fields is a secondary sanity check. Extract active picklist values for later validation. If the describe response is large, dispatch a subagent (haiku tier) to extract just the three picklists.
 
 ### Phase 2 — Show current state (read-only)
@@ -206,6 +176,7 @@ Before reporting completion of any mutation, confirm each of the following. If a
 | File | When to read |
 |------|--------------|
 | `references/sf-cli-invocation.md` | Exact `sf` CLI invocations, response envelopes, picklist extraction, idempotency rules, and gotchas |
+| `references/session-reuse.md` | When a Phase 1 / Phase 2 read may be skipped because the session already has the fact |
 | `examples/render-matrix.md` | Impact × Urgency grid layout |
 | `examples/matrix-operations.md` | Full CLI-invocation templates for enable, override, default, add / change / remove |
 | `examples/seed-full-matrix.md` | Seed a full matrix (validate picklist values first) |

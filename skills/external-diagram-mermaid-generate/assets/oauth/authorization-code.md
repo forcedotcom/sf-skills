@@ -68,7 +68,7 @@ sequenceDiagram
     A->>A: 14. Verify state matches
 
     A->>SF: 15. POST /services/oauth2/token
-    Note over A,SF: grant_type=authorization_code<br/>code=AUTH_CODE_123<br/>client_id=CONSUMER_KEY<br/>client_secret=CONSUMER_SECRET<br/>redirect_uri=CALLBACK_URL
+    Note over A,SF: grant_type=authorization_code<br/>code=AUTH_CODE_123<br/>client_id=CONSUMER_KEY<br/>client_secret=(from secret store)<br/>redirect_uri=CALLBACK_URL
 
     SF->>SF: 16. Validate Code & Client
 
@@ -147,6 +147,6 @@ sequenceDiagram
 
 Replace these placeholders:
 - `CONSUMER_KEY` → Your Connected App's Consumer Key
-- `CONSUMER_SECRET` → Your Connected App's Consumer Secret
+- Client secret → Never place it in a diagram or template (diagrams are shared and committed); store it in a secret manager and read it at runtime
 - `CALLBACK_URL` → Your registered callback URL
 - `RANDOM_STATE` → Cryptographically random state value

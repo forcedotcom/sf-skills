@@ -1,11 +1,11 @@
 # TransactableMarketplacePrivateOfferSettings XML Template
 
-Use this exact structure when writing the settings metadata file.
+Use this exact structure for the settings metadata file. `scripts/partner-offers-pref.sh` writes it for you; this page documents what it produces. In direct mode the same file is written into a temporary project that is deleted afterwards.
 
-## File path
+## File path (project mode)
 
 ```text
-<packageDir>/settings/TransactableMarketplacePrivateOffer.settings
+<packageDir>/main/default/settings/TransactableMarketplacePrivateOffer.settings-meta.xml
 ```
 
 ## Template
@@ -21,7 +21,7 @@ Replace `true` with `false` to disable.
 
 ## Notes
 
-- The metadata type is `TransactableMarketplacePrivateOfferSettings`, available from API version 67.0+.
+- The XML root is `TransactableMarketplacePrivateOfferSettings`, available from API version 67.0+. On the CLI it is addressed as the settings member `Settings:TransactableMarketplacePrivateOffer`, never by the `…Settings` type name.
 - This type is registered with `apiCreateAllowed="false"` and `apiDeleteAllowed="false"` — it can only be updated, not created or deleted via the API. This does NOT mean you should skip writing the file: the preference always exists in the org with a default value, so writing a new local settings file and deploying it is treated as an update by the Metadata API and is always valid.
 - The `xmlns` attribute is required; omitting it causes a deploy parse error.
 - The field name is `enableTransactableMarketplaceReceivePartnerOffers` (note the `enable` prefix).

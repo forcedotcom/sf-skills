@@ -50,6 +50,8 @@ Require additional org/user permissions; only set when the host org is entitled.
 
 `Status`, `ErrorCode`, `CreatedOrgId`, `CreatedOrgInstance`, `ResolvedTemplateId`, `TemplateDescription`, `AuthCode`, `LoginUrl`.
 
+`scripts/get_signup_request.sh` returns all of these except `AuthCode`, which is an OAuth authorization code and is dropped before the record is printed or written to the output artifact.
+
 ## Validation rules to respect
 
 - Send **exactly one** of `Edition` or `TemplateId`. Both → `redundantTemplateId`; neither → `missingEdition` (both under `ApiErrorCodes.INVALID_SIGNUP_OPTION`).

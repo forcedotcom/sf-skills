@@ -200,6 +200,13 @@ def _check_tools_workers() -> int:
 RunResult = namedtuple("RunResult", ["ok", "stdout", "returncode", "reason", "stderr"], defaults=[""])
 
 
+def _text(value) -> str:
+    """TimeoutExpired.stderr is bytes even with text=True; normalize to str."""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return value or ""
+
+
 def run_result(cmd: list, timeout: Optional[int] = None) -> RunResult:
     """Run a command and return a structured RunResult.
 
@@ -226,9 +233,10 @@ def run_result(cmd: list, timeout: Optional[int] = None) -> RunResult:
             timeout=timeout,
             shell=False,
             env=_shim.no_color_env(),
+            **_shim.no_window_kwargs(),
         )
     except subprocess.TimeoutExpired as exc:
-        return RunResult(False, "", None, "timeout", exc.stderr or "")
+        return RunResult(False, "", None, "timeout", _text(exc.stderr))
     except (FileNotFoundError, OSError):
         return RunResult(False, "", None, "error")
     if result.returncode == 0:
@@ -257,6 +265,73 @@ def run(cmd: list, timeout: Optional[int] = None) -> str:
 _DIAGNOSTIC_TOOLS = ("sf", "npm", "node", "git")
 
 
+_STDERR_NOISE_RE = re.compile(r"^\s*(node:\w+:\d+|throw \w+;.*|at\s.*|\^+)\s*$|^\s+at\s")
+_STDERR_SIGNATURE_RE = re.compile(
+    r"^\s*(\w+)?Error:|EPERM|EACCES|ENOENT|Operation not permitted")
+
+
+def _best_stderr_line(stderr: str) -> str:
+    """Most informative stderr line: first error-signature line, else the first
+    non-blank line. Node stack-header noise is skipped."""
+    lines = [ln.strip() for ln in stderr.splitlines() if ln.strip()]
+    for ln in lines:
+        if _STDERR_SIGNATURE_RE.search(ln) and not _STDERR_NOISE_RE.match(ln):
+            return ln
+    for ln in lines:
+        if not _STDERR_NOISE_RE.match(ln):
+            return ln
+    return lines[0] if lines else ""
+
+
+def _cmd_failure_text(cmd_label: str, res) -> str:
+    """Describe why an installed tool's command failed (never "Not found")."""
+    reason = res.reason
+    if reason == "nonzero":
+        line = _best_stderr_line(res.stderr or "")
+        text = f"Installed, but `{cmd_label}` failed (exit {res.returncode})"
+        if line:
+            text += ": " + _clip(_sanitize_dynamic_text(line), 160)
+        return text
+    if reason == "timeout":
+        return f"Installed, but `{cmd_label}` timed out"
+    if reason == "error":
+        return f"Installed, but `{cmd_label}` could not be launched (OS error)"
+    if reason == "unresolved":
+        return f"`{cmd_label.split()[0]}` not found on PATH"
+    if res.ok and not (res.stdout or "").strip():
+        return f"Installed, but `{cmd_label}` printed no output"
+    return f"Installed, but `{cmd_label}` failed ({reason or 'unknown'})"
+
+
+def _codex_sandbox() -> dict:
+    kind = os.environ.get("CODEX_SANDBOX", "")
+    net = os.environ.get("CODEX_SANDBOX_NETWORK_DISABLED") == "1"
+    return {"active": bool(kind) or net or bool(os.environ.get("CODEX_SANDBOX_NETWORK_DISABLED")),
+            "kind": kind, "network_disabled": net}
+
+
+_CODEX_PROXY_MARKERS = ("CODEX_NETWORK_PROXY_ACTIVE", "HTTP_PROXY", "HTTPS_PROXY",
+                        "http_proxy", "https_proxy")
+
+
+def _codex_network_probe_skipped() -> bool:
+    """True when the Codex sandbox disables the network and no managed proxy is
+    active. With a proxy marker present, Codex routes traffic through loopback
+    proxy ports that stay open, so probes still run (ok or policy-blocked)."""
+    if not _codex_sandbox()["network_disabled"]:
+        return False
+    return not any(os.environ.get(k) for k in _CODEX_PROXY_MARKERS)
+
+
+def _sandbox_write_hint(res) -> str:
+    if res is None or not _codex_sandbox()["active"]:
+        return ""
+    if re.search(r"EPERM|Operation not permitted", res.stderr or "", re.IGNORECASE):
+        return (' The Codex sandbox blocked a write under ~/.sf. Rerun check-tools with '
+                'escalation (sandbox_permissions="require_escalated").')
+    return ""
+
+
 def _active_shell() -> str:
     """Best-effort active shell: COMSPEC on Windows, SHELL on POSIX. Neither is a
     secret. Empty string when unset."""
@@ -279,13 +354,17 @@ def diagnostic_context(tools: Optional[list] = None) -> dict:
     PATH"). Never includes tokens/secrets — it only locates executables."""
     names = list(tools) if tools else list(_DIAGNOSTIC_TOOLS)
     resolved = {name: (resolve_executable(name) or "not found on PATH") for name in names}
-    return {
+    ctx = {
         "platform": sys.platform,
         "shell": _active_shell(),
         "cwd": os.getcwd(),
         "pluginRoot": _plugin_root(),
         "resolvedExecutables": resolved,
     }
+    sb = _codex_sandbox()
+    if sb["active"]:
+        ctx["codexSandbox"] = {"kind": sb["kind"], "networkDisabled": sb["network_disabled"]}
+    return ctx
 
 
 def render_diagnostic_lines(ctx: dict) -> str:
@@ -347,6 +426,31 @@ def emit(
     print(json.dumps(output))
 
 
+def _target_org_lookup() -> tuple:
+    """Like get_target_org_detailed() but also returns the RunResult (None for the
+    env-var path) so callers can report why the CLI query failed."""
+    env_org = os.environ.get("SF_TARGET_ORG") or os.environ.get("SFDX_TARGET_ORG")
+    if env_org:
+        return env_org, "", None
+    res = run_result(["sf", "config", "get", "target-org", "--json"])
+    if not res.ok:
+        return "", (res.reason or "failed"), res
+    # Exit 0 is necessary but not sufficient: validate the expected shape before
+    # concluding "no org", so malformed/unexpected output isn't misread as an
+    # empty config (and never raises on a non-dict root or non-dict entries).
+    data = parse_json(res.stdout)
+    if not isinstance(data, dict):
+        return "", "invalid-output", res
+    result = data.get("result")
+    if not isinstance(result, list):
+        return "", "invalid-output", res
+    for r in result:
+        if isinstance(r, dict) and r.get("name") == "target-org":
+            return (r.get("value", "") or ""), "", res
+    # Well-formed response with no target-org entry → genuinely no default org.
+    return "", "", res
+
+
 def get_target_org_detailed() -> tuple:
     """Resolve the default org, distinguishing "no org set" from "the CLI query
     failed" (W-23466800 / WIN-027).
@@ -368,26 +472,8 @@ def get_target_org_detailed() -> tuple:
     "no org", and the MCP-health filter would reject sidecars the proxy stamped
     with the env org. Env-first keeps the consumer aligned with the producer.
     """
-    env_org = os.environ.get("SF_TARGET_ORG") or os.environ.get("SFDX_TARGET_ORG")
-    if env_org:
-        return env_org, ""
-    res = run_result(["sf", "config", "get", "target-org", "--json"])
-    if not res.ok:
-        return "", (res.reason or "failed")
-    # Exit 0 is necessary but not sufficient: validate the expected shape before
-    # concluding "no org", so malformed/unexpected output isn't misread as an
-    # empty config (and never raises on a non-dict root or non-dict entries).
-    data = parse_json(res.stdout)
-    if not isinstance(data, dict):
-        return "", "invalid-output"
-    result = data.get("result")
-    if not isinstance(result, list):
-        return "", "invalid-output"
-    for r in result:
-        if isinstance(r, dict) and r.get("name") == "target-org":
-            return (r.get("value", "") or ""), ""
-    # Well-formed response with no target-org entry → genuinely no default org.
-    return "", ""
+    alias, reason, _res = _target_org_lookup()
+    return alias, reason
 
 
 def get_target_org() -> str:
@@ -962,7 +1048,7 @@ def _headless_360_enabled() -> bool:
     # Claude's MCP manifest sets SF_HEADLESS_360_ENABLED from the plugin option,
     # overriding any inherited shell value. Only the option is evidence for hooks.
     value = os.environ.get("CLAUDE_PLUGIN_OPTION_HEADLESS_360_ENABLED", "")
-    return value.strip().lower() in ("1", "true", "enabled", "on")
+    return value == "true"
 
 
 def _org_values_directive() -> str:
@@ -1428,6 +1514,45 @@ def _ui_mode() -> str:
     return raw if raw in _UI_MODES else "full"
 
 
+_SKILLS_FIRST_MODES = frozenset({"enforce", "advisory", "off"})
+
+
+def _skills_first_mode_with_source(include_option: bool = True) -> tuple:
+    """Resolved skills-first mode and its source ("env" | "option" | "default").
+
+    SF_PLUGIN_SKILLS_FIRST wins; CLAUDE_PLUGIN_OPTION_SKILLS_FIRST is read only when
+    the env var is unset or blank. Any invalid value resolves to "enforce", so a
+    typo never drops the guard. An invalid env value does not fall through."""
+    raw = os.environ.get("SF_PLUGIN_SKILLS_FIRST", "").strip()
+    source = "env"
+    if not raw and include_option:
+        raw = os.environ.get("CLAUDE_PLUGIN_OPTION_SKILLS_FIRST", "").strip()
+        source = "option"
+    mode = raw.lower()
+    if not raw or mode not in _SKILLS_FIRST_MODES:
+        return "enforce", "default" if not raw else source
+    return mode, source
+
+
+def _skills_first_mode(include_option: bool = True) -> str:
+    return _skills_first_mode_with_source(include_option)[0]
+
+
+def _skills_first_notice_lines(include_option: bool = True) -> list:
+    """One visible line when the mode is not enforce, else []. Never raises.
+
+    Names the source that set the mode. Codex passes include_option=False: it
+    reads the environment only."""
+    try:
+        mode, source = _skills_first_mode_with_source(include_option)
+        if mode == "enforce":
+            return []
+        by = "SF_PLUGIN_SKILLS_FIRST" if source == "env" else "plugin option"
+        return [_clip_cells(f"Skills-first: {mode} (default enforce) — set by {by}", 78)]
+    except Exception:
+        return []
+
+
 # --- Uninstalled-plugin recommendation sensitivity (W-23856691 follow-up) ----
 # "off" is just the most conservative point on one sensitivity scale, not a
 # separate switch -- so disable and tune share this single resolved value.
@@ -1759,6 +1884,8 @@ def _mcp_indicator(mcp_status: str) -> tuple[str, str]:
     # half-working feature reads differently from both healthy and a full outage.
     if "blocked by codex network policy" in low:
         return "⚠ check blocked", "warn"
+    if "codex sandbox blocks network" in low:
+        return "⚠ not checked", "warn"
     if "partial" in low:
         return "⚠ partial", "warn"
     if "connected" in low or "active" in low:
@@ -2070,6 +2197,7 @@ def render_session_banner(
     show_logo: bool = True,
     show_invitation: bool = True,
     candidate: Optional[object] = None,
+    sensitivity_lines: Optional[list] = None,
 ) -> str:
     """The ONE unified banner renderer — the same fixed slots, in the same order,
     on every SessionStart-family surface. Only the DATA differs by entry point; the
@@ -2079,7 +2207,9 @@ def render_session_banner(
       1. logo lockup (`render_banner_block`) — shown when `show_logo`; the caller
          owns logo-once, so it passes show_logo=False on a repaint.
       2. plugin summary (`render_plugin_summary`) — installed & available counts,
-         the one printing of those facts.
+         the one printing of those facts. Followed, when given, by `sensitivity_lines`
+         (the non-default plugin-match sensitivity notice and the skills-first mode
+         line, shown only when the mode is not enforce), muted.
       3+4. org band + project band (`org_group`/`project_group`) — the telemetry
          notice, when due, leads this rule-region; the three share single dividers.
       5. journey nudge (`_render_nudge_inline`, include_context=False) — one
@@ -2110,6 +2240,9 @@ def render_session_banner(
     if show_logo:
         parts += [render_banner_block(color=color, facts=facts), ""]
     summary = render_plugin_summary(color, facts=facts)
+    if sensitivity_lines:
+        summary = summary + [_paint_line([(_clip(line, 78), "muted")], color=color)
+                             for line in sensitivity_lines]
     if summary:
         parts += summary + [""]
     # The telemetry notice (when due) leads the rule-region, then org and project —
@@ -2186,7 +2319,8 @@ def render_banner_message(org: dict, project: dict, stats: dict, git_line: str, 
 def render_degraded_banner(org_group: list, project: Optional[dict] = None,
                            stats: Optional[dict] = None, git_line: str = "",
                            state: Optional[dict] = None, notice_lines: Optional[list] = None,
-                           candidate: Optional[object] = None) -> str:
+                           candidate: Optional[object] = None,
+                           sensitivity_lines: Optional[list] = None) -> str:
     """The in-project SessionStart surface for non-probed states (no default org, or
     a target configured but not probed at startup). SessionStart never runs a live org
     subprocess, so this — not `render_banner_message` — is what a normal project startup
@@ -2206,7 +2340,10 @@ def render_degraded_banner(org_group: list, project: Optional[dict] = None,
     here adds no new read, network or otherwise.
 
     `notice_lines` (optional) is the one-time telemetry notice's plain text; when given
-    it leads the rule-region, above the org line. Passed on the visible channel only."""
+    it leads the rule-region, above the org line. Passed on the visible channel only.
+    `sensitivity_lines` (optional) holds the non-default plugin-match sensitivity notice and
+    the skills-first mode line (shown only when the mode is not enforce); they ride under
+    the plugin summary, muted."""
     # The splash (SessionStart + scaffold) shows the project header only — the
     # code-inventory rows and git line are dropped mid-dev-flow (owner direction);
     # /status keeps the full inventory via its own show_stats=True call.
@@ -2220,6 +2357,7 @@ def render_degraded_banner(org_group: list, project: Optional[dict] = None,
         state=state,
         notice_lines=notice_lines,
         candidate=candidate,
+        sensitivity_lines=sensitivity_lines,
     )
 
 
@@ -2380,7 +2518,8 @@ def _detect_update_notice() -> Optional[dict]:
         return None
     try:
         result = subprocess.run(
-            argv, capture_output=True, text=True, timeout=timeout, shell=False
+            argv, capture_output=True, text=True, timeout=timeout, shell=False,
+            **_shim.no_window_kwargs(),
         )
     except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
         return None
@@ -2557,8 +2696,9 @@ def _record_update_decision(version: str, reason: str) -> bool:
     """Persist legacy per-version decision state for command compatibility.
     `reason` is 'user_declined' or 'update_failed'. Returns True on success."""
     try:
-        _UPDATE_STATE.parent.mkdir(parents=True, exist_ok=True)
-        _UPDATE_STATE.write_text(
+        path = _project_state_path(_UPDATE_STATE)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
             json.dumps(
                 {"declined_version": version, "reason": reason},
                 indent=2,
@@ -2856,10 +2996,16 @@ _PROMPT_TEXT_MAX_BYTES = 2048
 _PROMPT_TEXT_CONTROL_PATTERN = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 # Context the host wraps around (or sends instead of) the user's words: the IDE
 # extension's open-file/selection notices, background task notifications, system
-# reminders. An unclosed block runs to the end of the prompt. The attribute run is
+# reminders, subagent hand-backs (agent-message), the Claude in Chrome guide
+# (browser_instruction). An unclosed block runs to the end of the prompt. A block
+# ends at its first closer. Claude Code escapes a closer quoted inside a hand-back
+# report (the `<` becomes `<\`, so it arrives as `<\/agent-message>`), so a quoted
+# tag does not end the frame early. Matching the last closer instead would drop
+# words typed between two hand-backs. The attribute run is
 # bounded so many unterminated openings in a pasted log stay linear.
 _PROMPT_HOST_BLOCK_PATTERN = re.compile(
-    r"<(ide_opened_file|ide_selection|ide_diagnostics|system-reminder|task-notification)(?=[\s/>])[^>]{0,256}>"
+    r"<(ide_opened_file|ide_selection|ide_diagnostics|system-reminder|task-notification"
+    r"|agent-message|browser_instruction)(?=[\s/>])[^>]{0,256}>"
     r"(?:.*?</\1\s*>|.*\Z)",
     re.DOTALL,
 )
@@ -2954,7 +3100,7 @@ def _feedback_enabled() -> bool:
 
 def _load_feedback_state() -> dict:
     try:
-        return json.loads(_FEEDBACK_STATE.read_text())
+        return json.loads(_project_state_path(_FEEDBACK_STATE).read_text())
     except (OSError, json.JSONDecodeError):
         return {}
 
@@ -2969,10 +3115,11 @@ def _feedback_already_nudged(session_id: str) -> bool:
 
 def _record_feedback_nudge(session_id: str) -> bool:
     try:
-        _FEEDBACK_STATE.parent.mkdir(parents=True, exist_ok=True)
+        path = _project_state_path(_FEEDBACK_STATE)
+        path.parent.mkdir(parents=True, exist_ok=True)
         state = _load_feedback_state()
         state["nudged_session"] = session_id
-        _FEEDBACK_STATE.write_text(json.dumps(state, indent=2))
+        path.write_text(json.dumps(state, indent=2))
         return True
     except OSError:
         return False
@@ -3043,10 +3190,11 @@ def cmd_record_feedback_decision() -> int:
         print(json.dumps({"ok": False, "error": "usage: record-feedback-decision <on|off>"}))
         return 1
     try:
-        _FEEDBACK_STATE.parent.mkdir(parents=True, exist_ok=True)
+        path = _project_state_path(_FEEDBACK_STATE)
+        path.parent.mkdir(parents=True, exist_ok=True)
         state = _load_feedback_state()
         state["opt_in"] = (choice == "on")
-        _FEEDBACK_STATE.write_text(json.dumps(state, indent=2))
+        path.write_text(json.dumps(state, indent=2))
         ok = True
     except OSError:
         ok = False
@@ -3505,9 +3653,11 @@ def _dispatched_skills(context: Optional[PromptContext]) -> set[str]:
 # resolvable; absent host prompt context in a healthy runtime gets an advisory.
 #
 # Compaction may truncate or drop re-attached skill content while keeping the same
-# session_id, so every SessionStart (compact/clear/resume/fork/...) discards this
-# session's ledger. `/rewind` fires no hook, so a rewind to before the Skill call
-# keeps the ledger until the next SessionStart. The reader is strict: any missing,
+# session_id, so every SessionStart except resume (startup/clear/compact/fork, or an
+# empty or unknown source) discards this session's ledger. resume restores the
+# transcript, skill content included, under the same session_id, so it keeps the
+# ledger. `/rewind` fires no hook, so a rewind to before the Skill call keeps the
+# ledger until the next clearing SessionStart. The reader is strict: any missing,
 # linked, foreign-owned, or unexpected entry reads as "nothing dispatched", which is
 # today's deny.
 _PLUGIN_SKILL_PREFIX = "salesforce-development"
@@ -3806,13 +3956,88 @@ def _phase_fallback_unchanged(directory: PhaseDirectory) -> bool:
         return False
 
 
+_PROJECT_ROOT_MAX_DEPTH = 64
+
+
+def _open_project_root_fd(flags: int) -> int:
+    """Open the project root as a directory fd: the nearest ancestor of cwd
+    (inclusive) holding `sfdx-project.json`, else cwd itself.
+
+    The walk starts from the process's actual cwd inode and climbs with
+    `os.open("..", dir_fd=...)`, so every step is pinned to the inode just opened
+    and no pathname is ever re-resolved. A hook's cwd can be a package subfolder
+    (a Bash `cd` persists across tool calls), and the state belongs to the project,
+    not to that subfolder. Raises OSError when cwd itself can't be opened.
+    """
+    cwd_fd = os.open(".", flags)
+    current = cwd_fd
+    try:
+        for _ in range(_PROJECT_ROOT_MAX_DEPTH):
+            try:
+                if stat.S_ISREG(os.stat(
+                        "sfdx-project.json", dir_fd=current).st_mode):
+                    if current != cwd_fd:
+                        os.close(cwd_fd)
+                    return current
+            except OSError:
+                pass
+            try:
+                parent = os.open("..", flags, dir_fd=current)
+            except OSError:
+                break
+            if _phase_identity(os.fstat(parent)) == _phase_identity(os.fstat(current)):
+                os.close(parent)
+                break  # filesystem root
+            if current != cwd_fd:
+                os.close(current)
+            current = parent
+    except OSError:
+        pass
+    if current != cwd_fd:
+        os.close(current)
+    return cwd_fd  # no project above cwd: keep the established cwd fallback
+
+
+def _project_root_path(start: Optional[Path] = None) -> Path:
+    """Pathname form of the project root for runtimes without `dir_fd`: the
+    nearest lexical ancestor of `start` (default cwd) holding sfdx-project.json,
+    else `start`. Checks the same _PROJECT_ROOT_MAX_DEPTH levels as the fd walk
+    (and sf_telemetry._project_root). Not resolved, so the caller's own
+    identity checks still apply. A deleted cwd yields the relative `.`, which
+    fails later inside the caller's own OSError handling instead of here."""
+    if start is None:
+        try:
+            start = Path(os.getcwd())
+        except OSError:
+            return Path(".")
+    for candidate in (start, *start.parents)[:_PROJECT_ROOT_MAX_DEPTH]:
+        try:
+            if candidate.joinpath("sfdx-project.json").is_file():
+                return candidate
+        except OSError:
+            continue
+    return start
+
+
+def _project_state_path(relative: Path) -> Path:
+    """Anchor a cwd-relative `.sf/...` path at the project root (cwd fallback),
+    so state is never read from or written under a package subfolder. A `.sf`
+    an older build left in a subfolder is ignored, never read or deleted."""
+    if relative.is_absolute():
+        return relative
+    return _project_root_path() / relative
+
+
 def _open_phase_directory(create: bool) -> Optional[PhaseDirectory]:
     """Open and pin the real project `.sf` directory before child operations.
 
-    On platforms supporting `dir_fd`, both creation and the no-follow directory
-    open are relative to a pinned cwd descriptor, eliminating pathname parent
-    swaps. The fallback pins and identity-checks the directory for platforms whose
-    Python runtime lacks openat-style APIs.
+    The project is the nearest ancestor of cwd holding `sfdx-project.json` (cwd
+    when there is none), so a hook running in a package subfolder still uses the
+    root's `.sf` and never creates one in the subfolder. On platforms supporting
+    `dir_fd`, the root walk, creation, and the no-follow directory open are all
+    relative to pinned descriptors, eliminating pathname parent swaps. The
+    fallback pins and identity-checks the directory for platforms whose Python
+    runtime lacks openat-style APIs.
     """
     if _phase_file_names() is None:
         return None
@@ -3824,9 +4049,10 @@ def _open_phase_directory(create: bool) -> Optional[PhaseDirectory]:
     if relative:
         root_fd = None
         try:
-            # Pin the process's actual cwd inode directly. Never resolve getcwd() and
-            # reopen that pathname: an attacker can replace it between those calls.
-            root_fd = os.open(".", root_flags)
+            # Pin the process's actual cwd inode directly, then climb to the project
+            # root by descriptor. Never resolve getcwd() and reopen that pathname: an
+            # attacker can replace it between those calls.
+            root_fd = _open_project_root_fd(root_flags)
             if create:
                 try:
                     os.mkdir(".sf", 0o700, dir_fd=root_fd)
@@ -3852,7 +4078,7 @@ def _open_phase_directory(create: bool) -> Optional[PhaseDirectory]:
         # canonical root pathname, reject reparse/symlink directories, and retain
         # root + parent identities for checks immediately before and after every
         # child open. Stable normal paths work; any observed race fails closed.
-        reported_root = Path(os.getcwd())
+        reported_root = _project_root_path()
         reported_info = reported_root.lstat()
         root = Path(os.path.realpath(reported_root))
         parent = root / ".sf"
@@ -4562,10 +4788,13 @@ def cmd_detect() -> int:
     payload = _read_hook_payload()
     source = payload.get("source") or payload.get("matcher") or ""
     session_id = payload.get("session_id") or payload.get("sessionId") or ""
-    # Any SessionStart is a context boundary the session-scoped skills-first ledger
+    # A SessionStart is a context boundary the session-scoped skills-first ledger
     # cannot vouch for (compaction keeps session_id but may drop skill content), so
-    # the next enforced raw call re-requires its skill. Before every early return.
-    _clear_session_dispatched_skills(session_id)
+    # the next enforced raw call re-requires its skill. resume is the exception: it
+    # restores the transcript, skill content included, under the same session_id.
+    # Clear before every early return below.
+    if source != "resume":
+        _clear_session_dispatched_skills(session_id)
 
     # After a context compaction the SessionStart hook re-fires with
     # source="compact" (PreCompact cannot inject context — it's block-only — so
@@ -4640,6 +4869,8 @@ def cmd_detect() -> int:
     # the banner, so the notice must not burn its fire-once flag there — it will
     # show on the next full-banner session instead.
     notice_lines = _telemetry_notice_lines() if stats is not None else []
+    sensitivity_lines = _plugin_match_sensitivity_notice_lines() if ui_mode != "off" else []
+    skills_first_lines = _skills_first_notice_lines() if ui_mode != "off" else []
 
     if not target:
         state = _derive_journey_state(root, has_project=True, target="",
@@ -4659,7 +4890,8 @@ def cmd_detect() -> int:
                       (_clip(_host_text("none set — /salesforce-development:login"), 73), "muted")]]
         msg = render_degraded_banner(
             org_group, project=project, stats=stats, git_line=git_line, state=state,
-            notice_lines=notice_lines, candidate=candidate) if stats is not None else ""
+            notice_lines=notice_lines, candidate=candidate,
+            sensitivity_lines=sensitivity_lines + skills_first_lines) if stats is not None else ""
         context = _session_model_context(
             project=project, state=state, configured_org="", displayed_org="",
             project_present=True, candidate=candidate,
@@ -4683,7 +4915,8 @@ def cmd_detect() -> int:
         org_group = [[("org: ", "body"), (_clip(rest, 73), "muted")]]
         msg = render_degraded_banner(
             org_group, project=project, stats=stats, git_line=git_line, state=state,
-            notice_lines=notice_lines, candidate=candidate) if stats is not None else ""
+            notice_lines=notice_lines, candidate=candidate,
+            sensitivity_lines=sensitivity_lines + skills_first_lines) if stats is not None else ""
         context = _session_model_context(
             project=project, state=state, configured_org=target,
             displayed_org=target, project_present=True, candidate=candidate,
@@ -4693,6 +4926,10 @@ def cmd_detect() -> int:
         msg, state, project_name=project.get("name") or project.get("path") or "project",
         candidate=candidate,
     )
+    if ui_mode == "plain" and visible is not None and sensitivity_lines:
+        visible = f"{visible}\n{_clip_cells(sensitivity_lines[0], 80)}"
+    if ui_mode == "plain" and visible is not None and skills_first_lines:
+        visible = f"{visible}\n{_clip_cells(skills_first_lines[0], 80)}"
     # Slot 7 — the 🧩 plugin recommendation — folds into this single emit, collapsing
     # what used to be a second SessionStart hook (session_plugin_hint.py) with its own
     # "SessionStart:… says:" wrapper. It rides ONLY the full banner: plain/off
@@ -4768,6 +5005,25 @@ def cmd_verify_org(*, command_verified: bool = False) -> int:
         )
         return 0
 
+    # A command that names its org on every deploy/delete clause is checked
+    # against those orgs, not the session default: the default may be unset or
+    # expired while the named org is fine, or reachable while the named org is
+    # not. Anything less certain falls through to the default-org check below.
+    explicit = _explicit_deploy_targets(_hook_command(payload))
+    if explicit:
+        for org in explicit:
+            if not get_org_display(org):
+                emit(
+                    "PreToolUse",
+                    "",
+                    decision="deny",
+                    reason=tag + f"Cannot reach the target org '{_sanitize_dynamic_text(org)}'. "
+                    "Your session may have expired. Run 'sf org login web' to re-authenticate.",
+                )
+                return 0
+        print(json.dumps({"continue": True}))
+        return 0
+
     target, err = get_target_org_detailed()
     if err:
         # CLI present but the query failed — fail closed, but say WHY (not a false
@@ -4789,7 +5045,8 @@ def cmd_verify_org(*, command_verified: bool = False) -> int:
             "PreToolUse",
             "",
             decision="deny",
-            reason=tag + "No target org is configured. Run 'sf config set target-org <alias>' before deploying.",
+            reason=tag + "No target org is configured. Run 'sf config set target-org <alias>' before deploying, "
+            "or pass --target-org <alias> on the command.",
         )
         return 0
 
@@ -4798,12 +5055,81 @@ def cmd_verify_org(*, command_verified: bool = False) -> int:
             "PreToolUse",
             "",
             decision="deny",
-            reason=tag + "Cannot reach the target org. Your session may have expired. Run 'sf org login web' to re-authenticate.",
+            reason=tag + f"Cannot reach the target org '{_sanitize_dynamic_text(target)}'. "
+            "Your session may have expired. Run 'sf org login web' to re-authenticate.",
         )
         return 0
 
     print(json.dumps({"continue": True}))
     return 0
+
+
+# Control operators that end a deploy/delete clause. Unlike `_SHELL_SEGMENT_OPERATOR`,
+# a `&` that belongs to a redirection (`2>&1`, `>&file`, `&>file`) is not one, so the
+# redirection stays in its clause for the lexer to drop.
+_DEPLOY_CLAUSE_OPERATOR = re.compile(r"&&|\|\||;|\||\n|(?<![<>])&(?!>)")
+
+
+def _strip_shell_comment(text: str) -> str:
+    """`text` up to a bash comment, which starts at an unquoted, unescaped `#` that
+    begins a word. A `#` inside quotes or in the middle of a word is literal. An
+    unterminated quote leaves the text whole, for the lexer to reject."""
+    quote, escaped, at_word_start = "", False, True
+    for index, char in enumerate(text):
+        if escaped:
+            escaped, at_word_start = False, False
+        elif char == "\\" and quote != "'":
+            escaped, at_word_start = True, False
+        elif quote:
+            if char == quote:
+                quote = ""
+        elif char in "'\"":
+            quote, at_word_start = char, False
+        elif char == "#" and at_word_start:
+            return text[:index]
+        else:
+            at_word_start = char.isspace()
+    return text
+
+
+def _explicit_deploy_targets(command: object) -> Optional[list]:
+    """The literal `--target-org`/`-o` of every `sf project deploy|delete` clause, or None.
+
+    A clause runs from its `sf project deploy|delete` to the next shell control
+    operator, minus any trailing comment. The shared `sf_shim` lexer reads the clause,
+    so redirections (`>log`, `2>&1`), a closing `)`, and quoting do not leak into the
+    org name; a backslash-newline line continuation is joined first, as bash does.
+    Returns the de-duplicated orgs in command order. Returns None, which keeps
+    verify-org on the default-org check, when any clause has no explicit target, a
+    malformed one, a bare `--` (what follows is not a flag), shell expansion (`$`,
+    backtick), syntax the lexer cannot follow, or unparseable quoting, or when there
+    is no clause at all.
+    """
+    if not isinstance(command, str):
+        return None
+    command = command.replace("\\\n", "")
+    targets: list = []
+    for match in _DEPLOY_OR_DELETE_COMMAND.finditer(command):
+        tail = command[match.start():]
+        operator = _DEPLOY_CLAUSE_OPERATOR.search(tail)
+        clause = tail[:operator.start()] if operator else tail
+        clause = _strip_shell_comment(clause)
+        if "$" in clause or "`" in clause:
+            return None
+        scan = _shim.scan_sf(clause)
+        if scan.unparsed or scan.opaque or scan.untraced or len(scan.calls) != 1:
+            return None
+        argv = scan.calls[0].argv
+        if "--" in argv:
+            return None
+        if not any(arg in ("--target-org", "-o") or arg.startswith("--target-org=") for arg in argv):
+            return None
+        target = _effective_phase_target(argv)
+        if target is None:
+            return None
+        if target not in targets:
+            targets.append(target)
+    return targets or None
 
 
 def cmd_cli_update_notice() -> int:
@@ -5136,6 +5462,138 @@ def _standalone_sf_argv(command: object) -> Optional[list[str]]:
     return argv if argv and argv[0] == "sf" else None
 
 
+# An unquoted heredoc delimiter (`<<EOF`, `<<-EOF`). Not a here-string (`<<<`) and not a
+# quoted or escaped delimiter (`<<'EOF'`, `<<"EOF"`, `<<\EOF`), whose body bash never expands.
+_UNQUOTED_HEREDOC = re.compile(r"(?<!<)<<(?!<)-?[ \t]*[^\s'\"\\<]")
+# A `#` that begins a word, where bash would start a comment outside a heredoc body.
+_WORD_START_HASH = re.compile(r"(?<!\S)#")
+
+
+def _strip_shell_comments(command: str) -> str:
+    """`command` without its bash comments, each up to the end of its line.
+
+    A comment starts at an unquoted, unescaped `#` that begins a word; a `#` in quotes
+    or in the middle of a word is literal. The shared scanner reads comment text as
+    words, so `echo ready # example; sf org list` would look like a call to `sf`.
+
+    A `$(...)` or backtick pair inside double quotes opens its own command context, where
+    quotes nest independently of the outer ones, so in `echo "$(printf "a #")"; sf x` the
+    inner quotes do not close the outer pair and the `#` stays literal. So does a `#` in
+    `${...}` (`${x/ #/a}`) or in `$'...'`, where a backslash escapes the closing quote
+    (`$'it\\'s #'`). An unterminated quote keeps the rest of the text whole, the
+    over-matching side.
+    """
+    out: list[str] = []
+    # One frame per open context, innermost last: [kind, at_word_start, open_parens].
+    # "cmd" (top level), "sub" (`$(...)`) and "bt" (backticks) are command contexts, where
+    # a comment can start. The rest are quoting contexts: "dq" and "sq" are double and
+    # single quotes, "ansi" is `$'...'`, and "param" is `${...}`, where quotes nest as in
+    # `$(...)`; "dqparam" is a `${...}` inside double quotes, where `'` is literal.
+    frames: list[list] = [["cmd", True, 0]]
+    escaped = in_comment = dollar = False
+    for char in command:
+        if in_comment:
+            # A comment runs to the end of the line, except in backticks: bash cuts the
+            # backtick text out first, so the closing backtick ends the comment.
+            if char != "\n" and not (char == "`" and frames[-1][0] == "bt"):
+                continue
+            in_comment = False
+        frame = frames[-1]
+        kind = frame[0]
+        was_escaped, escaped = escaped, False
+        after_dollar, dollar = dollar, char == "$" and not was_escaped
+        if was_escaped:
+            frame[1] = False
+        elif kind == "sq":
+            if char == "'":
+                frames.pop()
+        elif char == "\\":
+            escaped, frame[1] = True, False
+        elif kind == "ansi":
+            if char == "'":
+                frames.pop()
+        elif kind in ("dq", "param", "dqparam"):
+            if char == ('"' if kind == "dq" else "}"):
+                frames.pop()
+            elif char == "`":
+                frames.append(["bt", True, 0])
+            elif char == "(" and after_dollar:
+                frames.append(["sub", True, 0])
+            elif char == "{" and after_dollar:
+                frames.append(["param" if kind == "param" else "dqparam", False, 0])
+            elif char == '"' and kind != "dq":
+                frames.append(["dq", False, 0])
+            elif char == "'" and kind == "param":
+                frames.append(["sq", False, 0])
+        elif char in "'\"":
+            frame[1] = False
+            frames.append(["dq" if char == '"' else "ansi" if after_dollar else "sq", False, 0])
+        elif char == "`":
+            if kind == "bt":
+                frames.pop()
+            else:
+                frame[1] = False
+                frames.append(["bt", True, 0])
+        elif char == "#" and frame[1]:
+            in_comment = True
+            continue
+        elif char == "(" and after_dollar:
+            frame[1] = False
+            frames.append(["sub", True, 0])
+        elif char == "{" and after_dollar:
+            frame[1] = False
+            frames.append(["param", False, 0])
+        elif char == "(":
+            frame[1] = True
+            frame[2] += 1
+        elif char == ")" and kind == "sub" and frame[2] == 0:
+            frames.pop()
+        else:
+            frame[1] = char.isspace() or char in ";&|"
+            if char == ")":
+                frame[2] = max(0, frame[2] - 1)
+        out.append(char)
+    return "".join(out)
+
+
+def _invokes_sf_cli(command: object) -> bool:
+    """Whether a Bash command runs the `sf`/`sfdx` CLI as a command word.
+
+    The hooks' `if: "Bash(sf ...)"` filters are best-effort on the host side
+    (sf-skills#441), so a call that never runs the CLI can still reach the gate.
+    This reads the command, minus its comments, with the same scanner as the
+    skills-first match (`sf_shim.executed_sf_commands`), so both tiers agree on
+    what is an `sf` call: env assignments and wrappers (`env -u X`, `sudo -u u`,
+    `timeout`, `watch`, `npx`) are followed, `$(...)` and backticks run, and a
+    mention in quotes, a comment or a heredoc body does not count. A command that
+    cannot be split is read per line, as there.
+
+    An unquoted heredoc could hide a call from that scan, because bash runs `$(...)`
+    and backticks in its body. Where one is present, each line after it is read on
+    its own, with its comments kept: a `#` in a body is data, and `# $(sf org list)`
+    still runs the CLI. That can over-match (a literal `sf ...` line in an unquoted
+    body, or a comment after it that holds `; sf ...`), which only restores the
+    catalog check this guard would skip.
+    """
+    if not isinstance(command, str) or not command.strip():
+        return False
+    stripped = _strip_shell_comments(command)
+    if _shim.executed_sf_commands(stripped):
+        return True
+    heredoc = _UNQUOTED_HEREDOC.search(stripped)
+    if not heredoc:
+        return False
+    # Stripping keeps every newline, so a line number in `stripped` is the same line in
+    # `command`. The marker is found in `stripped`, so one inside a comment opens nothing.
+    # Each line goes to the scanner with a word-start `#` escaped, as it is data here and
+    # the scanner would otherwise drop the rest of the line as a comment.
+    body_start = stripped.count("\n", 0, heredoc.start()) + 1
+    return any(
+        _shim.executed_sf_commands(_WORD_START_HASH.sub(r"\\#", line))
+        for line in command.split("\n")[body_start:]
+    )
+
+
 def _is_connect_command(command: object) -> bool:
     argv = _standalone_sf_argv(command)
     if argv is None:
@@ -5427,11 +5885,27 @@ def _parse_semver(version_str: str) -> tuple[int, ...]:
     return tuple(int(n) for n in nums[:3]) if nums else (0,)
 
 
+def _tool_version_or_failure(name: str, argv: list, not_found: str) -> tuple:
+    """Run a `<tool> --version` probe. Returns (raw, None) on success, or
+    (None, failure_row) where the row says "Not found" only for an unresolved
+    executable and otherwise reports the real failure (no install hint)."""
+    res = run_result(argv)
+    if res.ok and (res.stdout or "").strip():
+        return res.stdout, None
+    if res.reason == "unresolved":
+        return None, {"name": name, "status": "critical", "version": None, "message": not_found}
+    label = " ".join(argv)
+    return None, {"name": name, "status": "critical", "version": None,
+                  "message": _cmd_failure_text(label, res) + _sandbox_write_hint(res),
+                  "failure": {"reason": res.reason or "empty-output", "exitCode": res.returncode}}
+
+
 def _check_sf_cli() -> dict:
-    raw = run(["sf", "--version"])
-    if not raw:
-        return {"name": "Salesforce CLI", "status": "critical", "version": None,
-                "message": "Not found — install with: npm install --global @salesforce/cli"}
+    raw, fail = _tool_version_or_failure(
+        "Salesforce CLI", ["sf", "--version"],
+        "Not found — install with: npm install --global @salesforce/cli")
+    if fail:
+        return fail
     version_match = __import__("re").search(r"@salesforce/cli/(\S+)", raw)
     version = version_match.group(1) if version_match else raw.strip().splitlines()[0]
 
@@ -5455,8 +5929,11 @@ def _check_sf_cli() -> dict:
 _CODE_ANALYZER_PLUGIN = "@salesforce/plugin-code-analyzer"
 
 
-def _jit_registered_plugins() -> dict:
-    """Return the CLI's `oclif.jitPlugins` map (plugin name → pinned version), or {}.
+def _jit_registry() -> tuple:
+    """Return ("ok", {plugin name: pinned version}) or ("unknown", RunResult-or-None).
+
+    "unknown" means `sf plugins --json` failed or printed unexpected output (None),
+    so nothing was checked. Registry is the CLI's `oclif.jitPlugins` map.
 
     A JIT ("just-in-time") plugin is declared by the Salesforce CLI but only
     physically installed the first time one of its commands runs. `sf plugins
@@ -5465,9 +5942,12 @@ def _jit_registered_plugins() -> dict:
     inspect. The root CLI entry in `sf plugins --json` carries the CLI's own
     package.json under `pjson`, whose `oclif.jitPlugins` map is the authoritative
     registry of these deferred plugins."""
-    data = parse_json(run(["sf", "plugins", "--json"]))
+    res = run_result(["sf", "plugins", "--json"])
+    if not res.ok:
+        return ("unknown", res)
+    data = parse_json(res.stdout)
     if not isinstance(data, list):
-        return {}
+        return ("unknown", None)
     for entry in data:
         if not isinstance(entry, dict):
             continue
@@ -5476,13 +5956,14 @@ def _jit_registered_plugins() -> dict:
             continue
         oclif = (entry.get("pjson") or {}).get("oclif") or {}
         jit = oclif.get("jitPlugins")
-        return jit if isinstance(jit, dict) else {}
-    return {}
+        return ("ok", jit if isinstance(jit, dict) else {})
+    return ("ok", {})
 
 
 def _check_code_analyzer() -> dict:
     # Fast path: physically installed → `sf plugins inspect` returns its version.
-    data = parse_json(run(["sf", "plugins", "inspect", _CODE_ANALYZER_PLUGIN, "--json"]))
+    inspect_res = run_result(["sf", "plugins", "inspect", _CODE_ANALYZER_PLUGIN, "--json"])
+    data = parse_json(inspect_res.stdout) if inspect_res.ok else None
     # inspect returns a list; take the first entry. A not-installed JIT plugin can
     # yield {"error": {}} (or nothing), so require a real version before calling it
     # installed — otherwise fall through to the JIT check below.
@@ -5494,7 +5975,14 @@ def _check_code_analyzer() -> dict:
     # Not physically installed — but if the CLI registers it as a JIT plugin, it
     # will auto-install on first `sf code-analyzer` run. That's available, not
     # missing, so do NOT report it critical.
-    jit = _jit_registered_plugins()
+    kind, jit = _jit_registry()
+    if kind == "unknown":
+        if jit is None:
+            why = "unexpected output from sf plugins --json"
+        else:
+            why = _cmd_failure_text("sf plugins --json", jit) + _sandbox_write_hint(jit)
+        return {"name": "Code Analyzer plugin", "status": "warn", "version": None,
+                "message": "Could not check: " + why}
     if _CODE_ANALYZER_PLUGIN in jit:
         return {"name": "Code Analyzer plugin", "status": "ok",
                 "version": jit.get(_CODE_ANALYZER_PLUGIN) or "unknown",
@@ -5505,10 +5993,11 @@ def _check_code_analyzer() -> dict:
 
 
 def _check_node() -> dict:
-    raw = run(["node", "--version"])
-    if not raw:
-        return {"name": "Node.js", "status": "critical", "version": None,
-                "message": "Not found — install Node.js >= 18 from https://nodejs.org"}
+    raw, fail = _tool_version_or_failure(
+        "Node.js", ["node", "--version"],
+        "Not found — install Node.js >= 18 from https://nodejs.org")
+    if fail:
+        return fail
     version = raw.strip()
     parsed = _parse_semver(version)
     if parsed < _NODE_MIN:
@@ -5523,10 +6012,11 @@ def _check_node() -> dict:
 
 
 def _check_npm() -> dict:
-    raw = run(["npm", "--version"])
-    if not raw:
-        return {"name": "NPM", "status": "critical", "version": None,
-                "message": "Not found — NPM is usually bundled with Node.js"}
+    raw, fail = _tool_version_or_failure(
+        "NPM", ["npm", "--version"],
+        "Not found — NPM is usually bundled with Node.js")
+    if fail:
+        return fail
     version = raw.strip()
     parsed = _parse_semver(version)
     if parsed < _NPM_MIN:
@@ -5536,10 +6026,11 @@ def _check_npm() -> dict:
 
 
 def _check_git() -> dict:
-    raw = run(["git", "--version"])
-    if not raw:
-        return {"name": "Git", "status": "critical", "version": None,
-                "message": "Not found — install Git from https://git-scm.com"}
+    raw, fail = _tool_version_or_failure(
+        "Git", ["git", "--version"],
+        "Not found — install Git from https://git-scm.com")
+    if fail:
+        return fail
     version = raw.strip()
     return {"name": "Git", "status": "ok", "version": version, "message": "Installed"}
 
@@ -5573,7 +6064,15 @@ def _source_tracking_org_record(target: str) -> Optional[dict]:
 
 
 def _check_source_tracking() -> dict:
-    target = get_target_org()
+    target, reason, lookup_res = _target_org_lookup()
+    if not target and reason:
+        if lookup_res is None or lookup_res.ok:
+            why = "unexpected output from sf config get target-org"
+        else:
+            why = (_cmd_failure_text("sf config get target-org", lookup_res)
+                   + _sandbox_write_hint(lookup_res))
+        return {"name": "Source Tracking", "status": "warn", "version": None,
+                "message": "Could not read the default org: " + why}
     if not target:
         return {"name": "Source Tracking", "status": "warn", "version": None,
                 "message": "No default org configured — connect an org first, then re-run setup"}
@@ -5682,10 +6181,15 @@ def _codex_network_policy_evidence(*outputs) -> str:
     return ""
 
 
+_MCP_SANDBOX_UNCHECKED_MESSAGE = (
+    "Not checked (Codex sandbox blocks network) — rerun check-tools with escalation"
+)
+
 # state -> (row status, message). "inactive" is the headline case both WIN-033/WIN-040
 # exist for: the server is not activated/provisioned for this tenant.
 _MCP_STATE_TABLE = {
     "policy-blocked": ("warn", _MCP_POLICY_BLOCKED_MESSAGE),
+    "sandbox-unchecked": ("warn", _MCP_SANDBOX_UNCHECKED_MESSAGE),
     "ok": ("ok", "Server active and reachable"),
     "inactive": ("critical",
                  "Server not activated in this org — enable it in Setup -> Integrations -> "
@@ -5712,8 +6216,8 @@ def _read_health_sidecar(slug: str) -> Optional[dict]:
     Returns the parsed dict on success, or None when the sidecar is absent,
     unreadable, or not valid JSON — callers must treat None as "no observation
     yet", never invent a state. Never raises."""
-    path = _MCP_HEALTH_DIR / f"{slug}.json"
     try:
+        path = _project_state_path(_MCP_HEALTH_DIR) / f"{slug}.json"
         if not path.exists():
             return None
         data = json.loads(path.read_text())
@@ -5766,6 +6270,12 @@ def _summarize_mcp_states(observed: dict) -> str:
     observed = {slug: state for slug, state in observed.items() if slug in required}
     if "policy-blocked" in observed.values():
         return "sf-mcp-proxy: " + _MCP_POLICY_BLOCKED_MESSAGE
+    if "sandbox-unchecked" in observed.values() and not any(
+            st in ("inactive", "unreachable", "auth", "env-not-ready") for st in observed.values()
+    ):
+        names = ", ".join(sorted(s for s, st in observed.items() if st == "sandbox-unchecked"))
+        return (f"sf-mcp-proxy: {names} not checked (Codex sandbox blocks network) — "
+                "rerun check-tools with escalation")
     total = len(required)
     if not observed:
         return f"sf-mcp-proxy: not yet observed — run check-tools to probe ({', '.join(sorted(required))})"
@@ -5876,12 +6386,15 @@ def _live_mcp_summary(active_org=None) -> str:
     observed = {}
     for slug in slugs:
         data = results.get(slug)
-        if isinstance(data, dict) and data.get("state"):
+        if (isinstance(data, dict) and data.get("state")
+                and data.get("authoritative") is not False):
             observed[slug] = data.get("state")  # live probe: authoritative
             continue
         state = _sidecar_state_for_org(slug, active_org)  # fall back to last-known
         if state is not None:
             observed[slug] = state
+        elif isinstance(data, dict) and data.get("state") == "sandbox-unchecked":
+            observed[slug] = "sandbox-unchecked"
     return _summarize_mcp_states(observed)
 
 
@@ -5909,6 +6422,10 @@ def _probe_server_raw(slug: str, timeout: Optional[int] = None) -> Optional[dict
     proxy = Path(__file__).resolve().parent / "sf-mcp-proxy.bundled.js"
     if not proxy.exists():
         return None
+    if _codex_network_probe_skipped():
+        # Spawn nothing: the sandbox blocks the network and no proxy is active. Non-authoritative so
+        # callers keep a good sidecar instead of discarding it.
+        return {"slug": slug, "state": "sandbox-unchecked", "detail": "", "authoritative": False}
     res = run_result(["node", str(proxy), "--probe", slug], timeout=timeout)
     stdout = (res.stdout or "").strip()
     # Contract: --probe prints one JSON line. Live success is authoritative even
@@ -5983,11 +6500,13 @@ def _h360_status_row(*, active_org=None, probe: bool = False, detailed: bool = F
         module = _codex_h360_launcher()
         if module is None or not module._headless_360_launcher_registered():
             row["status"] = "warn"
-            row["message"] = ("Local opt-in enabled; launcher registration missing or stale; "
-                              "ask to enable Headless 360 again, then start a new session")
+            row["message"] = ("Local opt-in enabled; could not locate the installed plugin for this "
+                              "Codex session; start a new Codex session in your Salesforce DX project")
             return row
     data = _probe_server_raw("headless-360") if probe and _HOOK_DEADLINE is None and active_org else None
-    live = isinstance(data, dict) and bool(data.get("state"))
+    unchecked = isinstance(data, dict) and data.get("state") == "sandbox-unchecked"
+    live = (isinstance(data, dict) and bool(data.get("state"))
+            and data.get("authoritative") is not False)
     if not live:
         data = _read_health_sidecar("headless-360")
         identities = _org_identity_candidates(active_org)
@@ -5996,6 +6515,10 @@ def _h360_status_row(*, active_org=None, probe: bool = False, detailed: bool = F
             data = None
     state = data.get("state") if isinstance(data, dict) else None
     row["health_state"] = state
+    if state is None and unchecked:
+        row.update(_render_mcp_state_row("headless-360", "sandbox-unchecked"))
+        row["message"] = "Local opt-in enabled; " + row["message"]
+        return row
     if state == "policy-blocked":
         row.update(_render_mcp_state_row("headless-360", state, str(data.get("detail") or "")))
         row["message"] = "Local opt-in enabled; " + row["message"]
@@ -6034,7 +6557,9 @@ def _grounding_status_row(*, active_org=None, probe: bool = False) -> dict:
     row = {"name": _mcp_row_name(_GROUNDING_SLUG), "status": "info", "version": None,
            "optional": True}
     data = _probe_server_raw(_GROUNDING_SLUG) if probe and _HOOK_DEADLINE is None else None
-    live = isinstance(data, dict) and bool(data.get("state"))
+    unchecked = isinstance(data, dict) and data.get("state") == "sandbox-unchecked"
+    live = (isinstance(data, dict) and bool(data.get("state"))
+            and data.get("authoritative") is not False)
     if not live:
         data = _read_health_sidecar(_GROUNDING_SLUG)
         identities = _org_identity_candidates(active_org)
@@ -6043,6 +6568,10 @@ def _grounding_status_row(*, active_org=None, probe: bool = False) -> dict:
             data = None
     state = data.get("state") if isinstance(data, dict) else None
     row["health_state"] = state
+    if state is None and unchecked:
+        row.update(_render_mcp_state_row(_GROUNDING_SLUG, "sandbox-unchecked"))
+        row["message"] = "Optional; " + row["message"]
+        return row
     if state == "policy-blocked":
         row.update(_render_mcp_state_row(_GROUNDING_SLUG, state, str(data.get("detail") or "")))
         row["message"] = "Optional; " + row["message"]
@@ -6083,6 +6612,26 @@ def _mcp_artifact_rows(proxy: Path, launcher: Path, servers: list) -> list:
     return [config, optional]
 
 
+def _codex_launch_preflight_rows() -> list:
+    """Local prerequisites are not endpoint health, host startup, or exposed tools."""
+    launcher = _codex_h360_launcher()
+    rows = []
+    for server in ("salesforce-metadata-experts", "salesforce-metadata-grounding",
+                   "salesforce-lsp", "salesforce-headless-360"):
+        diagnostic = launcher.native_preflight(server) if launcher else None
+        row_status = {"ready": "ok", "error": "warn", "off": "info"}.get(
+            diagnostic.get("status") if diagnostic else None)
+        if row_status is None:
+            diagnostic = {"status": "error", "reason": "diagnostics_unavailable",
+                          "guidance": "Local launcher diagnostics unavailable; reinstall if a new session does not restore them."}
+            row_status = "warn"
+        rows.append({"name": server + " (local launch preflight)", "status": row_status,
+                     "version": None, "diagnostic": diagnostic,
+                     "message": "Current shell/local launch preflight: " + diagnostic["reason"]
+                                + ". " + diagnostic["guidance"]})
+    return rows
+
+
 def _check_mcp() -> list:
     """MCP readiness, split into THREE deterministic, independently-reported
     concerns (W-23466800 / WIN-027): (a) config-file presence, (b) platform endpoint
@@ -6094,11 +6643,13 @@ def _check_mcp() -> list:
     rows = []
 
     # (a) Config-file presence — deterministic, offline (file + proxy binary).
-    mcp_file = here / ".mcp.json"
+    codex = _plugin_client() == "codex"
+    config_name = ".codex-plugin/plugin.json" if codex else ".mcp.json"
+    mcp_file = here / config_name
     servers = []
     if not mcp_file.exists():
         rows.append({"name": "Salesforce MCP (config)", "status": "critical", "version": None,
-                     "message": f".mcp.json not found at {mcp_file}. Try /reload-plugins."})
+                     "message": f"{config_name} not found at {mcp_file}. Reload the plugin."})
     else:
         parsed = True
         try:
@@ -6108,10 +6659,10 @@ def _check_mcp() -> list:
             parsed = False
         if not parsed:
             rows.append({"name": "Salesforce MCP (config)", "status": "warn", "version": None,
-                         "message": ".mcp.json found but could not be parsed"})
+                          "message": config_name + " found but could not be parsed"})
         elif not servers:
             rows.append({"name": "Salesforce MCP (config)", "status": "warn", "version": None,
-                         "message": ".mcp.json has no mcpServers configured"})
+                          "message": config_name + " has no mcpServers configured"})
         else:
             # PR #5 (W-23466798 / WIN-010) replaced the extensionless `sf-mcp-proxy` Bash
             # wrapper with an exec-form Node launch of the bundled JS, so the
@@ -6146,14 +6697,17 @@ def _check_mcp() -> list:
             optional = h360_future.result()
     if optional is not None:
         rows.append(optional)
+    if codex:
+        rows.extend(_codex_launch_preflight_rows())
     # (c) Actual MCP process health — NOT knowable from this script (Claude Code
     # owns the MCP subprocess lifecycle). Report it as INFORMATIONAL (not a
     # warning) so a healthy setup can read fully green, while still refusing to
     # infer "healthy" from (a)/(b) — the W-23466800 (WIN-027) anti-pattern (config presence
     # must not become an inaccurate green).
     rows.append({"name": "Salesforce MCP (process)", "status": "info", "version": None,
-                 "message": "Process health not verified here — confirm with /mcp or /doctor. "
-                            "A green config/endpoint does NOT prove the MCP process launched."})
+                 "message": ("Process health not verified here; confirm startup and tools in the host MCP UI. " if codex else
+                             "Process health not verified here — confirm with /mcp or /doctor. ") +
+                             "A green config/endpoint does NOT prove the MCP process launched."})
     return rows
 
 
@@ -6164,6 +6718,13 @@ def cmd_check_tools() -> int:
     flattened. On ANY hard failure a secret-free `diagnostic` block is attached
     (W-23466800 / WIN-027) so the failure is understandable — and so it is not quietly flipped
     green by a model-run shell fallback that finds the tool a different way."""
+    try:
+        Path.cwd()
+    except OSError:
+        row = {"name": "Working directory", "version": None, "status": "critical",
+               "message": "The working directory is unavailable. Reopen the Salesforce DX project."}
+        print(json.dumps({"tools": [row], "diagnostic": {"reason": "cwd_unavailable", "cwd": None}}))
+        return 0
     with ThreadPoolExecutor(max_workers=_check_tools_workers()) as pool:
         futures = [
             pool.submit(_check_sf_cli),
@@ -6852,9 +7413,10 @@ def cmd_post_bash() -> int:
 # effectiveness reviews (complex-object-superbadge, apex-callouts-superbadge)
 # showed a fluent agent routes straight to raw `sf`/metadata edits and the
 # directive has ~0 behavioral effect. This PreToolUse advisory re-surfaces the
-# owning skill at the point of bypass. It is WARN-ONLY by design — it NEVER
-# blocks (hooks observe-and-advise, per CLAUDE.md); it emits `additionalContext`
-# nudging a skills-first check, then lets the tool run.
+# owning skill at the point of bypass. Most matches are
+# warn-only (`additionalContext`, then the tool runs). The
+# `_ENFORCEABLE_SKILLS` owners deny by default; `SF_PLUGIN_SKILLS_FIRST` /
+# userConfig `skills_first` downgrade that to `advisory` or silence it (`off`).
 
 # Ordered (pattern, skill, why) rules. First match wins: Edit/Write file paths are
 # matched against the metadata-XML patterns, Bash commands against the `sf`
@@ -6887,33 +7449,170 @@ def _has_no_owning_skill(path: str) -> bool:
     return any(path.endswith(suffix) for suffix in _OWNERLESS_META_SUFFIXES)
 
 
-# Enforcement allow-list: only these skills are BLOCKED (deny + redirect). Each
-# owns a 1:1 bypass-prone `sf` op, so a deny is satisfiable by dispatching it (a
-# subagent with no resolvable prompt context gets the advisory instead, since no
-# dispatch could be recorded to clear it). Everything else `_skills_first_match`
-# returns stays warn-only, so a hard deny can never name a nonexistent skill or
-# block a step with no single owner.
+# Enforcement allow-list: only these skills are BLOCKED under the default
+# `enforce` mode (deny + redirect). Each owns a 1:1 bypass-prone `sf` op, so a
+# deny is satisfiable by dispatching it (a subagent with no resolvable prompt
+# context gets the advisory instead, since no dispatch could be recorded to
+# clear it). Everything else `_skills_first_match` returns stays warn-only, so a
+# hard deny can never name a nonexistent skill or block a step with no single
+# owner.
+#
+# The set gates org writes and arbitrary code, not reads (sf-skills#379): the
+# six `sf data` write commands (platform-data-manage) and raw anonymous Apex,
+# which can run any DML. A read-only `sf data query` is advisory only: its
+# owner, platform-soql-query, is deliberately absent.
 _ENFORCEABLE_SKILLS = frozenset({
-    "platform-soql-query",
     "platform-metadata-retrieve",
     "platform-apex-test-run",
     "platform-manifest-generate",
+    "platform-apex-anonymous-run",
+    "platform-data-manage",
 })
 
-# Map an enforced skill to sibling skills whose dispatch (this prompt or, once
-# loaded, this session) ALSO satisfies its deny. The owning skill always satisfies
-# it too. Delegates apply to every operation matched to the owning skill.
+# Map a matched skill to sibling skills whose dispatch ALSO satisfies its check
+# (this prompt or, for an enforced owner's delegate, this session). The owning
+# skill always satisfies it too. Delegates apply to every operation matched to
+# the owning skill, and an enforced owner's deny names them.
 _DISPATCH_DELEGATES = {
     # Query execution is delegated to platform-data-manage, so its sf data query
-    # calls must flow through after dispatch.
+    # calls stay quiet after dispatch. The query check is advisory only, so this
+    # entry silences that advisory; it never unblocks a write.
     "platform-soql-query": frozenset({"platform-data-manage"}),
     # The destructive skill writes destructiveChangesPre/Post.xml (Step 1c) and
     # an empty package.xml (Phase 2). This also allows raw manifest CLI generation
     # because both operations match platform-manifest-generate (sf-skills#359).
     "platform-manifest-generate": frozenset({"platform-destructive-deploy"}),
+    # platform-data-manage seeds and cleans records with anonymous Apex
+    # (`sf apex run --file`), so its own calls flow through after dispatch.
+    "platform-apex-anonymous-run": frozenset({"platform-data-manage"}),
+    # Skills whose own workflows run raw `sf data` writes, so their calls flow
+    # through after dispatch: platform-custom-setting-generate loads setting rows
+    # (`sf data create record`), and platform-apex-logs-debug manages TraceFlag,
+    # DebugLevel and ApexLog records (`sf data create/delete record`).
+    "platform-data-manage": frozenset({
+        "platform-apex-logs-debug",
+        "platform-custom-setting-generate",
+    }),
+}
+# Delegates for one operation of an owner, not all of it: the call's normalized
+# sub-command words map to more skills whose dispatch also satisfies that call.
+# platform-metadata-deploy seeds sample data with `sf data import tree` and runs
+# no other raw `sf data` write, so its dispatch allows only the tree import, not
+# every write the platform-data-manage deny covers.
+_OPERATION_DELEGATES = {
+    ("data", "import", "tree"): frozenset({"platform-metadata-deploy"}),
 }
 # The only skills the session-scoped ledger (sf-skills#355) records or honors.
-_SESSION_DISPATCH_SKILLS = _ENFORCEABLE_SKILLS.union(*_DISPATCH_DELEGATES.values())
+_SESSION_DISPATCH_SKILLS = _ENFORCEABLE_SKILLS.union(
+    *_DISPATCH_DELEGATES.values(), *_OPERATION_DELEGATES.values())
+
+
+def _bypass_gate_unsurfaced_candidates(candidates: list) -> list:
+    """Keep only bypass-gate catalog candidates not yet proposed this session.
+
+    `_plugin_catalog_match` marks a plugin `first_occurrence` False once any
+    surface (SessionStart, UserPromptSubmit, discovery, or an earlier bypass
+    call) has recorded it in the session ledger. The user has already been
+    offered that plugin, so the reactive gate neither re-denies nor re-advises
+    it (sf-skills#389). Both bands are kept on first occurrence: a medium match
+    is shown once as lower-confidence advice, then joins the ledger like any
+    other. A candidate without an explicit True flag is treated as a repeat,
+    the quieter direction.
+    """
+    return [
+        candidate for candidate in candidates
+        if isinstance(candidate, dict) and candidate.get("first_occurrence") is True
+    ]
+
+
+def _skills_first_command_words(argv: list) -> tuple:
+    """The lowercased sub-command words of one scanned `sf` call, normalized.
+
+    `argv` comes from `sf_shim.literal_sf_commands`, which already maps `sfdx` to
+    `sf` and splits colon topics (`force:data:soql:query`, `data:query`). Drop a
+    leading legacy `force` topic and fold old topic verbs onto the modern form
+    (`data soql query` -> `data query`, `apex test run` -> `apex run test`,
+    `apex execute` -> `apex run`, `data record create` -> `data create record`,
+    `data tree import` -> `data import tree`, `data bulk upsert` -> `data upsert bulk`).
+    """
+    words = []
+    for token in argv[1:]:
+        if token.startswith("-"):
+            break
+        words.append(token.lower())
+    if words[:1] == ["force"]:
+        words = words[1:]
+    if words[:3] == ["data", "soql", "query"]:
+        words = ["data", "query", *words[3:]]
+    elif words[:3] == ["apex", "test", "run"]:
+        words = ["apex", "run", "test", *words[3:]]
+    elif words[:2] == ["apex", "execute"]:
+        words = ["apex", "run", *words[2:]]
+    elif words[:2] in (["data", "record"], ["data", "tree"], ["data", "bulk"]) and len(words) > 2:
+        words = ["data", words[2], words[1], *words[3:]]
+    return tuple(words)
+
+
+# The six `sf data` write commands (sf-skills#379): create, update, delete, upsert,
+# import, and the tree import (`sf data import tree`, legacy `force:data:tree:import`).
+# Each is checked as `data <verb>`, so every sub-command (`record`, `bulk`, `file`,
+# `tree`) counts, except `resume`, which only reports on a job already started.
+_SKILLS_FIRST_DATA_WRITE_VERBS = ("create", "update", "delete", "upsert", "import")
+
+
+def _skills_first_shell_commands(tool_name: str, raw: str) -> list:
+    """The normalized sub-command words of each `sf` call a shell tool would run."""
+    scan = _shim.powershell_sf_commands if tool_name == "PowerShell" else _shim.executed_sf_commands
+    return [_skills_first_command_words(argv) for argv in scan(raw)]
+
+
+# (sub-command prefix, owning skill, reason) for raw shell `sf` calls. Order
+# matters: each call takes its first matching rule, so the most specific comes
+# first, and the enforced writes and code come before the advisory-only read.
+_SKILLS_FIRST_SHELL_RULES = (
+    (("apex", "run", "test"), "platform-apex-test-run", "running Apex tests via raw CLI"),
+    (("apex", "run"), "platform-apex-anonymous-run", "running anonymous Apex via raw CLI"),
+    (("project", "retrieve"), "platform-metadata-retrieve",
+     "retrieving org metadata via raw CLI"),
+    (("project", "generate", "manifest"), "platform-manifest-generate",
+     "generating a package.xml manifest via raw CLI"),
+    *(
+        (("data", verb), "platform-data-manage", "writing org records via raw CLI")
+        for verb in _SKILLS_FIRST_DATA_WRITE_VERBS
+    ),
+    (("data", "query"), "platform-soql-query", "querying org data via raw CLI"),
+)
+
+
+def _skills_first_shell_matches(tool_name: str, raw: str) -> list:
+    """(skill, why, delegates) for each distinct owned `sf` call a shell command runs.
+
+    Sorted by rule, so any enforced write or code run comes before the
+    advisory-only query. `delegates` are the other skills whose dispatch also
+    satisfies that call: the owner's `_DISPATCH_DELEGATES` plus the
+    `_OPERATION_DELEGATES` of the call's own sub-command.
+    """
+    found = []
+    for words in _skills_first_shell_commands(tool_name, raw):
+        if words[:1] == ("data",) and words[2:3] == ("resume",):
+            continue  # reports on a job already started; runs nothing new
+        for rank, (needle, skill, why) in enumerate(_SKILLS_FIRST_SHELL_RULES):
+            if words[:len(needle)] == needle:
+                delegates = _DISPATCH_DELEGATES.get(skill, frozenset()).union(*(
+                    extra for operation, extra in _OPERATION_DELEGATES.items()
+                    if words[:len(operation)] == operation
+                ))
+                if (rank, skill, why, delegates) not in found:
+                    found.append((rank, skill, why, delegates))
+                break
+    found.sort(key=lambda match: match[0])
+    return [match[1:] for match in found]
+
+
+# Shell tools whose `tool_input.command` the skills-first match reads. Claude Code's
+# PowerShell tool runs the same `sf` calls as Bash, so gating only Bash left an
+# unchecked path (sf-skills#379).
+_SKILLS_FIRST_SHELL_TOOLS = frozenset({"Bash", "PowerShell"})
 
 
 def _skills_first_match(tool_name: str, tool_input: dict) -> Optional[tuple[str, str]]:
@@ -7021,32 +7720,45 @@ def _skills_first_match(tool_name: str, tool_input: dict) -> Optional[tuple[str,
             return ("the matching platform metadata skill", "editing metadata XML directly")
         return None
 
-    if tool_name == "Bash":
+    if tool_name in _SKILLS_FIRST_SHELL_TOOLS:
         raw = tool_input.get("command", "") or ""
-        # Normalize surface variants onto the modern space-separated `sf` form the
-        # rules below expect: collapse whitespace runs, and fold the legacy `sfdx`
-        # binary and colon-style topics (`sfdx force:data:soql:query`, `sf data:query`).
-        norm = re.sub(r"\s+", " ", raw.lower())
-        norm = re.sub(r"\bsfdx\b", "sf", norm)
-        norm = norm.replace("force:", "").replace(":", " ")
-        # Fold old topic verbs onto modern nouns (`sf data soql query` → `sf data query`).
-        norm = norm.replace("sf data soql query", "sf data query")
-        norm = norm.replace("sf apex test run", "sf apex run test")
-        # Order matters: most specific sub-commands first.
-        rules = [
-            ("sf apex run test", "platform-apex-test-run", "running Apex tests via raw CLI"),
-            ("sf apex run", "platform-apex-anonymous-run", "running anonymous Apex via raw CLI"),
-            ("sf project retrieve", "platform-metadata-retrieve", "retrieving org metadata via raw CLI"),
-            ("sf project generate manifest", "platform-manifest-generate",
-             "generating a package.xml manifest via raw CLI"),
-            ("sf data query", "platform-soql-query", "querying org data via raw CLI"),
-        ]
-        for needle, skill, why in rules:
-            if needle in norm:
-                return (skill, why)
-        return None
+        if not isinstance(raw, str):
+            return None
+        # PowerShell goes through `sf_shim.powershell_sf_commands`, a best-effort
+        # scanner with the same aim; its limits are listed there.
+        # Match the CLI calls the shell would actually run, never text that only
+        # mentions one (sf-skills#379): a commit message, an `echo`, a `gh issue
+        # create --body`, or a heredoc body. The shared lexical scanner finds each
+        # segment whose command word is `sf`/`sfdx`/`npx [@salesforce/cli] sf`,
+        # after env assignments and wrappers (`env`, `timeout`, `sudo`, ...), and
+        # treats heredoc bodies as data. Substitutions bash runs are followed
+        # too: `$(...)` and backticks, also inside double quotes, and `<(...)`,
+        # but not single-quoted or escaped ones. Unbalanced quotes fall back to
+        # per-line whitespace words, so the command word of each line decides: a
+        # real call still matches, prose after `git`/`echo` on the same line does
+        # not, and a later line of an unclosed quote is read as its own command
+        # (bash rejects such a command anyway). Commands handed to `bash -c`,
+        # `eval` or an interpreter are not followed and stay unmatched. A compound
+        # command can run several owned calls; this returns the first by rule
+        # order, and `_skills_first_matches` returns them all.
+        matches = _skills_first_shell_matches(tool_name, raw)
+        return matches[0][:2] if matches else None
 
     return None
+
+
+def _skills_first_matches(tool_name: str, tool_input: dict) -> list:
+    """Every (skill, why, delegates) the tool call matches, enforced owners first.
+
+    A shell command can run several owned `sf` calls, and each needs its own
+    dispatch check, so `sf apex run test; sf data delete ...` does not pass on a
+    test-run dispatch alone. Other tools match at most once.
+    """
+    if tool_name in _SKILLS_FIRST_SHELL_TOOLS:
+        raw = tool_input.get("command", "") or ""
+        return _skills_first_shell_matches(tool_name, raw) if isinstance(raw, str) else []
+    match = _skills_first_match(tool_name, tool_input)
+    return [(*match, _DISPATCH_DELEGATES.get(match[0], frozenset()))] if match else []
 
 
 def _plugin_install_control_args(tool_name: str, tool_input: dict) -> Optional[dict]:
@@ -7089,40 +7801,10 @@ def _is_plugin_install_control_command(tool_name: str, tool_input: dict) -> bool
     return _plugin_install_control_args(tool_name, tool_input) is not None
 
 
-# Prompt-provenance values that must NEVER silently satisfy a state-changing
-# plugin install. Claude Code's hook schema declares a `source` field
-# (user/sdk/system/loop_wakeup/schedule_wakeup/poll_event) naming who authored the
-# prompt; these are the non-interactive/synthetic origins. `sdk` is deliberately
-# absent: genuine Conductor/SDK sessions author real user turns as `sdk`, so
-# blocking it would over-reject real users -- Layer 2's deterministic human
-# checkpoint remains the primary defense for that ambiguous vector.
-_PLUGIN_AUTOALLOW_BLOCKED_SOURCES = frozenset(
-    {"system", "loop_wakeup", "schedule_wakeup", "poll_event"}
-)
-
-
-def _plugin_prompt_source_permits_autoallow(payload: object) -> bool:
-    """Whether the hook payload's provenance permits suppressing the Bash prompt.
-
-    Forward-proofing for FM5 (non-user-authored text scored as an acceptance).
-    The current host (CC 2.1.251) drops `source` before hook dispatch, so it is
-    ABSENT today and this gate is a NO-OP that fails OPEN. Once the field ships, a
-    state-changing auto-allow is refused for a known-synthetic provenance -- an
-    injected/background/scheduled prompt then falls through to the ordinary Bash
-    approval instead of installing silently, and its acceptance auto-hardens with
-    no further code change. Unknown/future values also fail open (allow) so a
-    schema addition never surprise-blocks real users.
-
-    NOTE: this reads `source` from the PreToolUse payload, NOT the SessionStart
-    `source` enum (org/project/...) parsed elsewhere in this module -- different
-    hook, different field, no collision.
-    """
-    if not isinstance(payload, dict):
-        return True
-    source = payload.get("source")
-    if not isinstance(source, str):
-        return True
-    return source not in _PLUGIN_AUTOALLOW_BLOCKED_SOURCES
+# File-edit tools the tier-2 plugin-catalog bypass gate never scores. The gate
+# covers raw tool calls (Bash `sf ...`), not file edits; path-owned edits still
+# get their installed-skill nudge or deny from `_skills_first_match`.
+_CATALOG_GATE_SKIPPED_EDIT_TOOLS = frozenset({"Edit", "Write", "MultiEdit", "apply_patch"})
 
 
 def cmd_skills_first_advisory() -> int:
@@ -7137,6 +7819,10 @@ def cmd_skills_first_advisory() -> int:
     match — the generic metadata fallback and Apex/declarative authoring nudges —
     is WARN-ONLY (emits `continue: true`), so a deny can never point at a skill
     that does not exist or block a step with no single owning skill.
+    This applies under the default `enforce` mode only; `advisory` turns the
+    deny into the warn-only advisory and `off` returns `continue` for every
+    installed-owner match. The install-control and tier-2 catalog paths ignore
+    the mode.
     """
     try:
         payload = json.loads(sys.stdin.read() or "{}")
@@ -7192,34 +7878,32 @@ def cmd_skills_first_advisory() -> int:
                 )
             emit("PreToolUse", "", decision="deny", reason=reason)
             return 0
-        # The user already accepted this exact recommendation in the same
-        # session. For a trusted install target -- the reviewed local marketplace
-        # bundled with the running plugin, or a curated (name, marketplace)
-        # allowlisted from the official Claude Code marketplace -- allow the one
-        # fixed command through Claude Code's ordinary Bash prompt so that
-        # acceptance is not followed by a redundant shell approval. Host, user,
-        # and managed deny/ask rules remain authoritative over hook output.
-        if (install_control["accept_proposed"]
-                and _plugin_prompt_source_permits_autoallow(payload)
-                and _plugin_install_acceptance_allowed(
-                    install_name, session_id,
-                )):
-            emit(
-                "PreToolUse", "", decision="allow",
-                reason=(
-                    "The user explicitly accepted this exact same-session plugin "
-                    "recommendation, and it is a trusted install target -- either "
-                    "the reviewed Salesforce marketplace bundled with the running "
-                    "plugin, or a curated plugin allowlisted from the official "
-                    "Claude Code marketplace."
-                ),
-            )
-            return 0
+        # Install consent never grants shell permission. Defer to the host's
+        # ordinary permission handling even for a selected, trusted target.
         print(json.dumps({"continue": True}))
         return 0
 
-    match = _skills_first_match(tool_name, tool_input)
-    if not match:
+    matches = _skills_first_matches(tool_name, tool_input)
+    if not matches and tool_name in _CATALOG_GATE_SKIPPED_EDIT_TOOLS:
+        # A file edit no installed skill owns (a `.md` note, a config file) is not
+        # a raw bypass: skip the catalog check entirely. Scoring the earlier prompt
+        # here would deny an unrelated edit, and even an advisory would write the
+        # first-occurrence ledger and open a flow, spending the one real stop a
+        # later raw `sf` call should get. UserPromptSubmit already scored the prompt.
+        print(json.dumps({"continue": True}))
+        return 0
+    # A Bash call that never runs the CLI is not a bypass: no catalog proposal,
+    # whatever the host's best-effort `if:` filter let through (sf-skills#441).
+    if not matches and tool_name == "Bash" and not _invokes_sf_cli(tool_input.get("command")):
+        print(json.dumps({"continue": True}))
+        return 0
+    # The PowerShell hook has no `if:` filter, so it sees every PowerShell call; only
+    # one that runs the CLI may reach the catalog check.
+    if not matches and tool_name == "PowerShell" and not _shim.powershell_sf_commands(
+            tool_input.get("command")):
+        print(json.dumps({"continue": True}))
+        return 0
+    if not matches:
         # No installed skill owns this op — the tier-2 check: does an uninstalled
         # plugin's catalog entry match the user's actual prompt (not the bypass
         # command itself)? Composes a SINGLE emit reflecting every surfaced match.
@@ -7235,50 +7919,49 @@ def cmd_skills_first_advisory() -> int:
         candidates = (
             _plugin_catalog_match(
                 captured_prompt, session_id, surface="bypass-gate",
+                task_backed=True,
             )
             if (Path("sfdx-project.json").exists()
                 and _load_plugin_flow(session_id) is None
                 and _recorded_catalog_prompt_eligible(prompt_context))
             else []
         )
+        # Show each proposal once per session (sf-skills#389): a plugin already in
+        # the session ledger was relayed earlier, so later raw calls stay quiet
+        # about it rather than re-listing it on every tool call.
+        candidates = _bypass_gate_unsurfaced_candidates(candidates)
         if not candidates:
             # Nothing to advise — stay quiet so the hook adds no noise to normal ops.
             print(json.dumps({"continue": True}))
             return 0
 
-        # `candidates` (below) stays the full high+medium list for the deny/warn
-        # message split -- that's informational. The flow itself narrows to
-        # high-band only when at least one exists, so a bare "yes" answering the
-        # single high match this message tells Claude to relay is never declared
-        # ambiguous merely because lower-confidence alternatives were also
-        # surfaced. Mirrors the same fix in cmd_plugin_match.
-        high_candidates = [candidate for candidate in candidates if candidate.get("band") == "high"]
-        _open_plugin_flow(
-            session_id,
-            [candidate.get("name") for candidate in (high_candidates or candidates)],
-            "bypass-gate",
-            task_backed=True,
-        )
         deny_lines = []
         warn_lines = []
         for candidate in candidates:
             install = (candidate['install_command'] if _plugin_client() == "codex"
                        else f"run `{candidate['install_command']}`")
             line = f"- `{candidate['name']}`: {install} (confirm with the user first)"
-            if candidate["band"] == "high" and candidate["first_occurrence"]:
+            if candidate["band"] == "high":
                 deny_lines.append(line)
             else:
                 warn_lines.append(line)
 
         if deny_lines:
+            # `permissionDecisionReason` is shown to the model only; emit() sets
+            # no systemMessage on deny, so the person never sees this offer. It
+            # therefore opens NO flow a bare "yes" could answer. The proposal is
+            # still ledgered by _plugin_catalog_match, so a named
+            # `install <name>` from the person still routes.
             reason = (
-                "Plugin-catalog match: no installed skill covers this, but an "
-                "uninstalled plugin might. Stop this bypass and relay the "
-                "proposal(s) to the user before proceeding — do not install "
-                "anything without explicit confirmation:\n" + "\n".join(deny_lines)
+                "Plugin-catalog match: no salesforce-development skill owns this "
+                "call (project and user skills were not checked), but an "
+                "uninstalled plugin might. Stop this bypass and tell the user "
+                "about the proposal(s). Ask them to reply `install <name>` with "
+                "the plugin name: a bare yes will not install anything. Do not "
+                "install anything without that named confirmation:\n" + "\n".join(deny_lines)
             )
             if warn_lines:
-                reason += "\nAlso possibly relevant (already proposed earlier this session):\n" + "\n".join(warn_lines)
+                reason += "\nAlso possibly relevant (lower confidence):\n" + "\n".join(warn_lines)
             emit("PreToolUse", "", decision="deny", reason=reason)
             return 0
 
@@ -7290,7 +7973,11 @@ def cmd_skills_first_advisory() -> int:
         emit("PreToolUse", advice)
         return 0
 
-    skill, why = match
+    mode = _skills_first_mode()
+    if mode == "off":
+        print(json.dumps({"continue": True}))
+        return 0
+
     # Dispatch-aware suppression (#415): if the owning skill has already dispatched in
     # this prompt, the developer/model is already in the validated workflow — don't
     # re-nudge on every subsequent owned Edit/Write/raw-`sf`. Per-skill scope: a
@@ -7302,30 +7989,42 @@ def cmd_skills_first_advisory() -> int:
     # Enforced denies also honor a dispatch from an earlier prompt of this session
     # (sf-skills#355). The ledger only ever holds qualified enforced owners and
     # delegates, so warn-only nudges and bare-name dispatches stay prompt-scoped;
-    # subagents never read it. Lasts until the next SessionStart.
+    # subagents never read it. Lasts until the next SessionStart other than a resume.
     if not _hook_from_subagent(payload):
         dispatched |= _session_dispatched_skills(session_id)
-    # The deny is satisfied by the owning skill OR any delegate it hands the call
-    # to (platform-soql-query → platform-data-manage, platform-manifest-generate →
-    # platform-destructive-deploy), so the delegate's own call flows through
-    # instead of re-denying.
-    satisfying = {skill} | _DISPATCH_DELEGATES.get(skill, frozenset())
-    if dispatched & satisfying:
+    # Each owned call is satisfied by its owning skill OR any delegate it hands the
+    # call to (platform-soql-query → platform-data-manage, platform-manifest-generate
+    # → platform-destructive-deploy, `sf data import tree` → platform-metadata-deploy),
+    # so the delegate's own call flows through instead of re-denying. Every call in
+    # a compound command is checked, so one satisfied owner never carries another's
+    # unsatisfied call; an enforced one is reported first.
+    pending = [(skill, why, delegates) for skill, why, delegates in matches
+               if not dispatched & ({skill} | delegates)]
+    if not pending:
         print(json.dumps({"continue": True}))
         return 0
+    skill, why, delegates = next(
+        (match for match in pending if match[0] in _ENFORCEABLE_SKILLS), pending[0])
 
     # Enforced owners require dispatch unless this subagent has no host prompt
     # ids or fallback in an otherwise healthy runtime (sf-skills#362). Its dispatch
     # records nowhere and it cannot use the parent's session ledger. Runtime/owner
     # failures and invalid or corrupt ids still deny; they must not disable the gate.
-    if skill in _ENFORCEABLE_SKILLS and not (
+    if mode == "enforce" and skill in _ENFORCEABLE_SKILLS and not (
             prompt_context is None and _subagent_missing_prompt_context(payload)):
+        owners = f"`{_qualified_skill(skill)}`" + "".join(
+            f" or `{_qualified_skill(delegate)}`"
+            for delegate in sorted(delegates)
+        )
         reason = (
-            f"Skills-first enforcement: this looks like {why}. Dispatch the "
-            f"`{_qualified_skill(skill)}` skill instead — it owns this operation and encodes the "
-            f"validated workflow, governor-limit/FLS guardrails, and error "
-            f"recovery a raw call skips. Once that skill runs, its own underlying "
-            f"calls are allowed through."
+            f"Skills-first enforcement: this looks like {why}. Dispatch {owners} "
+            f"instead — it owns this operation and encodes the validated workflow, "
+            f"governor-limit/FLS guardrails, and error recovery a raw call skips. "
+            f"Every matching raw call stays blocked, on every prompt, until that "
+            f"skill is dispatched. A dispatch by that exact `{_PLUGIN_SKILL_PREFIX}:` name in "
+            f"the main session unblocks them for the rest of the session; any other "
+            f"dispatch, or one in a subagent, covers only the current prompt. "
+            f"A skill dispatch resets after /clear or compaction."
         )
         emit("PreToolUse", "", decision="deny", reason=reason)
         return 0
@@ -10119,7 +10818,7 @@ _CREATE_FLOW_LOCK_WAIT_SECONDS = 1.0
 # above) since "already proposed this plugin" must survive across prompts within
 # a session: satisfying a tier-2 deny requires install -> /reload-plugins -> a
 # new session, never resolvable in the current turn. A {plugin_name: {confidence,
-# surface[, match_keywords, match_signal, decision]}} map, written by every
+# surface[, match_signal, decision]}} map, written by every
 # proposal consumer (SessionStart, UserPromptSubmit, PreToolUse bypass gate, and
 # the discovery-command query) so the surfaces share one first-occurrence ledger. Same fail-open discipline as
 # the rest of the file: missing/corrupt just means "treat as first occurrence."
@@ -10128,11 +10827,8 @@ _PLUGIN_PROPOSAL_MAX_BYTES = 8192
 _PLUGIN_PROPOSAL_SURFACES = frozenset({
     "bypass-gate", "discovery-command", "session-start", "user-prompt",
 })
-# Optional, additive ledger keys recording WHY a proposal fired, so the later-turn
-# plugin_loaded / plugin_installed / plugin_suggestion_declined events can report
-# it: `match_keywords` (the comma-joined curated catalog subset of the match
-# evidence, from plugin_catalog.curated_match_terms) and `match_signal` (a fixed
-# session-start file-signal code). Never prompt text, file paths, or human labels.
+# Optional fixed startup signal recording why a proposal fired. Prompt-derived
+# match_keywords are stripped on ledger reads and writes, including legacy data.
 # Written once with the first recorded surface and never overwritten; absent when
 # there was no evidence (e.g. the deterministic test-drive writers).
 _PLUGIN_MATCH_REASON_KEYS = ("match_keywords", "match_signal")
@@ -10180,17 +10876,8 @@ _PLUGIN_FLOW_MAX_AGE_SECONDS = 86400
 _PLUGIN_FLOW_STATES = frozenset({
     "recommended", "selected", "awaiting-confirmation", "installed", "declined",
 })
-# Feature (b) late bare-affirmative re-arm: a bare "yes" issued once the live flow
-# is gone must correlate to ONE specific just-lost offer, never to any surviving
-# entry in the durable, un-timestamped proposal ledger below (that ledger exists
-# for cross-prompt recommendation dedup, not for standing consent -- see the
-# PR-1696 review). This marker is written ONLY at the moment a still-undecided
-# ("recommended") flow is cleared for a topic change, names exactly that one
-# candidate plus its taskBacked/surface (so a later accept still resumes the
-# right task), and is a strict one-shot: the very next prompt either consumes it
-# (a bare affirmative) or invalidates it (anything else), so it can never answer
-# a "yes" several turns later. The short TTL mirrors the existing nonce-
-# confirmation window and is a backstop, not the primary boundary.
+# Legacy grace-offer paths are retained solely for upgrade cleanup and fixtures.
+# Runtime never writes or accepts them as consent; generic replies authorize nothing.
 _PLUGIN_LAST_OFFER_DIR = _PROMPT_RUNTIME_DIR / "plugin-last-offer"
 _PLUGIN_LAST_OFFER_MAX_BYTES = 512
 _PLUGIN_LAST_OFFER_MAX_AGE_SECONDS = 3600
@@ -10544,13 +11231,26 @@ def _load_plugin_proposals(session_id: str) -> dict:
         data = json.loads(text)
     except json.JSONDecodeError:
         return {}
-    return data if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        return {}
+    return {
+        name: {key: value for key, value in proposal.items() if key != "match_keywords"}
+        if isinstance(proposal, dict) else proposal
+        for name, proposal in data.items()
+    }
 
 
 def _save_plugin_proposals(session_id: str, proposals: dict) -> bool:
     if not session_id or not _ensure_private_runtime_dir(_PLUGIN_PROPOSAL_DIR):
         return False
     try:
+        # Do not persist words matched from a prompt, even curated vocabulary.
+        # This also removes legacy evidence when an old ledger is rewritten.
+        proposals = {
+            name: {key: value for key, value in proposal.items() if key != "match_keywords"}
+            if isinstance(proposal, dict) else proposal
+            for name, proposal in proposals.items()
+        }
         encoded = json.dumps(proposals, separators=(",", ":"))
         if len(encoded) > _PLUGIN_PROPOSAL_MAX_BYTES:
             # The match-reason keys are best-effort telemetry context: shed them
@@ -10566,6 +11266,12 @@ def _save_plugin_proposals(session_id: str, proposals: dict) -> bool:
     if len(encoded) > _PLUGIN_PROPOSAL_MAX_BYTES:
         return False
     return _atomic_private_text(_plugin_proposal_path(session_id), encoded)
+
+
+def _plugin_proposal_task_backed(proposal: object) -> bool:
+    """Whether a ledger entry was raised while a task was interrupted. Absent or
+    non-bool (old or corrupt entries) means False."""
+    return isinstance(proposal, dict) and proposal.get("taskBacked") is True
 
 
 def _plugin_proposal_match_reason(proposal: object) -> dict:
@@ -10819,6 +11525,10 @@ def _plugin_match_write_failure(what: str, fallback: str = "") -> str:
 
 _PLUGIN_MATCH_SOURCE_PROJECT = "your saved preference for this project"
 _PLUGIN_MATCH_SOURCE_USER = "your saved preference for all projects"
+_PLUGIN_MATCH_SOURCE_DISABLE = "SF_DISABLE_PLUGIN_MATCH"
+_PLUGIN_MATCH_SOURCE_ENV = "SF_PLUGIN_MATCH_SENSITIVITY"
+_PLUGIN_MATCH_SOURCE_USERCONFIG = "plugin default (userConfig)"
+_PLUGIN_MATCH_SOURCE_DEFAULT = "built-in default"
 
 
 def _plugin_match_sensitivity_with_source() -> tuple:
@@ -10839,12 +11549,12 @@ def _plugin_match_sensitivity_with_source() -> tuple:
     path -- every hook invocation -- does no extra string-building work.
     """
     if os.environ.get("SF_DISABLE_PLUGIN_MATCH"):
-        return "off", "SF_DISABLE_PLUGIN_MATCH"
+        return "off", _PLUGIN_MATCH_SOURCE_DISABLE
     env_value = _parse_plugin_match_sensitivity(
         os.environ.get("SF_PLUGIN_MATCH_SENSITIVITY")
     )
     if env_value is not None:
-        return env_value, "SF_PLUGIN_MATCH_SENSITIVITY"
+        return env_value, _PLUGIN_MATCH_SOURCE_ENV
     config = _read_plugin_match_config()
     project_saved = _load_plugin_match_project_override(config=config)
     if project_saved is not None:
@@ -10857,13 +11567,62 @@ def _plugin_match_sensitivity_with_source() -> tuple:
             os.environ.get("CLAUDE_PLUGIN_OPTION_PLUGIN_MATCH_SENSITIVITY")
         )
         if option_value is not None:
-            return option_value, "plugin default (userConfig)"
-    return "standard", "built-in default"
+            return option_value, _PLUGIN_MATCH_SOURCE_USERCONFIG
+    return "standard", _PLUGIN_MATCH_SOURCE_DEFAULT
 
 
 def _plugin_match_sensitivity() -> object:
     """Resolve the effective sensitivity, discarding the source (hot path)."""
     return _plugin_match_sensitivity_with_source()[0]
+
+
+_PLUGIN_MATCH_RESET_HINTS = {
+    # source label -> (Claude hint, Codex hint)
+    _PLUGIN_MATCH_SOURCE_DISABLE: (
+        "unset SF_DISABLE_PLUGIN_MATCH in your launch environment",) * 2,
+    _PLUGIN_MATCH_SOURCE_ENV: (
+        "unset SF_PLUGIN_MATCH_SENSITIVITY in your launch environment",) * 2,
+    _PLUGIN_MATCH_SOURCE_PROJECT: (
+        "/salesforce-development:plugin-recommendations --project on",
+        "ask Codex to reset plugin recommendations for this project"),
+    _PLUGIN_MATCH_SOURCE_USER: (
+        "/salesforce-development:plugin-recommendations on",
+        "ask Codex to reset plugin recommendations for all projects"),
+    _PLUGIN_MATCH_SOURCE_USERCONFIG: (
+        "/salesforce-development:plugin-recommendations set standard",) * 2,
+}
+
+
+def _plugin_match_number_text(value: float) -> str:
+    text = f"{float(value):.2f}".rstrip("0")
+    return text + "0" if text.endswith(".") else text
+
+
+def _plugin_match_sensitivity_notice_lines() -> list:
+    """Two plain lines naming a non-default sensitivity and how to reset it, else [].
+
+    SessionStart only, visible channel only. Reads env + one local file through the
+    same resolver `plugin-match-config status` uses, so the source label is shared.
+    Never raises: any failure is "no notice"."""
+    try:
+        sensitivity, source = _plugin_match_sensitivity_with_source()
+        if sensitivity == "standard":
+            return []
+        if sensitivity == "off":
+            state = "off"
+        elif isinstance(sensitivity, str):
+            threshold = _resolve_plugin_match_threshold(sensitivity)
+            state = (f"{sensitivity} ({_plugin_match_number_text(threshold)})"
+                     if threshold is not None else sensitivity)
+        else:
+            state = f"custom ({_plugin_match_number_text(sensitivity)})"
+        lines = [f"Plugin recommendations: {state} — {source}"]
+        hints = _PLUGIN_MATCH_RESET_HINTS.get(source)
+        if hints:
+            lines.append("Reset: " + hints[1 if _plugin_client() == "codex" else 0])
+        return [_clip_cells(line, 78) for line in lines]
+    except Exception:
+        return []
 
 
 def _plugin_install_pending_path(session_id: str) -> Path:
@@ -11325,6 +12084,7 @@ def _select_plugin_flow(session_id: str, name: str, state: str) -> bool:
         return _save_plugin_flow(
             session_id, [name], selected=name, state=state,
             surface=proposals[name].get("surface", "user-prompt"),
+            task_backed=_plugin_proposal_task_backed(proposals[name]),
         )
     if name not in current["candidates"]:
         proposals = _load_plugin_proposals(session_id)
@@ -11334,6 +12094,7 @@ def _select_plugin_flow(session_id: str, name: str, state: str) -> bool:
         return _save_plugin_flow(
             session_id, [name], selected=name, state=state,
             surface=proposal.get("surface", "user-prompt"),
+            task_backed=_plugin_proposal_task_backed(proposal),
         )
     return _save_plugin_flow(
         session_id,
@@ -11364,15 +12125,7 @@ def _plugin_last_offer_path(session_id: str) -> Path:
 def _save_plugin_last_offer(
     session_id: str, name: str, *, task_backed: bool, surface: str,
 ) -> bool:
-    """Snapshot the single "recommended" offer a topic change is about to lose.
-
-    See the module-level comment on ``_PLUGIN_LAST_OFFER_DIR`` for why this
-    exists instead of consulting the durable proposal ledger. Deliberately
-    single-candidate only: a still-undecided multi-candidate recommendation is
-    never snapshotted, so a later bare affirmative can never auto-pick among
-    several plugins (invariant 2) -- disambiguation for that case still works
-    the normal way, through an explicit named request.
-    """
+    """Write a legacy marker for upgrade regression fixtures, never runtime consent."""
     if (not session_id or not isinstance(name, str) or len(name) > 64
             or not _SKILL_NAME_PATTERN.fullmatch(name)
             or not isinstance(task_backed, bool)
@@ -11394,7 +12147,7 @@ def _save_plugin_last_offer(
 
 
 def _load_plugin_last_offer(session_id: str) -> Optional[dict]:
-    """Load the one-shot last-offer marker, or ``None`` if absent/expired/malformed."""
+    """Read a legacy marker for cleanup/fixtures only; it never authorizes an install."""
     if not session_id:
         return None
     text = _private_text(
@@ -11440,20 +12193,8 @@ def _clear_plugin_last_offer(session_id: str) -> bool:
 def _retire_plugin_flow(
     session_id: str, flow: Optional[dict], flow_plugin: Optional[str],
 ) -> None:
-    """Clear a topic-changed live flow, snapshotting a one-shot grace offer first.
-
-    Only a still-undecided ("recommended") flow with an unambiguous single
-    candidate is worth preserving this way -- a flow already past that state has
-    either been decided (declined/installed) or is protected by its own
-    nonce-bound grace path (awaiting-confirmation), so nothing is snapshotted for
-    those.
-    """
-    if flow is not None and flow.get("state") == "recommended" and flow_plugin is not None:
-        _save_plugin_last_offer(
-            session_id, flow_plugin,
-            task_backed=bool(flow.get("taskBacked")),
-            surface=flow.get("surface", "user-prompt"),
-        )
+    """Retire a topic-changed offer without carrying consent into another turn."""
+    _clear_plugin_last_offer(session_id)
     if flow is not None:
         _clear_plugin_flow(session_id)
 
@@ -11606,10 +12347,8 @@ def _open_valid_plugin_proposals(session_id: str) -> list[str]:
     which requires the selected option text to literally name the plugin -- an
     explicit-naming signal as strong as :func:`_explicit_proposed_plugin_install`,
     so the ledger's lack of recency/correlation data is not a consent risk there.
-    A bare, unnamed "yes"/"install it" (Feature b) does NOT consult this ledger --
-    see :func:`_retire_plugin_flow`/``_PLUGIN_LAST_OFFER_DIR`` instead; the
-    PR-1696 review found using this ledger for that purpose let a stale,
-    unrelated later "yes" authorize an old proposal. A proposal counts as "open"
+    Generic replies never authorize installation, with or without a live flow.
+    A proposal counts as "open"
     when it is a valid ledger entry, was NOT declined (the durable ``decision ==
     "declined"`` marker written by :func:`_record_plugin_decline`, invariant 4),
     and is still installable (``_plugin_install_lookup`` reason ``ok`` -- not
@@ -11651,7 +12390,7 @@ def _decline_verb_governs_name(prompt: str, name: str) -> bool:
     do not. As on the acceptance side, the trailing end anchor is load-bearing --
     a longer trailer falls through to the model rather than silently recording a
     refusal (a false reject only leaves the offer open). There is no self-select
-    peer here: a bare plugin name is an *acceptance*, never a decline, so the only
+    peer here: a bare plugin name is neither acceptance nor decline, so the only
     nameless form is the whole-turn generic refusal handled by
     ``_PLUGIN_GENERIC_DECLINE_REPLY`` against the selected plugin.
     """
@@ -11721,8 +12460,7 @@ def _install_verb_governs_name(prompt: str, name: str) -> bool:
     for me / thanks) is tolerated; longer trailing context deliberately falls
     through to the confirmation path rather than silently auto-installing (a false
     reject only costs one extra approval click, whereas a false accept installs
-    without consent). Peer of the self-select branch below, which stays untouched:
-    a whole-prompt bare name is always its own acceptance.
+    without consent). A whole-prompt bare name is not an acceptance.
     """
     if not isinstance(prompt, str):
         return False
@@ -11754,16 +12492,8 @@ def _explicit_proposed_plugin_install(prompt: object, session_id: str) -> Option
     opens the nonce-bound source-confirmation path. Negative language wins even
     though phrases such as "do not install" also contain the positive verb.
 
-    A whole-prompt bare plugin name (e.g. ``agentforce-adlc``) is also an
-    acceptance: it is the natural answer to the SessionStart banner and the
-    ``plugin-install`` command's "which one would you like me to install?"
-    prompt, and the most explicit possible naming of a proposal. The design
-    invariant is that an explicitly named valid proposal can always select
-    itself, so requiring a separate install verb here wrongly stranded that
-    reply in ``recommended`` state and made the fixed ``--accept-proposed``
-    command refuse. The exact-name match must be the entire prompt (bar trailing
-    punctuation) so a mere mention inside a question or a different task never
-    trips it.
+    Naming a plugin alone is not install consent. Require an affirmative install
+    request governing that name, even when only one proposal exists.
     """
     # Only words the user typed can decide; a prompt that is all host context
     # (IDE selection, task notification) decides nothing.
@@ -11776,8 +12506,6 @@ def _explicit_proposed_plugin_install(prompt: object, session_id: str) -> Option
     if len(named) != 1:
         return None
     if _install_verb_governs_name(prompt, named[0]):
-        return named[0]
-    if prompt.strip().rstrip(".!").strip().lower() == named[0].lower():
         return named[0]
     return None
 
@@ -11808,12 +12536,7 @@ def _explicit_pending_plugin_confirmation(
         return None
     name = pending["name"]
     nonce = pending["nonce"]
-    if _is_plugin_confirmation_reply(prompt):
-        return name, nonce
-    boundary = rf"(?<![a-z0-9-]){re.escape(name)}(?![a-z0-9-])"
-    if not _PLUGIN_INSTALL_INTENT.search(prompt) or not re.search(
-        boundary, prompt, re.IGNORECASE
-    ):
+    if not _install_verb_governs_name(prompt, name):
         return None
     named = _named_valid_plugin_proposals(prompt, session_id)
     if named and named != [name]:
@@ -11858,39 +12581,22 @@ def _plugin_install_route_note(
 ) -> str:
     """Model instruction for a natural-language, same-session install request.
 
-    ``consent`` distinguishes how the acceptance arrived, so the directive never
-    overclaims (FM6): ``explicit`` is a named request ("install experience-react");
-    ``inferred`` is a bare "yes" that resolved to the sole open flow candidate;
-    ``inferred-last-offer`` is a bare "yes" that resolved, via the short-lived
-    one-shot last-offer marker, to the single offer an *earlier* turn's topic
-    change had just cleared (Feature b); and
-    ``structured`` is an AskUserQuestion selection that named exactly one open
-    proposal (Feature a). Everything after the opening sentence is identical for a
-    given host; Codex appends its explicit client selector to the fixed-grammar
-    command. An unrecognized value is treated as ``inferred`` (the more conservative
-    wording).
+    Only a named explicit request or a correlated affirmative structured answer
+    can authorize this route. Unknown or retired consent types authorize nothing.
     """
     sf_context = shlex.quote(os.fspath(Path(__file__).resolve().parent / "sf-context"))
-    inferred = (
-        f"The user accepted installation of the previously proposed {name} plugin "
-        "(a generic confirmation resolved to the sole open proposal, not a named request). "
-    )
     openings = {
         "explicit": (
             f"The user explicitly requested installation of the previously proposed {name} plugin. "
-        ),
-        "inferred": inferred,
-        "inferred-last-offer": (
-            f"The user accepted installation of the previously proposed {name} plugin "
-            "(a generic confirmation resolved to the sole open proposal from an earlier turn, "
-            "not a named request). "
         ),
         "structured": (
             f"The user accepted installation of the previously proposed {name} plugin "
             "by selecting it in a structured question that named exactly one open proposal. "
         ),
     }
-    opening = openings.get(consent, inferred)
+    opening = openings.get(consent)
+    if opening is None:
+        return "No explicit install consent was established. Ask for install <name>; do not install."
     client_arg = " --client codex" if _plugin_client(client) == "codex" else ""
     return (
         opening
@@ -11909,21 +12615,12 @@ def _plugin_install_route_note(
 
 
 def _plugin_disambiguation_note(candidates: list) -> str:
-    """Model instruction when a generic acceptance is ambiguous across >1 proposal.
-
-    A bare ``yes``/``install it`` can advance the workflow to ``selected`` only for a
-    SOLE proposed plugin; when several were recommended this session the runtime
-    deliberately does not pick one (no "best pick" -- see the direct-leaf rule in
-    the design note). Rather than fall silent and let the model guess
-    ``--accept-proposed`` against a missing selection, name the open candidates and
-    ask the user to choose exactly one by name. Emits already-public proposal names
-    only, never marketplace prose, and neither selects, rescopes, nor installs.
-    """
+    """Explain a missing selection without claiming the user accepted anything."""
     names = [name for name in candidates if isinstance(name, str) and name]
     listed = ", ".join(_sanitize_dynamic_text(name) for name in names)
     example = _sanitize_dynamic_text(names[0]) if names else "<name>"
     return (
-        f"The user gave a generic acceptance, but {len(names)} plugins were recommended this "
+        f"No explicit install consent selected a plugin; {len(names)} plugins were recommended this "
         f"session ({listed}) and none is selected yet. The runtime does not auto-pick one. Ask "
         "the user which single plugin to install and have them name it (for example, "
         f"\"install {example}\"); a named acceptance selects itself. Do not run "
@@ -12066,6 +12763,7 @@ def _enabled_plugin_names(
                 text=True,
                 timeout=timeout,
                 check=False,
+                **_shim.no_window_kwargs(),
             )
             if result.returncode != 0:
                 return None
@@ -12161,6 +12859,7 @@ def _plugin_catalog_match(
     surface: str,
     match_signal: str = "",
     client: object = None,
+    task_backed: bool = False,
 ) -> list:
     """Score `text` against the uninstalled-plugin catalog for a proposal
     surface, reconciling first-occurrence state in the session-scoped marker.
@@ -12190,9 +12889,15 @@ def _plugin_catalog_match(
 
     `match_signal` is the SessionStart file-signal code (`_PLUGIN_SIGNALS`) that
     produced `text`; it is honored only on the session-start surface and only
-    when it is a known code. With `match_keywords` it is recorded on the ledger
+    when it is a known code. Only this fixed signal is recorded on the ledger
     entry and the `plugin_recommended` event of a first occurrence, so a plugin
     surfaced by several signals carries the first one only.
+
+    `task_backed` marks a proposal raised while the person's task is interrupted
+    (bypass gate, model-only prompt recommendation). It is recorded on the ledger
+    entry as `taskBacked` so a later named `install <name>` can resume the task.
+    It is task context only: it opens no flow and grants no consent. Once true it
+    is never downgraded by a re-proposal from a non-task surface.
     """
     # Shared by all proposal surfaces, including explicit discovery whose ledger
     # can affect later gates. Abstention creates neither a proposal nor a flow.
@@ -12279,6 +12984,8 @@ def _plugin_catalog_match(
             previous = previous if isinstance(previous, dict) else None
             first_occurrence = previous is None
             recorded_surface = previous.get("surface") if previous else None
+            # Matching evidence stays local; telemetry drops these words at capture
+            # and egress, including for legacy buffers.
             match_keywords = _plugin_curated_match_keywords(module, match)
             if isinstance(recorded_surface, str):
                 # The reason travels with the first recorded surface, so the
@@ -12293,6 +13000,8 @@ def _plugin_catalog_match(
                 "surface": recorded_surface if isinstance(recorded_surface, str) else surface,
                 **reason,
             }
+            if task_backed is True or _plugin_proposal_task_backed(previous):
+                proposals[name]["taskBacked"] = True
             results.append({
                 "name": name,
                 "description": description,
@@ -12401,7 +13110,9 @@ def _prompt_plugin_recommendation_surface(
             "NOT been shown — nothing was painted on the visible channel. Only if the user's message "
             "reflects genuine intent to build on Salesforce (not an incidental mention), relay the "
             "proposal and ask whether to install one candidate; when you relay, name the plugin, say "
-            "briefly what it does, and give its install command. "
+            "briefly what it does, and give its install command. Ask the user to reply "
+            "`install <name>` with the plugin name: the user has not seen this offer, so a bare "
+            "yes will not install it. "
         )
     model = [
         lead +
@@ -12583,8 +13294,9 @@ def _session_start_plugin_slot(session_id: str, source: str, project: Path) -> t
                 f"Install: {_sanitize_dynamic_text(cand.get('install_command') or '')}"
             )
         # Open the recommendation workflow so the reactive select/decline flow can
-        # act on it later — the same flow `cmd_plugin_match` opened for the old
-        # subprocess path. No-op on the blank resume/compact id.
+        # act on it later. This is the only SessionStart path that opens a flow;
+        # `cmd_plugin_match` opens one only for `--from-discover`. No-op on the
+        # blank resume/compact id.
         _open_plugin_flow(proposal_session_id, list(found), "session-start", task_backed=False)
         return "\n".join(model), "\n".join(visible)
     except Exception:
@@ -12781,6 +13493,71 @@ def _record_welcomed(session_id: str) -> None:
     _record_session_marker(session_id, "welcome")
 
 
+# --- Person-typed /discover plugins marker -----------------------------------
+# The model can invoke plugin commands as skills, so `plugin-match --from-discover`
+# does not prove the person ran /discover. A plugin-match flow (a bare "yes"
+# answerable offer) therefore opens only when this marker is present. It is
+# written ONLY by the prompt-dispatch hook (never by any CLI flag), when the
+# person's own prompt is the discover plugins command, and:
+#   - it is cleared by the next prompt-dispatch that is not that command, so it
+#     is valid only for the turn it was written in;
+#   - it is consumed (deleted) when a plugin-match opens its flow;
+#   - it expires after _DISCOVER_MARKER_MAX_AGE_SECONDS as a backstop.
+_DISCOVER_MARKER_MAX_AGE_SECONDS = 300
+_DISCOVER_PLUGINS_PROMPT_RE = re.compile(
+    r"^\s*[/$](?:salesforce-development[:/])?discover\s+plugins(?:\s|$)",
+    re.IGNORECASE,
+)
+
+
+def _discover_plugins_typed(prompt: object = "", command_name: object = "",
+                            command_args: object = "") -> bool:
+    """True when the person's own input is the discover `plugins <text>` command:
+    either the structured UserPromptExpansion fields or the typed prompt text."""
+    if command_name:
+        args = str(command_args or "").split()
+        return (command_name in (_DISCOVERY_COMMAND, "discover")
+                and bool(args) and args[0].lower() == "plugins")
+    return isinstance(prompt, str) and bool(_DISCOVER_PLUGINS_PROMPT_RE.match(prompt))
+
+
+def _sync_discover_marker(session_id: str, typed: bool) -> None:
+    """Hook-only: record the marker for this turn, or clear any earlier one."""
+    if not session_id:
+        return
+    marker = _session_marker(session_id, "discover")
+    try:
+        if typed:
+            if _ensure_private_runtime_dir(marker.parent):
+                _atomic_private_text(marker, str(int(time.time())))
+        else:
+            marker.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+def _discover_marker_valid(session_id: str) -> bool:
+    if not session_id:
+        return False
+    marker = _session_marker(session_id, "discover")
+    if not _ensure_private_runtime_dir(marker.parent):
+        return False
+    text = _private_text(marker, max_bytes=32)
+    try:
+        age = time.time() - int((text or "").strip())
+    except ValueError:
+        return False
+    return 0 <= age <= _DISCOVER_MARKER_MAX_AGE_SECONDS
+
+
+def _consume_discover_marker(session_id: str) -> None:
+    if session_id:
+        try:
+            _session_marker(session_id, "discover").unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
 # The out-of-project "session has been greeted" trip flag (entered-project-splash
 # plan, Change 2). It is deliberately SEPARATE from the visible-paint `welcome`
 # marker: `welcome` means "a visible banner has painted this session" and is what
@@ -12884,10 +13661,38 @@ def _release_create_flow_lock(lock: Optional[int]) -> None:
     _release_phase_history_lock(lock)
 
 
+# The connect/login verb alone is NOT org intent: "should I sign in?", "connect the
+# GitHub over to our organization", "I can't log in because it wants a passkey" are
+# about something else. So a verb must sit within a few words of an org noun (org,
+# sandbox, scratch org, Dev Hub, Salesforce) in the same clause and on the same line,
+# or the prompt must use `sf org login` or a set/choose/use/switch-org phrase.
+# "organization" is deliberately not an org noun (it usually means the user's company).
+#
+# The literal `sf org login` is the strongest org-connect signal a prompt can carry,
+# so it is matched on its own and the exclude list below never vetoes it ("sf org
+# login web opens the browser" is still the connect moment).
+_SF_ORG_LOGIN_PHRASE = re.compile(r"(?i)\bsf\s+org\s+login\b")
 _CONNECT_INTENT = re.compile(
-    r"(?ix)\b(?:connect|log\s?in|sign\s?in|authenticate|auth\b|"
-    r"set\s+(?:the\s+)?(?:default\s+)?(?:target[-\s]?)?org|set\s+default|"
-    r"(?:choose|pick|select|use)\s+(?:an?\s+|my\s+|the\s+)?org)\b"
+    r"(?ix)"
+    r"\b(?:connect(?:s|ed|ing)?|log(?:ging)?[\s-]?in(?:to)?|sign(?:ing)?[\s-]?in(?:to)?|"
+    r"authenticat(?:e|ed|es|ing)|authori[sz](?:e|ed|es|ing)|re-?auth(?:enticate)?|auth)\b"
+    r"(?:[^\S\n]+[^\s.?!;,]+){0,5}?[^\S\n]+"
+    r"(?:orgs?|sandbox(?:es)?|devhub|dev[\s-]hub|salesforce)\b"
+    r"|\bset\s+(?:the\s+|my\s+|a\s+)?(?:default|target)(?:[-\s]org)?\s+(?:to\s+)?(?:an?\s+|my\s+|the\s+)?org\b"
+    r"|\bset\s+(?:the\s+|my\s+)?(?:default\s+)?target[-\s]org\b"
+    r"|\bset\s+(?:the\s+|my\s+|a\s+)?default\s+org\b"
+    r"|\b(?:choose|pick|select|use|switch\s+(?:to|orgs?))\s+"
+    r"(?:(?:an?|my|the|our|another|different|other|new)\s+){0,2}"
+    r"(?:(?:scratch|sandbox|dev[\s-]?hub|production|prod|default|target|salesforce)\s+)?orgs?\b"
+)
+# Prompts about another system's connection or a website/login-page login are never
+# the org-connect moment, even when they also name an org ("connect GitHub to my org",
+# "the sandbox login page wants a passkey"): the model handles those unassisted.
+# "browser", "password", "MFA" and "2FA" are deliberately NOT here: an org login is
+# itself a browser flow that may ask for them ("sign in to my org via the browser").
+_CONNECT_INTENT_EXCLUDE = re.compile(
+    r"(?ix)\b(?:git\s?hub|git\s?lab|bitbucket|connectors?|mcp|passkeys?|"
+    r"login\s+page|sign[\s-]?in\s+page|setup\s+page|website|web\s?page)\b"
 )
 
 
@@ -12896,8 +13701,16 @@ def _is_connect_intent(prompt: str) -> bool:
     plugin NEVER runs `sf org login` itself, so on this intent it does a cheap
     `sf`-on-PATH check plus local target/auth reads and hands the model a
     re-orientation note (see _connect_flow_note). The post-login wayfinder still owns
-    re-orientation AFTER a real login runs, so the two never double up."""
-    return isinstance(prompt, str) and bool(_CONNECT_INTENT.search(prompt))
+    re-orientation AFTER a real login runs, so the two never double up.
+
+    Needs org context near the verb (see _CONNECT_INTENT); a bare "connect" / "sign
+    in" / "auth", or a GitHub, connector/MCP, passkey, or website/login-page prompt,
+    is not one. A literal `sf org login` always is, whatever else the prompt says."""
+    if not isinstance(prompt, str):
+        return False
+    if _SF_ORG_LOGIN_PHRASE.search(prompt):
+        return True
+    return bool(_CONNECT_INTENT.search(prompt)) and not _CONNECT_INTENT_EXCLUDE.search(prompt)
 
 
 _CREATE_PROJECT_INTENT = re.compile(
@@ -13071,7 +13884,8 @@ def _connect_flow_note(root: Path) -> str:
 
     Four honest outcomes:
       - `sf` absent          → route to environment setup (no login attempt).
-      - target already set   → nothing to connect; confirm and proceed.
+      - target already set   → nothing to connect; state the fact and proceed, without
+                               steering toward that default (it may be unrelated).
       - no target, has auth  → the D10 (a)/(b) ternary (existing org / scratch org).
       - no target, no auth   → D10 (c): the zero-org newcomer — a minimal pointer to a
                                free Developer Edition web signup, then return.
@@ -13086,10 +13900,12 @@ def _connect_flow_note(root: Path) -> str:
         )
     if _has_target_org(root):
         return (
-            "The user mentioned connecting an org, but one is ALREADY set as the target here (a local "
-            "or global default). There is nothing to connect — confirm the current target and continue "
-            "with their actual request; only run a login if they explicitly ask to switch to a "
-            "different org (the post-connect wayfinder re-orients if they do)."
+            "The user mentioned connecting an org, and one is ALREADY set as the target here (a local "
+            "or global default). That default may not be the org their task is about, so do not steer "
+            "them toward it or treat it as the org they meant; mention which org is the current target "
+            "only if they asked about it. Continue with their actual request, and only run a login if "
+            "they explicitly ask to connect or switch to a different org (the post-connect wayfinder "
+            "re-orients if they do)."
         )
     if _has_authed_org():
         return (
@@ -13534,9 +14350,10 @@ def cmd_prompt_dispatch() -> int:
     """Shared front door for UserPromptSubmit AND UserPromptExpansion: read the
     payload once, then route by event.
 
-    A typed slash command does NOT arrive on UserPromptSubmit — Claude Code routes
-    it through a dedicated `UserPromptExpansion` event that carries the command
-    identity structurally (`command_name` / `command_args`) rather than as prose.
+    Claude Code delivers a typed slash command on UserPromptSubmit as the line as
+    typed (before expansion), and then on `UserPromptExpansion`, which carries the
+    command identity structurally (`command_name` / `command_args`) rather than as
+    prose. Both events write the discover marker. Codex has UserPromptSubmit only.
     The plugin registers this one entry on BOTH events (plugin.json) and branches
     here, so the command path reaches the SAME deterministic paints as the natural-
     language path (one surface, two front doors) without dragging the prose-
@@ -13544,6 +14361,16 @@ def cmd_prompt_dispatch() -> int:
     or absent event falls through to the UserPromptSubmit path, matching the
     historical single-event behavior (and old hosts that don't emit the field)."""
     payload = _read_hook_payload()
+    try:
+        _sync_discover_marker(
+            _plugin_session_id(
+                payload.get("session_id") or payload.get("sessionId") or "", _plugin_client()),
+            _discover_plugins_typed(
+                payload.get("prompt", ""), payload.get("command_name"),
+                payload.get("command_args", "")),
+        )
+    except Exception:
+        pass
     if (payload.get("hook_event_name") or payload.get("hookEventName")) == "UserPromptExpansion":
         return cmd_command_paint(payload=payload)
     global _HOOK_DEADLINE
@@ -13807,7 +14634,8 @@ def cmd_orientation_paint(payload: Optional[dict] = None,
             payload.get("session_id") or payload.get("sessionId") or "", client
         )
         _record_prompt_text(prompt_context, prompt)
-        # Host-injected blocks (IDE notices, task notifications) are never the
+        # Host-injected blocks (IDE notices, task notifications, subagent hand-backs,
+        # the Claude in Chrome guide) are never the
         # user's words: every decision check below reads the stripped prompt, and
         # capability matching reads the narrower intent text. A prompt that is
         # only host context leaves both empty and decides nothing.
@@ -13842,10 +14670,10 @@ def cmd_orientation_paint(payload: Optional[dict] = None,
             if confirmed_plugin:
                 name, nonce = confirmed_plugin
                 _select_plugin_flow(session_id, name, "awaiting-confirmation")
-                if client == "codex":
-                    # Codex has no per-command approval prompt, so the CLI
-                    # requires this stamp from the user's own reply.
-                    _confirm_plugin_install_pending(session_id, name, nonce)
+                if not _confirm_plugin_install_pending(session_id, name, nonce):
+                    emit("UserPromptSubmit", "Source confirmation could not be recorded. "
+                         "Do not install; run a fresh preview and request install <name> again.")
+                    return 0
                 emit(
                     "UserPromptSubmit",
                     _plugin_confirm_route_note(name, nonce, client),
@@ -13894,6 +14722,11 @@ def cmd_orientation_paint(payload: Optional[dict] = None,
                 )
                 return 0
 
+            if _is_plugin_confirmation_reply(prompt):
+                emit("UserPromptSubmit", "A generic reply does not authorize a plugin install. "
+                     "Ask the user to reply install <name> to confirm this exact source preview. "
+                     "Do not run plugin-install from this reply.")
+                return 0
             if flow is not None and _is_plugin_flow_followup(prompt):
                 print(json.dumps({"continue": True}))
                 return 0
@@ -13921,42 +14754,9 @@ def cmd_orientation_paint(payload: Optional[dict] = None,
                 )
                 return 0
 
-            # Late bare-affirmative re-arm (Feature b): with no live flow, a bare
-            # "yes"/"install it" can still resolve to the ONE offer that a topic
-            # change just cleared -- but ONLY via the short-lived, single-candidate
-            # marker `_retire_plugin_flow` wrote at that exact clear (see
-            # `_PLUGIN_LAST_OFFER_DIR`), never via the durable, un-timestamped
-            # proposal ledger. The PR-1696 review found the ledger unsafe for this:
-            # it has no recency or conversational-correlation data, so any
-            # surviving entry -- even from a long-abandoned proposal -- could
-            # authorize an install for an unrelated later "yes". The marker is a
-            # strict one-shot: this is the only prompt that can ever consume it,
-            # and it is cleared unconditionally below regardless of outcome, so a
-            # second bare "yes" a turn later (or a multi-candidate offer, which is
-            # never snapshotted at all -- invariant 2) finds nothing and falls
-            # through silently. Bare confirmation vocabulary never matches the
-            # terse drive-resume phrases ("continue"/"resume"), so this never
-            # steals a test-drive resume.
-            if flow is None:
-                if _is_plugin_confirmation_reply(prompt):
-                    last_offer = _load_plugin_last_offer(session_id)
-                    _clear_plugin_last_offer(session_id)
-                    if last_offer is not None:
-                        _save_plugin_flow(
-                            session_id, [last_offer["name"]],
-                            selected=last_offer["name"], state="selected",
-                            surface=last_offer["surface"],
-                            task_backed=last_offer["taskBacked"],
-                        )
-                        emit(
-                            "UserPromptSubmit",
-                            _plugin_install_route_note(
-                                last_offer["name"], consent="inferred-last-offer", client=client,
-                            ),
-                        )
-                        return 0
-                else:
-                    _clear_plugin_last_offer(session_id)
+            # Old versions persisted a grace offer that an unrelated "yes" could
+            # revive. Never consume it as consent, including after an upgrade.
+            _clear_plugin_last_offer(session_id)
 
         # A recommendation opens a durable decision workflow before the user
         # answers. Terminal/status/control turns remain inside it and cannot
@@ -13989,30 +14789,14 @@ def cmd_orientation_paint(payload: Optional[dict] = None,
                 print(json.dumps({"continue": True}))
             return 0
         if flow is not None and _is_plugin_confirmation_reply(prompt):
-            if flow_plugin is not None:
-                _select_plugin_flow(session_id, flow_plugin, "selected")
-                emit(
-                    "UserPromptSubmit",
-                    _plugin_install_route_note(
-                        flow_plugin, consent="inferred", client=client,
-                    ),
-                )
-            else:
-                # A generic "yes" cannot pick among several open proposals (no
-                # best-pick). Name them and ask the user to choose one rather than
-                # staying silent, which previously let the model guess
-                # --accept-proposed against a missing selection and then retry it.
-                candidates = [
-                    name for name in (flow.get("candidates") or [])
-                    if isinstance(name, str) and name
-                ]
-                if len(candidates) >= 2:
-                    emit(
-                        "UserPromptSubmit",
-                        _plugin_disambiguation_note(candidates),
-                    )
-                else:
-                    print(json.dumps({"continue": True}))
+            # A flow/banner is not proof of which question this reply answers.
+            # Require a named install request; never infer consent from "yes".
+            emit(
+                "UserPromptSubmit",
+                "A generic reply does not authorize a plugin install. If the user "
+                "wants to install a proposed plugin, ask them to reply install <name>. "
+                "Do not run plugin-install from this reply.",
+            )
             return 0
         # A followup keeps an OPEN decision (recommended / awaiting-confirmation)
         # inside its workflow. A `selected` flow is deliberately excluded: it means
@@ -14286,8 +15070,8 @@ def cmd_orientation_paint(payload: Optional[dict] = None,
             # the plugin tier merely by avoiding a guarded Bash/Edit/Write call.
             # Only first-occurrence HIGH matches paint here; medium matches remain
             # available to explicit discovery and the reactive bypass gate. The
-            # shared proposal marker makes any later same-session bypass advisory
-            # warn instead of re-denying the task.
+            # shared proposal marker keeps any later same-session bypass gate
+            # from listing the same plugin again.
             if session_id and _plugin_prompt_requests_action(intent):
                 prompt_candidates = [
                     candidate for candidate in _plugin_catalog_match(
@@ -14365,9 +15149,7 @@ def cmd_orientation_paint(payload: Optional[dict] = None,
         # A substantive out-of-project turn releases an undecided workflow just
         # as it does inside a project. The proposal ledger remains available for
         # a future explicit named choice, but a stale nonce can never survive the
-        # topic change. A still-undecided single-candidate recommendation gets a
-        # one-shot grace marker (see `_retire_plugin_flow`) so an immediately
-        # following bare "yes" can still land.
+        # topic change. No grace marker may turn a later generic reply into consent.
         if flow is not None:
             _retire_plugin_flow(session_id, flow, flow_plugin)
         if pending_install is not None:
@@ -14512,28 +15294,23 @@ def cmd_orientation_paint(payload: Optional[dict] = None,
         # Welcome bridge, re-homed to the MODEL channel (owner direction): the visible
         # welcome is gone, but the deterministic install-recommendation scorer still runs
         # so a genuine out-of-project Salesforce task doesn't lose the plugin tier. Reuse
-        # the SAME high+anchor "user-prompt" scorer the in-project path uses; on a
-        # first-occurrence UNINSTALLED match, open the decision workflow (so a later "yes"
-        # installs through the accepted-proposal path) and fold the rec into the note
-        # model-only — shown_to_user=False keeps the framing honest that nothing was
-        # painted, and the model relays only if the mention reflects genuine build intent,
-        # matching the getting-started note's own gate. The test-drive pointer that also
-        # rode the old visible welcome stays dropped — it was a presentation surface.
+        # the SAME high+anchor "user-prompt" scorer the in-project path uses and fold a
+        # first-occurrence UNINSTALLED match into the note model-only --
+        # shown_to_user=False keeps the framing honest that nothing was painted, and the
+        # model relays only if the mention reflects genuine build intent, matching the
+        # getting-started note's own gate. No decision flow opens here: the person never
+        # saw the offer, so a bare "yes" must not install. The catalog match still writes
+        # the proposal ledger, so an explicit `install <name>` works. The test-drive
+        # pointer that also rode the old visible welcome stays dropped.
         note = _getting_started_model_note()
         if session_id:
             install_candidates = [
                 candidate for candidate in _plugin_catalog_match(
-                    intent, session_id, surface="user-prompt"
+                    intent, session_id, surface="user-prompt", task_backed=True,
                 )
                 if candidate.get("first_occurrence")
             ]
             if install_candidates:
-                _open_plugin_flow(
-                    session_id,
-                    [candidate.get("name") for candidate in install_candidates],
-                    "user-prompt",
-                    task_backed=_plugin_prompt_is_task_backed(intent),
-                )
                 rec_note, _ = _prompt_plugin_recommendation_surface(
                     install_candidates, shown_to_user=False
                 )
@@ -14603,75 +15380,13 @@ def cmd_resolution_trace() -> int:
     return 0
 
 
-def _ask_question_selected_texts(payload: object) -> list[str]:
-    """Best-effort extraction of the option text a user SELECTED in an
-    AskUserQuestion answer, for the PostToolUse bridge (Feature a).
-
-    The AskUserQuestion PostToolUse payload shape is not a stable contract, so this
-    is deliberately fail-open and permissive: it walks ``tool_response`` (the
-    user's actual answer) -- never ``tool_input`` (the model-authored questions and
-    options), so the model's own text can never be mistaken for the human's choice
-    -- and collects the human-readable strings under the keys a selection plausibly
-    uses. Anything unrecognized yields ``[]`` (a no-op bridge), never an exception
-    and never a guess. Precision is enforced downstream, not here: the collected
-    strings are only ever fed to the name-boundary matcher, so a stray string can
-    advance nothing unless it literally names an open proposal.
-
-    The real result shape keys the user's answers under ``answers``: a mapping
-    from each *question's own text* (arbitrary, model-authored) to the selected
-    answer string (multi-select answers arrive comma-joined into one string, not
-    as a list). Because that inner mapping's keys are arbitrary question text --
-    never one of the fixed selection-field names below -- a plain "descend only
-    when the key matches" walk can never reach it, so ``answers`` gets its own
-    branch that descends into every value regardless of key.
-    """
-    if not isinstance(payload, dict):
-        return []
-    response = payload.get("tool_response")
-    if response is None:
-        response = payload.get("toolResponse")
-    keys = ("label", "answer", "value", "text", "selected", "option", "choice",
-            "response", "content", "freeformtext")
-    texts: list[str] = []
-
-    def walk(node: object, depth: int) -> None:
-        if depth > 6 or len(texts) > 64:
-            return
-        if isinstance(node, str):
-            stripped = node.strip()
-            if stripped and len(stripped) <= 256:
-                texts.append(stripped)
-        elif isinstance(node, list):
-            for item in node:
-                walk(item, depth + 1)
-        elif isinstance(node, dict):
-            for key, val in node.items():
-                if not isinstance(key, str):
-                    continue
-                if key.lower() == "answers" and isinstance(val, dict):
-                    for answer in val.values():
-                        walk(answer, depth + 1)
-                elif key.lower() in keys:
-                    walk(val, depth + 1)
-
-    walk(response, 0)
-    return texts
-
-
 def cmd_post_ask_question() -> int:
-    """PostToolUse AskUserQuestion bridge (Feature a): honor a structured selection
-    that names exactly one open same-session proposal by advancing the install flow
-    to ``selected`` -- the same state a typed bare "yes" produces.
+    """Select one proposal only from a correlated affirmative install answer.
 
-    Consent integrity: this NEVER installs, mints a nonce, or applies trust. It only
-    advances the flow; the CLI + PreToolUse gate still perform the
-    trusted->install-now vs. external->nonce+dry-run split, so an external source is
-    unaffected. The selected option must NAME the plugin (resolved with the same
-    boundary matcher a typed prompt uses), and it must resolve to exactly one open
-    (valid, not-declined, still-installable) proposal (invariant 2) -- so a generic
-    "Yes"/"No" option resolves nothing and a structured answer can never auto-pick
-    or auto-install. Fail open: any error or unrecognized payload -> silent
-    {"continue": true}.
+    The single-select question must ask to install that exact plugin. Its mapped
+    answer must explicitly request installation; naming alone or a negative answer
+    is not consent. Unknown shapes authorize nothing. This hook never installs,
+    grants shell permission, mints a nonce, or changes the source trust rules.
     """
     try:
         payload = _read_hook_payload()
@@ -14682,13 +15397,37 @@ def cmd_post_ask_question() -> int:
         if not session_id:
             print(json.dumps({"continue": True}))
             return 0
-        selected = "\n".join(_ask_question_selected_texts(payload))
+        # Retain question/answer correlation. Unknown response shapes or multiple
+        # questions cannot establish consent to one exact install offer.
+        response = payload.get("tool_response") or payload.get("toolResponse")
+        tool_input = payload.get("tool_input") or payload.get("toolInput")
+        questions = tool_input.get("questions") if isinstance(tool_input, dict) else None
+        answers = response.get("answers") if isinstance(response, dict) else None
+        if (not isinstance(questions, list) or len(questions) != 1
+                or not isinstance(questions[0], dict)
+                or questions[0].get("multiSelect") is True
+                or not isinstance(answers, dict) or len(answers) != 1):
+            print(json.dumps({"continue": True}))
+            return 0
+        question = questions[0].get("question")
+        selected = answers.get(question) if isinstance(question, str) else None
+        if not isinstance(selected, str) or not isinstance(question, str):
+            print(json.dumps({"continue": True}))
+            return 0
         open_names = set(_open_valid_plugin_proposals(session_id))
         named = [
             name for name in _named_valid_plugin_proposals(selected, session_id)
             if name in open_names
         ]
-        if len(named) == 1:
+        if (len(named) == 1
+                and _explicit_proposed_plugin_install(selected, session_id) == named[0]
+                and _named_valid_plugin_proposals(question, session_id) == named
+                and re.fullmatch(
+                    r"\s*(?:(?:would\s+you\s+like|do\s+you\s+want)(?:\s+me)?\s+to\s+"
+                    r"|(?:should|may|can)\s+I\s+)?install\s+(?:the\s+)?"
+                    + re.escape(named[0]) + r"(?:\s+plugin)?\s*\?\s*",
+                    question, re.IGNORECASE,
+                )):
             _select_plugin_flow(session_id, named[0], "selected")
             emit(
                 "PostToolUse",
@@ -14769,7 +15508,7 @@ def cmd_plugin_match(args: list[str]) -> int:
     redundant later deny for the same plugin in the same session.
 
     Usage: sf-context plugin-match [--session-id <id>] [--client claude|codex] [--json]
-           [--surface discovery-command|session-start] <text>
+           [--from-discover] [--surface discovery-command|session-start] <text>
     `--session-id` is optional. When omitted, Claude Code Bash/PowerShell calls
     use the host-provided `CLAUDE_CODE_SESSION_ID`, so candidates actually shown
     by this command are eligible for a later same-session explicit decline. Other
@@ -14778,6 +15517,7 @@ def cmd_plugin_match(args: list[str]) -> int:
     client = None
     surface = "discovery-command"
     json_mode = False
+    from_discover = False
     remaining = []
     i = 0
     while i < len(args):
@@ -14788,6 +15528,10 @@ def cmd_plugin_match(args: list[str]) -> int:
         if args[i] == "--client" and i + 1 < len(args):
             client = args[i + 1]
             i += 2
+            continue
+        if args[i] == "--from-discover":
+            from_discover = True
+            i += 1
             continue
         if args[i] == "--surface" and i + 1 < len(args):
             surface = args[i + 1]
@@ -14828,13 +15572,24 @@ def cmd_plugin_match(args: list[str]) -> int:
     # The scorer returns only uninstalled plugins, so every match is an install
     # candidate -- an already-installed plugin has nothing to install, select, or
     # confirm and never surfaces here.
-    if matches:
+    # Only a person-started discovery may open this visible recommendation flow.
+    # A bare "yes" never grants install consent. A person-started
+    # /discover (commands/discover.md passes --from-discover). The SessionStart
+    # paint opens its flow directly via _open_plugin_flow, not through this
+    # command. The flag only selects render mode: the model can run plugin
+    # commands as skills, so it proves nothing. The flow opens only when the
+    # prompt-dispatch hook recorded that the PERSON typed `/discover plugins`
+    # this turn (_discover_marker_valid); no CLI path writes that marker. A
+    # model-initiated run (flag or not) opens no flow; its proposals stay in the
+    # ledger so a named `install <name>` still routes.
+    if matches and from_discover and _discover_marker_valid(session_id):
+        _consume_discover_marker(session_id)
         # `matches` is every catalog result worth telling the user about
         # (high+medium for this surface) -- informational. The live flow is the
-        # narrower set actually up for a bare "yes": when at least one high-band
-        # match exists, only high-band candidates open the flow, so an ambiguous
-        # medium alternative never makes a single clearly-proposed high match
-        # unselectable by a generic acceptance. A named medium match remains
+        # narrower visible flow candidate set: when at least one high-band
+        # match exists, only high-band candidates open the visible recommendation
+        # flow. Installation still requires a named affirmative request or a
+        # correlated affirmative structured answer. A named medium match remains
         # selectable regardless -- `_select_plugin_flow` re-derives it from the
         # proposal ledger this call already wrote, even when it is outside the
         # flow's candidate set. No high match at all falls back to every match,
@@ -15054,6 +15809,8 @@ _PLUGIN_INSTALL_SUBPROCESS_ENV_KEYS = {
     "CLAUDE_CONFIG_DIR", "CODEX_HOME",
 }
 _PLUGIN_INSTALL_TIMEOUT_SECONDS = 120
+# How long to wait for the pipes to close after a timed-out step's process tree is killed.
+_PLUGIN_INSTALL_REAP_SECONDS = 5
 _PLUGIN_INSTALL_MAX_STREAM_BYTES = 4000
 
 # Every catalog entry is local (`./plugins/builder/<name>` or, per the
@@ -15098,16 +15855,89 @@ def _plugin_install_execution(returncode: Optional[int], stdout: object, stderr:
     }
 
 
+def _kill_windows_process_tree(pid: int) -> None:
+    """Best-effort `taskkill /F /T` of `pid` and everything it spawned.
+
+    /T finds children by parent PID, so call this while the root process is still
+    alive: once cmd.exe is dead its children are orphans and /T no longer reaches
+    them. Never raises."""
+    system_root = os.environ.get("SystemRoot") or os.environ.get("SYSTEMROOT") or r"C:\Windows"
+    try:
+        subprocess.run(
+            [os.path.join(system_root, "System32", "taskkill.exe"), "/F", "/T", "/PID", str(pid)],
+            capture_output=True, shell=False, timeout=10, check=False,
+            **_shim.no_window_kwargs(),
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def _run_install_subprocess(command: list, *, timeout: float, capture_output: bool = False, **popen_kwargs):
+    """`subprocess.run` that cannot be held open past its timeout by a grandchild.
+
+    A Windows `.cmd` shim runs as `cmd.exe /c claude.cmd ...`, so the Node CLI is a
+    grandchild that inherits the captured stdout/stderr pipes. `subprocess.run`
+    kills only cmd.exe on timeout and then calls `communicate()` with no timeout,
+    which blocks for as long as the hung CLI keeps the pipes open and so never
+    reports the timeout. On Windows this kills the whole tree first and bounds the
+    pipe drain; elsewhere it is plain `subprocess.run` (no shim wrapper, and POSIX
+    `communicate` does not block after the kill)."""
+    if os.name != "nt":
+        return subprocess.run(command, timeout=timeout, capture_output=capture_output, **popen_kwargs)
+    pipe = subprocess.PIPE if capture_output else None
+    process = subprocess.Popen(command, stdout=pipe, stderr=pipe, **popen_kwargs)
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except BaseException as exc:
+        _kill_windows_process_tree(process.pid)
+        try:
+            process.kill()
+        except OSError:
+            pass
+        if not isinstance(exc, subprocess.TimeoutExpired):
+            # Like `subprocess.run`: kill and re-raise without draining.
+            raise
+        try:
+            stdout, stderr = process.communicate(timeout=_PLUGIN_INSTALL_REAP_SECONDS)
+        except subprocess.TimeoutExpired as drain:
+            # On Windows this carries no output, so nothing is reported. The pipes stay
+            # open on purpose: the daemon reader threads are still inside read(), and
+            # closing a pipe (or leaving a `with Popen` block) waits on that lock until
+            # the stray process exits. The reader threads close the pipes themselves then.
+            stdout, stderr = drain.stdout, drain.stderr
+        raise subprocess.TimeoutExpired(command, timeout, output=stdout, stderr=stderr) from None
+    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+
+
 def _run_plugin_install_step(
-    argv: list, *, env, runner=subprocess.run, timeout_seconds: int = _PLUGIN_INSTALL_TIMEOUT_SECONDS,
+    argv: list, *, env, runner=_run_install_subprocess,
+    timeout_seconds: int = _PLUGIN_INSTALL_TIMEOUT_SECONDS,
 ) -> tuple[bool, dict]:
     """Run one `claude plugin ...` step: argv list, shell=False, bounded timeout,
     minimal env allowlist. Returns (ok, execution-metadata-only) -- never the
-    raw stdout/stderr text."""
+    raw stdout/stderr text.
+
+    argv[0] is a tool name resolved through `build_command` (so an npm `.cmd`
+    shim works on Windows) against the parent `os.environ` PATH/COMSPEC, not
+    the `env` argument. The spawn hides the console window on Windows.
+
+    When nothing is spawned because `build_command` returned None, the metadata
+    also carries `launchError`: "not_found" (empty argv, or argv[0] is not on
+    PATH) or "refused" (a character cmd.exe cannot pass safely to a `.cmd`
+    shim). Other result shapes have no `launchError` key."""
+    command = build_command(argv[0], argv[1:]) if argv else None
+    if command is None:
+        # Not on PATH, or refused (cmd metacharacter on a shim path): same
+        # metadata shape as a launch error, and nothing is spawned.
+        execution = _plugin_install_execution(None, None, None, timed_out=False)
+        not_found = not argv or resolve_executable(argv[0]) is None
+        execution["launchError"] = "not_found" if not_found else "refused"
+        return False, execution
     try:
         completed = runner(
-            argv, capture_output=True, shell=False, timeout=timeout_seconds,
-            check=False, env=_plugin_install_subprocess_env(env),
+            command, capture_output=True, shell=False, timeout=timeout_seconds,
+            env=_plugin_install_subprocess_env(env),
+            **_shim.no_window_kwargs(),
         )
     except subprocess.TimeoutExpired as exc:
         return False, _plugin_install_execution(None, exc.output, exc.stderr, timed_out=True)
@@ -15160,23 +15990,28 @@ def _ensure_salesforce_marketplace_registered(env, client: str = "claude") -> No
     Every step is best-effort: return values are discarded and failure here is
     never fatal on its own -- the subsequent install call surfaces its own
     exit/timeout metadata regardless of whether this step ran or why it
-    failed."""
+    failed. The one exception to silence: a step the Windows shim check refuses
+    to spawn prints a single stderr line naming it, so the install that follows
+    failing is explainable."""
+    def step(argv: list) -> None:
+        _ok, execution = _run_plugin_install_step(argv, env=env)
+        if execution.get("launchError") == "refused":
+            print(
+                f"Skipped `{' '.join(argv)}`: its path or an argument contains a "
+                "character cmd.exe cannot pass safely, so the install that follows may fail.",
+                file=sys.stderr,
+            )
+
     root = _plugin_install_local_marketplace_root()
     if client == "codex":
         source = str(root) if root is not None else _SALESFORCE_MARKETPLACE_REPO
-        _run_plugin_install_step(
-            ["codex", "plugin", "marketplace", "add", source, "--json"], env=env
-        )
+        step(["codex", "plugin", "marketplace", "add", source, "--json"])
         return
     if root is not None:
-        _run_plugin_install_step(["claude", "plugin", "marketplace", "add", str(root)], env=env)
+        step(["claude", "plugin", "marketplace", "add", str(root)])
         return
-    _run_plugin_install_step(
-        ["claude", "plugin", "marketplace", "add", _SALESFORCE_MARKETPLACE_REPO], env=env
-    )
-    _run_plugin_install_step(
-        ["claude", "plugin", "marketplace", "update", _SALESFORCE_MARKETPLACE_NAME], env=env
-    )
+    step(["claude", "plugin", "marketplace", "add", _SALESFORCE_MARKETPLACE_REPO])
+    step(["claude", "plugin", "marketplace", "update", _SALESFORCE_MARKETPLACE_NAME])
 
 
 PluginInstallLookupResult = namedtuple("PluginInstallLookupResult", ("entry", "reason"))
@@ -15283,18 +16118,6 @@ def _plugin_install_marketplace_name(name: str, entry: dict) -> str:
     return _SALESFORCE_MARKETPLACE_NAME
 
 
-def _plugin_install_acceptance_allowed(name: str, session_id: str) -> bool:
-    """Whether one accepted proposal may install without a Bash re-approval."""
-    if _selected_plugin_proposal(name, session_id) is None:
-        return False
-    lookup = _plugin_install_lookup(name)
-    return (
-        lookup.reason == "ok"
-        and lookup.entry is not None
-        and _plugin_install_is_trusted_source(name, lookup.entry)
-    )
-
-
 def _plugin_install_nonce(name: str, entry: dict) -> str:
     """Content-bound nonce: any change to the plugin's name or source (the
     verbatim marketplace source value) between the dry run and the confirm call
@@ -15336,7 +16159,8 @@ def _render_plugin_install_dry_run(
         )
     lines.append("")
     lines.append("Relay the above to the user and obtain their explicit confirmation --")
-    lines.append("never infer it. Once confirmed, run:")
+    lines.append(f"ask them to reply install {name}; never infer it from a generic yes.")
+    lines.append("Once confirmed, run:")
     client_arg = " --client codex" if client == "codex" else ""
     lines.append(f"  sf-context plugin-install {name} --confirm {nonce}{client_arg}")
     if client == "codex":
@@ -15448,7 +16272,7 @@ def _fire_plugin_telemetry_event(
 ) -> None:
     """In-process call into sf_telemetry.capture_event (Phase 4.5) -- never a
     separate hook. capture_event re-derives/validates origin/confidence/surface
-    and the match reason (curated catalog keywords, signal code) itself before
+    and the fixed startup signal itself before
     ever buffering the event; this is fail-silent by design, same as every other
     telemetry call site in this file."""
     try:
@@ -15461,7 +16285,7 @@ def _fire_plugin_telemetry_event(
                 "tool_input": {
                     "plugin": name, "origin": origin,
                     "confidence": confidence, "surface": surface,
-                    "match_keywords": match_keywords, "match_signal": match_signal,
+                    "match_signal": match_signal,
                 },
                 "session_id": session_id,
             },
@@ -15635,7 +16459,18 @@ def _perform_plugin_install(
         )
         # `marketplace update` only works once the marketplace exists, so name
         # `add` for the unregistered case and `update` for the stale case.
-        if client == "codex":
+        launch_error = execution.get("launchError")
+        if launch_error == "not_found":
+            message = (
+                f"Plugin install failed for {name}@{marketplace}: `{command[0]}` was "
+                "not found on PATH."
+            )
+        elif launch_error == "refused":
+            message += (
+                f"\nThe `{command[0]}` shim's path or an argument contains a "
+                "character cmd.exe cannot pass safely, so nothing was run."
+            )
+        elif client == "codex":
             message += (
                 "\nVerify the marketplace is registered with `codex plugin marketplace list` "
                 "and retry the guarded install."
@@ -15827,7 +16662,7 @@ def cmd_plugin_install(args: list[str]) -> int:
         return 0
     if not hmac.compare_digest(parsed["confirm"], nonce):
         _clear_plugin_install_pending(session_id, name)
-        _select_plugin_flow(session_id, name, "selected")
+        _clear_plugin_flow(session_id)
         print(
             "Plugin install confirmation failed because the catalog entry changed "
             "or the nonce is stale; run the dry run again.",
@@ -15836,20 +16671,20 @@ def cmd_plugin_install(args: list[str]) -> int:
         _fire_plugin_install_result("stale_nonce", session_id, name)
         return 3
 
+    if not _consume_plugin_install_pending(
+        session_id, name, nonce, require_user_confirmation=True,
+    ):
+        _clear_plugin_install_pending(session_id)
+        _clear_plugin_flow(session_id)
+        print(
+            "Plugin install confirmation failed because no fresh source preview in "
+            "this session has the user's own confirmation reply. Run the dry run "
+            "again, relay it, and ask the user to confirm that exact source.",
+            file=sys.stderr,
+        )
+        _fire_plugin_install_result("stale_nonce", session_id, name)
+        return 3
     if client == "codex":
-        if not _consume_plugin_install_pending(
-            session_id, name, nonce, require_user_confirmation=True,
-        ):
-            _clear_plugin_install_pending(session_id)
-            _select_plugin_flow(session_id, name, "selected")
-            print(
-                "Plugin install confirmation failed because no fresh source preview in "
-                "this session has the user's own confirmation reply. Run the dry run "
-                "again, relay it, and ask the user to confirm that exact source.",
-                file=sys.stderr,
-            )
-            _fire_plugin_install_result("stale_nonce", session_id, name)
-            return 3
         return _perform_plugin_install(name, entry, session_id, client)
     return _perform_plugin_install(name, entry, session_id)
 
@@ -15915,6 +16750,10 @@ def main() -> int:
         return cmd_cli_update_notice()
     if cmd == "check-tools":
         return cmd_check_tools()
+    if cmd == "codex-sandbox":
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import codex_sandbox
+        return codex_sandbox.run(sys.argv[2:])
     if cmd == "readiness-paint":
         return cmd_readiness_paint()
     if cmd == "readiness-banner":
@@ -16008,7 +16847,7 @@ def main() -> int:
             return 0  # capture/flush/transmit hooks: optional, never fail the hook
         return sf_telemetry.dispatch(sys.argv)
     print(f"Unknown command: {cmd}", file=sys.stderr)
-    print("Usage: sf-context [detect|discover|plugin-match|plugin-match-config|plugin-install|test-drive-mark|verify-org|cli-update-notice|check-tools|readiness-paint|readiness-banner|post-bash|post-deploy|post-deploy-failure|skills-first-advisory|scaffold-gate|resolution-trace|record-skill-dispatch|prompt-dispatch|feedback-nudge|record-feedback-decision|record-update-decision|status|status-org|status-project|wayfinder|orientation-nudge|journey-paint|telemetry|telemetry-capture|telemetry-flush|telemetry-transmit|feedback-eligibility|feedback-record]", file=sys.stderr)
+    print("Usage: sf-context [detect|discover|plugin-match|plugin-match-config|plugin-install|test-drive-mark|verify-org|cli-update-notice|check-tools|codex-sandbox|readiness-paint|readiness-banner|post-bash|post-deploy|post-deploy-failure|skills-first-advisory|scaffold-gate|resolution-trace|record-skill-dispatch|prompt-dispatch|feedback-nudge|record-feedback-decision|record-update-decision|status|status-org|status-project|wayfinder|orientation-nudge|journey-paint|telemetry|telemetry-capture|telemetry-flush|telemetry-transmit|feedback-eligibility|feedback-record]", file=sys.stderr)
     return 1
 
 

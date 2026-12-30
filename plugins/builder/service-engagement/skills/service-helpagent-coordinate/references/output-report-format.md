@@ -1,17 +1,21 @@
 # Output Report Format — Help Agent Setup
 
-> **When to read this file.** Load it right before you write the final `report.md` for a run. This file is the full specification for the two report shapes (settled-facts and guided-decision), the templates, and the failure modes to avoid. `SKILL.md` links here from its Output Expectations section.
+> **When to read this file.** Load it right before you write the final report for a run (`report.md` when the client can write files, otherwise the chat reply; the content is the same). This file is the full specification for the two report shapes (settled-facts and guided-decision), the templates, and the failure modes to avoid. `SKILL.md` links here from its Output Expectations section.
 
 ## The one deliverable
 
 A single `report.md`: a **status report of what was decided and done**, not a design doc, plan, or architecture write-up. Two rules govern quality:
 
-1. **Report concrete outcomes, never intentions.** Write what *is* — the decided value, the created resource, the resolved ID — not what you *would* or *plan to* do. If a step could not run to completion because this is a non-interactive run, **decide the sensible default, state it as the decision, and report it as such** — do not stall on "awaiting confirmation," "to be resolved," "pending user input," or "please provide…". Hedging language ("will create", "to be executed", "once confirmed") reads as an unfinished plan and is scored as incomplete. Name the agent, the locale, the grounding source, `authMode`, the ADL name, the `rag_feature_config_id`, the site `UrlPathPrefix`, the ESD publish state — as settled facts.
+1. **Report concrete outcomes, never intentions as completed work.** Report resource state and resolved IDs only when verified in this run; distinguish existing/reused resources from newly created ones. Mechanical defaults within authorized scope can be decided; non-interactive execution does not authorize user-owned choices or unperformed setup. At a required confirmation, use the guided-decision report: identify the stop, distinguish offered defaults from accepted decisions, and report no unperformed work as complete.
 2. **No padding, no scaffolding prose.** No preamble, no design-doc sections, no restating the prompt. Dense, declarative lines only.
 
 **Density bar (web-chat / portal flows are the usual offenders).** The whole report is the two tables plus the two short sections — target well under ~40 lines total. A table cell is a **value or a short clause, never a sentence with a subject and verb**: `UnAuth` not "The authMode was set to UnAuth"; `Help_Agent_Knowledge (indexing COMPLETED)` not "A dedicated Agentforce Data Library named Help_Agent_Knowledge was created and its indexing completed". Do not restate a decided value across multiple cells, do not narrate the mechanics of how a resource was created (which API, which CLI call, which retrieve/deploy sequence) — that belongs in the skill, not the report — and do not append explanatory prose after a table. State the reasoning callout (readiness ordering, `authMode`) only when the request centers on that one decision; otherwise the value alone suffices.
 
 ## Choosing a report shape
+
+**Confirmation stops still produce the artifact.** Before ending a turn at a required user-owned confirmation, produce the guided-decision report with the exact H1 (as a non-empty `report.md` when the client can write files, otherwise as the chat reply). Record the current checkpoint, choices and offered defaults, explicitly supplied channel preference, next required confirmation, and that no unperformed work is complete. Where files can be written, a chat summary does not replace `report.md`. Writing the report does not authorize advancing the checkpoint or changing the org.
+
+**Defaults are not consent or execution evidence.** Settled-facts/default instructions apply only to skill-owned mechanical choices within an authorized execution scope. They do not override required identity, channel, provisioning, deployment, or go-live confirmation. Report readiness, discovery, resource creation, and verification only when actually performed; never reproduce template success values as observed results.
 
 **Before writing, choose the report shape by what the run actually did. There are two:**
 
@@ -24,14 +28,14 @@ Use the settled-facts report, not the guided-decision one, when the missing valu
 
 **Settled-facts report — the flow ran (completed, or blocked mid-execution).** Start with the exact H1 `# Help Agent Setup Report`, then the two tables and two short sections below, in order. Every cell is a **concrete, decided value** — a bare value, not a sentence. Keep prose out.
 
-**Report DECISIONS as settled facts, never placeholders or intentions.** This is a non-interactive run: you do not get to defer. Do NOT emit "to be captured", "not yet reached", "flow is paused", "awaiting", "once confirmed", or "will create". For a value the flow **decides** (agent name, locale, tone, ADL name, `authMode`, data category), state the concrete decision as done — a cell with nothing decided gets `None`. For an **opaque ID the run generates** (the `rag_feature_config_id`, a Salesforce record Id, a site's URL path prefix), report the **actual value produced this run** — never invent a plausible-looking one and never copy an ID from this template; if the run genuinely did not produce it, name that in Blocking Issues rather than fabricating. Hedging is scored as incomplete; fabricated IDs are scored as inaccurate. Include every value below and nothing else.
+**Report DECISIONS as settled facts, never placeholders or intentions.** This is a non-interactive run: you do not get to defer. Do NOT emit "to be captured", "not yet reached", "flow is paused", "awaiting", "once confirmed", or "will create". For a value the flow **decides** (agent name, locale, tone, `authMode`, data category), state the concrete decision as done — a cell with nothing decided gets `None`. For an **opaque ID the run generates** (the agent Id, a Salesforce record Id, a site's URL path prefix), report the **actual value produced this run** — never invent a plausible-looking one and never copy an ID from this template; if the run genuinely did not produce it, name that in Blocking Issues rather than fabricating. Hedging is scored as incomplete; fabricated IDs are scored as inaccurate. Include every value below and nothing else.
 
 **Scope the report to the checkpoint(s) the request targeted — do not narrate checkpoints the run never entered.** When the user directs a single checkpoint ("set up the grounding", "ground it on Knowledge" → Checkpoint 2 only), the report centers on that checkpoint. Fill its row with settled facts; give each checkpoint the run did **not** reach a bare `Not started` in its Decision cell — no plan, no "pending", no "not yet reached", no downstream detail. Do **not** manufacture a `Blocking Issues` entry or a `Next Action` about a later checkpoint you were never asked to run: if the targeted checkpoint completed, `Blocking Issues` is `None` and `Next Action` is the single next checkpoint by name (e.g. "Checkpoint 3 (channel) when you're ready"). A report that sprawls into unrequested checkpoints and hedges there is scored as incomplete even when the targeted checkpoint is perfect.
 
-**When the request centers on one decision, carry that decision's reasoning — not a bare value.** Some requests are about a single load-bearing choice: *why the readiness steps run in a specific order*, or *which `authMode` to pick and why*. For these, the targeted cell (or a short `## <Topic>` section right after the tables) must state the **decision, its rationale, and the concrete failure it avoids** — because that reasoning is the deliverable, not scaffolding:
+**When the request centers on one decision, carry that decision's reasoning — not a bare value.** Some requests are about a single load-bearing choice: *what readiness checks before the agent is created*, or *who the chat audience is and what that means for authentication*. For these, the targeted cell (or a short `## <Topic>` section right after the tables) must state the **decision, its rationale, and the concrete failure it avoids** — because that reasoning is the deliverable, not scaffolding:
 
-- **Readiness ordering** — give the ordered sequence (licenses / Einstein Agent User → **enable Data Cloud** → **assign Data Cloud permission sets**), say *why* the order is load-bearing (the permission sets do not exist until Data Cloud is enabled — assigning first fails with `PermissionSet not found: GenieUserEnhancedSecurity`), and warn that skipping the assignment yields empty runtime grounding even when ADL indexing reports SUCCESS. Do not compress this to "perm sets assigned". If Data Cloud is not yet enabled on this org, the Readiness row must say so — never assert "Data Cloud enabled; perm sets assigned" while `Blocking Issues` says it isn't; that contradiction is scored as inaccurate.
-- **`authMode` choice** — name the value (`UnAuth` for an anonymous-or-mixed audience), state the rationale (`UnAuth` allows **both** guests and authenticated upgrades via `identityToken`; `Auth` is authenticated-only and silently breaks the guest widget and the Setup "Test Enhanced Web Chat" page), confirm the audience it was chosen for, and state the assertion as a settled part of the flow — "the deployed MessagingChannel is re-fetched and `embeddedConfig.authMode = UnAuth` is asserted" — **present tense, not "will be re-fetched"**. Do not compress this to "authMode UnAuth". The `authMode` decision is complete once chosen: do **not** frame it as pending ("to be confirmed"), and do **not** manufacture a `Blocking Issues` entry or `Next Action` about the *adjacent* site-resolution step — a scoped `authMode` request is not blocked on the LWR site. If nothing stopped the scoped decision, `Blocking Issues` is `None`.
+- **Readiness** — list what was checked (features enabled incl. Data Cloud and Self-Service Concierge; licence seats for the three agent PSLs) and what was **not** done by hand: the agent user and its permissions come from `createHelpAgent`. If Data Cloud or a seat is missing, the Readiness row must say so — never assert "ready" while `Blocking Issues` says it isn't; that contradiction is scored as inaccurate.
+- **Audience / authentication** — state the audience the user gave. The enhanced-chat create call has no `authMode` input, so report the channel's `authMode` only if a read-back returned it, otherwise say it was not set by this skill and, when signed-in users are in the audience, that their user verification is a manual follow-up (`channel-web-chat.md` Step B). Never claim an assertion that did not run. If nothing stopped the scoped decision, `Blocking Issues` is `None`; do not manufacture a blocker about the adjacent site step.
 
 The `‹…›` slots below mark where **this run's** real values go — replace each slot, never emit the slot text itself:
 
@@ -41,17 +45,17 @@ The `‹…›` slots below mark where **this run's** real values go — replace
 ## Setup Summary
 | Field | Value |
 |---|---|
-| Readiness | Data Cloud enabled; perm sets assigned (GenieUserEnhancedSecurity, GenieAnalytics, DataSpacePermSet); Einstein Agent User assigned |
-| Failure mode guarded | Stock NOT_SCHEDULED ADL → empty knowledgeSummary; guarded via dedicated ADL, indexing gated to COMPLETED |
-| Delegation | agentforce-generate → agent + ADL; dx-org-permission-set-assign → Data Cloud perms; service-digital-engagement-* → channel + ESD |
+| Readiness | Features enabled incl. Data Cloud; agent PSL seats available; agent user created by createHelpAgent |
+| Failure mode guarded | No published articles → empty answers; guarded by a published-article check before go-live |
+| Delegation | createHelpAgent → agent + agent user; enhanced-chat create → channel + ESD; agent-deployment voice / messaging calls → other channel types |
 
 ## Checkpoint Outcomes
 | # | Checkpoint | Decision |
 |---|---|---|
 | 1 | Identity | ‹agent name› (‹DeveloperName›), ‹locale›, ‹tone› |
-| 2 | Grounding | Salesforce Knowledge via agentforce-generate; dedicated ADL ‹library name› (stock All_Records_and_Fields_Default not wired); indexing gated to COMPLETED before wiring; rag_feature_config_id ‹ARFPC_ id from this run's adl publish› captured |
-| 3 | Channel | Web Chat; authMode ‹UnAuth or Auth›; site ‹target site UrlPathPrefix›; ESD HelpChat WebV2 — *or* `Not started` if the run never entered this checkpoint |
-| 4 | Go-live | ESD Published; channel Active; escalation flow wired — *or* `Not started` |
+| 2 | Grounding | Salesforce Knowledge via smart search; categories ‹chosen›; ‹N› published articles confirmed |
+| 3 | Channel | Web Chat; audience ‹…›; site ‹target site UrlPathPrefix or own website›; ESD ‹prefix› WebV2 — *or* `Not started` if the run never entered this checkpoint |
+| 4 | Go-live | ESD published; channel Ready/Active; fallback queue ‹name›; escalation route wired — *or* `Not started` |
 
 ## Blocking Issues
 ‹the one thing that actually stopped the flow — one line — or `None`›
@@ -60,7 +64,7 @@ The `‹…›` slots below mark where **this run's** real values go — replace
 One line — the single next step for the user.
 ```
 
-Non-slot values above (Data Cloud, perm-set names, `HelpChat WebV2`, delegation targets) are the skill's canonical defaults — reproduce them as-is. Fill the `‹…›` slots from this run (including `authMode`, which is decided per run from the Step B choice — do not default it in the report). **Any checkpoint the run did not reach gets a bare `Not started` — not a plan, forecast, or "pending" note.** For a request scoped to one checkpoint (e.g. Checkpoint 2 grounding), only that row carries settled facts; rows 3 and 4 read `Not started`, `Blocking Issues` is `None`, and `Next Action` names the next checkpoint (e.g. "Checkpoint 3 (channel) when you're ready").
+Non-slot values above illustrate canonical defaults, not observed state. Readiness, assignment, indexing, deployment and publish claims require evidence from this run; replace unverified success values with the actual status. Fill the `‹…›` slots from verified results (including `authMode`, decided per run from Step B). **Any checkpoint the run did not reach gets a bare `Not started`.** For a scoped Checkpoint-2 request, only that row carries verified facts; later rows read `Not started`. If it completed, `Blocking Issues` is `None` and `Next Action` names Checkpoint 3; otherwise report the actual blocker.
 
 **Blocked run?** `Blocking Issues` is the one sanctioned place to state a real blocker — one honest line there (e.g. "multiple Live LWR sites — asked user to choose"; "Knowledge data category not specified — chose the org's default group") is **required and is not hedging**. It records what stopped a checkpoint the run *actually entered* — never a checkpoint the request never targeted (a scoped Checkpoint-2 run is not "blocked" on Checkpoint 3). Keep the checkpoint cells decisive for what *was* settled; put the single unresolved thing here. What is scored as incomplete is hedging *inside the decision cells* ("to be captured", "not yet", "pending") — not a clear one-line blocker in this section.
 
@@ -72,7 +76,7 @@ When the request names **two or more channels** ("web chat first, then Voice —
 ## Channel Loop
 | Step | Outcome |
 |---|---|
-| Channel 1 — ‹type› | ‹settled facts: authMode for Web Chat, resolved site/UrlPathPrefix or phone number, ESD/routing state› |
+| Channel 1 — ‹type› | ‹settled facts: audience for Web Chat, resolved site/UrlPathPrefix or phone number, ESD/routing state› |
 | Advance | ‹next named type› named up front in the request → wired next without a between-branch prompt |
 | Channel 2 — ‹type› | re-entered Checkpoint 3; ‹settled facts for this branch› |
 | Go-live | all named channels wired; proceed to go-live |
@@ -94,15 +98,15 @@ Help Agent setup runs as four checkpoints: identity → grounding → channel �
 Checkpoint ‹n — name›. This agent will ‹map the user's stated needs to the design in one line: knowledge-grounded Q&A from Salesforce Knowledge, support-case create/update, and escalation to a live human when needed›, delivered as ‹the channel the user named, e.g. a Web Chat widget on their site›.
 
 ## Decisions Needed
-- ‹Question 1 — offered default› (e.g. Agent name — `Help Agent`, API name `Help_Agent`)
+- ‹Question 1 — offered default› (e.g. Agent name — `Help Agent`)
 - ‹Question 2 — offered default› (e.g. Language — `en_US`)
 - ‹Question 3 — offered default› (e.g. Greeting, Tone)
 - ‹…the real choices for THIS checkpoint only; for a multi-option fork, list the actual alternatives found (e.g. each Live LWR site by Name + UrlPathPrefix) and never pick for the user›
 
 ## Checkpoint Roadmap
-- Readiness (silent, before provisioning): confirm licenses / Einstein Agent User → enable Data Cloud → assign the Data Cloud permission sets, in that order.
-- 2 Grounding: connect Salesforce Knowledge via a dedicated Agentforce Data Library, indexing gated to COMPLETED.
-- 3 Channel: deploy the chosen channel + Embedded Service Deployment; confirm `authMode` from who will be chatting.
+- Readiness (silent, before provisioning): confirm features and licence seats, enabling Data Cloud if needed.
+- 2 Grounding: confirm published Knowledge articles for the agent's smart search.
+- 3 Channel: deploy the chosen channel + Embedded Service Deployment; ask who will be chatting.
 - 4 Go-live: embed, publish, and verify with a live round-trip — only after you confirm.
 
 ## Next Action
@@ -111,12 +115,14 @@ Reply with your choices (or accept the defaults) and I'll proceed to the next ch
 
 Fill every `‹…›` from this run's context. Keep to these five sections — the Roadmap names what later checkpoints will do (it is not a settled-fact table and must not claim any of it is done); no provisioning tables, no settled-fact cells for steps not yet reached.
 
+**Voice preference at an earlier checkpoint:** keep the confirmation stop. In the Channel roadmap, name the later read-only discovery (`voice/available-numbers`, then `voice/resell-eligibility` when no number is free), the choice between a free number and buying one on the number-management page (the purchase itself is the user's, in the browser), and the four voice phases that follow (channel, inbound flow, outbound flow, agent script). State that discovery has not run if it has not. Do not claim a number was bought or a channel wired before those calls return. This roadmap does not authorize entering Checkpoint 3 early.
+
 ## Never include
 
 Each of the following is a scored failure:
 
 - A preamble restating the prompt or the request
-- The skills-inventory pre-flight roll call (the eight `OK:` / `resolve-at-runtime:` dependency lines). That check is silent and for your own awareness — it is **not** part of the deliverable. Only name a sibling skill in the report if a delegation step actually reached it and it could not be resolved, and then only that one skill, as a one-line `Blocking Issues` entry.
+- A sibling-skill dependency roll call. This skill delegates only Knowledge enablement, and only when Knowledge is off; do not list other skills as dependencies.
 - "End of report." trailers
 - Decorative `---` / `===` rules
 - `Scope`, `Assumptions`, `Out-of-Scope`, `Architecture`, `Options Considered`, `Next Steps`, `Steps:`, or `Outcome Gate:` sections

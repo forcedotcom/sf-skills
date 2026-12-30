@@ -92,38 +92,12 @@ check scripts split by coupling:
 
 ---
 
+Read the [security scope](references/common/security-scope.md) before installing dependencies,
+using an org session, or building or deploying metadata.
+
 ## Preconditions: verify before editing
 
-| # | Requirement | Verify | If missing |
-|---|---|---|---|
-| 1 | It's a `uiBundles/*/src/` project (React or Angular) | Project structure matches | Not a UI Bundle → route to the correct skill |
-| 2 | Platform SDK, UI Bundle, and build-plugin siblings installed and aligned (≥11.49.3) | `package.json` in the UI bundle dir | Tell user to align and upgrade them; cannot proceed |
-| 3 | You can identify where the app mounts | Read the entry file (see the framework reference) | No clear mount point → ask user to point it out |
-| 4 | Target org actually supports API v68.0+ (runtime label GraphQL for UI Bundles ships in Release 264) | Run the runtime org-release check below | Org's max API version is below v68.0 (Release 262 or older) → cannot proceed; retarget a Release 264+ org or upgrade the org |
-| 5 | The bundle is authenticated B2E or the request/context explicitly identifies a B2C site, not B2B | Run the bundle-type detection below and use the request/context for site product identity | Explicit B2B → reject; site type not explicit → ask the user and stop until confirmed; B2C also requires precondition 6 |
-| 6 | For B2C only, an admin has enabled `GraphQLApiOrgPrefForGuestUsers` | Ask the admin to confirm the org preference is already enabled | Do not enable it; explain that guest GraphQL returns HTTP 403 without it and stop (dependency: W-23854208) |
-
-**Runtime org-release check (precondition 4).** The `platform.labels` GraphQL path that resolves labels at runtime for UI Bundles ships in Salesforce Release 264 (API v68.0 or higher). A `sourceApiVersion` in `sfdx-project.json` records what you declared, not what the org supports, so a newer CLI pointed at an older org can pass a static file check and then fail at runtime. Query the org's actual maximum API version before wiring anything:
-
-```bash
-bash <SKILL_DIR>/scripts/check-org-api-version.sh <org-alias-or-username>
-```
-
-Exit `0` → the org supports v68.0+, proceed. Exit `1` → the org is too old or unreachable; do not write i18n wiring or labels, report the version mismatch to the user and stop. (`sf api request rest` inside the script keeps authentication at the CLI transport layer, so no access token enters context.)
-
-**Bundle-type detection (precondition 5).** The bundle's type decides which localization branch applies. It is framework-agnostic (pure Salesforce metadata). Pass the full path to the bundle dir; the script derives the metadata root from it, so the current directory does not matter:
-
-```bash
-bash <SKILL_DIR>/scripts/detect-bundle-type.sh <path-to-uiBundles/<name>/ dir>
-```
-
-Act on the exit-code contract: `0` → authenticated app (B2E or in-core internal), use the B2E branch; `10` → bound public site app-container candidate, meaning metadata proves site binding and guest access but **not** B2C versus B2B; `11` → bound non-public/unsupported site, stop; `12` → both CustomApplication and one site binding exist, ask which runtime context is the localization target; `13` → multiple matching Experience site bindings, show the reported site names and ask which site/runtime context is the target; `2` → unbound/unknown, report the script output and stop rather than guessing.
-
-For exit `10`, route by explicit request/context: if it says **B2C**, confirm precondition 6 and use the B2C branch; if it says **B2B**, reject it; if product type is not explicit, ask the user whether the site is B2C or B2B and stop until confirmed. For exits `12` and `13`, require the user to choose the runtime context (and site for exit `13`), then apply that branch's fallback and prerequisites. Never infer B2C from `DigitalExperienceConfig`, `appSpace`, `appContainer`, or `AUTHENTICATED_WITH_PUBLIC_ACCESS_ENABLED`; the authentication value means guest access is enabled.
-
-For B2C, only an org admin may enable `GraphQLApiOrgPrefForGuestUsers`; never provision or change it. Without it, guest label requests return HTTP 403. Track availability through W-23854208.
-
-If a precondition isn't met, stop: report the specific block to the user and record a plan item to return once it's resolved. Do not add i18n wiring or TODO markers to a B2B or unknown bundle.
+Follow the [project preflight](references/common/preflight.md) to check the bundle, SDK versions, entry point, target org release, and B2E or B2C context. Resolve a failed or ambiguous check before editing.
 
 ---
 
@@ -166,6 +140,18 @@ Developer confirms the list (or edits it to remove false positives).
 
 ### Step 2: Extract
 
+**Before any edits:** From the target UI bundle, run both the manifest and framework wiring
+checks shown in Steps 3 and 4. Treat a usage error (`64`), an inspection error (`74`), or
+an unexpected status as a stop. Report the diagnostic and resolve the failure before
+editing labels, components, manifests, or boot wiring. Check again after any change to
+the source that affects the decision.
+
+The wiring check recognizes documented patterns in source. When it finds no recognized
+wiring (`1`), check the existing entry point and i18n files before proposing a scaffold.
+When wiring is partly recognized (`2` or `3`), identify the existing code and confirm the
+specific gap before changing it. Preserve any setup you find. If you cannot establish the
+current state, pause for review.
+
 **Goal:** For each confirmed string, add a Custom Label and replace the literal with a translation call.
 
 **Action for each string:**
@@ -204,7 +190,7 @@ Every confirmed string has both a `CustomLabels` entry and a translation call in
      "c:Save_Failed_Message",
    ];
    ```
-   If the file doesn't exist yet, Step 4 scaffolds it; the completion check below reports its absence, so don't test for the file by hand.
+   If the file is absent, use the Step 4 wiring decision to create only the missing files.
 
 **Completion criterion:**
 Run `check-manifest-registered.sh` from the UI bundle dir (it scans `src/` relative to the current directory) and report any errors it returns. It owns the deterministic inspection: it cross-checks every translation call site against the manifest and treats a missing `label-manifest.ts` (when call sites exist) as a failure. A key that's called but not registered renders as its own literal name at runtime with no error, the silent-fail trap this guards.
@@ -214,7 +200,10 @@ cd <path-to-uiBundles/<name>/ dir>   # scripts scan src/ relative to here
 bash <SKILL_DIR>/scripts/check-manifest-registered.sh --framework <framework>
 ```
 
-Branch on the exit code: `0`, every key is registered (or there are no call sites to gate), proceed. `1`, the manifest is missing or the listed keys aren't in it; scaffold or add them (Step 4 scaffolds the file) and re-run. `64`, usage error, the source dir doesn't exist (wrong cwd or bad argument); this is **not** a "keys missing" result, do not scaffold or register, fix the path and re-run.
+Branch on the exit code:
+- `0` — the scan completed and every recognized key is registered, or it found no literal call sites.
+- `1` — register the reported keys in the existing manifest. If the manifest is missing, follow the Step 4 wiring decision, then rerun this check.
+- `64`, `74`, or any unexpected status — stop and resolve the input or inspection failure before editing or proceeding.
 
 **Pause:** "Added N entries to label-manifest.ts. check-manifest-registered.sh passed: [confirm]."
 
@@ -227,7 +216,7 @@ command, the wiring code, and the B2E vs B2C fallback configuration are all in t
 reference (`references/<framework>/localize.md` and its `i18n-setup.md`).
 
 **Check:**
-Run `check-i18n-wired.sh` from the UI bundle dir (it scans `src/` relative to the current directory) and report what it returns. The script owns the whole deterministic inspection: it looks for the framework's i18n wiring (React: an `initI18n()` init file called at boot; Angular: `provideTranslateService`/`TranslateModule.forRoot` registering a custom `TranslateLoader`, loaded at boot via `TranslateService.use`), and when that exists it also reports whether the label manifest is imported and actually reaches the label backend/loader. Do not re-derive any of this by reading files yourself.
+Run `check-i18n-wired.sh` from the UI bundle dir (it scans `src/` relative to the current directory) and report what it returns. The script owns the whole deterministic inspection: it looks for the framework's i18n wiring (React: an `initI18n()` init file called at boot; Angular: `provideTranslateService`/`TranslateModule.forRoot` registering a custom `TranslateLoader`, loaded at boot via `TranslateService.use`), and when that exists it also reports whether the label manifest is imported and actually reaches the label backend/loader. Use the exit code to decide what needs verification in the existing source.
 
 ```bash
 cd <path-to-uiBundles/<name>/ dir>   # scripts scan src/ relative to here
@@ -236,16 +225,16 @@ bash <SKILL_DIR>/references/<framework>/check-i18n-wired.sh
 
 Branch on the **exit code** (the printed message names the specific file/symbol for your report, but the decision is the code):
 - Exit `0` → fully wired, the manifest reaches the label backend/loader; just add new keys.
-- Exit `1` → no i18n wiring exists; scaffold the whole setup per the framework reference.
-- Exit `2` → the wiring exists but is incomplete (React: init not called at boot; Angular: loader not registered, or registered but no boot-time `TranslateService.use`); do **not** re-scaffold or overwrite it. Add only the missing wiring the message names, then re-run.
+- Exit `1` → no recognized wiring. Scaffold per the framework reference only after verifying the existing entry point and i18n files.
+- Exit `2` → the wiring exists but is incomplete (React: init not called at boot; Angular: loader not registered, or registered but no boot-time `TranslateService.use`); do **not** re-scaffold or overwrite it. Verify the gap named in the message, add only the missing wiring, and rerun the check.
 - Exit `3` → wired at boot but the script **could not confirm** the manifest reaches the backend/loader. This last check is a textual heuristic: the manifest may be wired through a variable, spread, factory, or helper the script can't see, so treat exit 3 as "verify before editing," not "definitely broken." Open the file the message names and confirm before reconciling; never re-scaffold or duplicate wiring that already works.
-- Exit `64` → usage error: the source dir doesn't exist (wrong cwd or bad argument). This is **not** a "no wiring" result; do not scaffold. Fix the path and re-run.
+- Exit `64`, `74`, or any unexpected status → stop before editing, scaffolding, or deployment. Resolve the input or inspection failure and rerun both checks.
 
 **B2C override — applies even at exit `0`:** the wiring check only proves i18n *exists*, not that it is correct for B2C. A seed with B2E wiring — `dir = ctx.dir` and a loader with **no** `labelFallback` — passes `check-i18n-wired.sh` at exit `0` but is **wrong for a B2C site**. If the site is B2C, don't stop at "add new keys": open `src/i18n/index.ts` (or the framework's init file) and, using `resolvedLang` (= `SFDC_ENV.language || ctx.lang`; the detector does not read `SFDC_ENV.language`), (a) add `labelFallback: "USER_DEFAULT"`, (b) set direction from it — `i18next.dir(resolvedLang)`, never `ctx.dir`, and (c) initialize in it — React `lng: resolvedLang` in `i18next.init`; Angular `translate.use(resolvedLang)`. See `references/<framework>/i18n-setup.md`. Never leave B2E wiring on a B2C site.
 
 **Completion criterion:**
 The i18n wiring exists and is called once at boot; the manifest reaches the label backend/loader. For B2C, all three `resolvedLang` overrides are applied — `USER_DEFAULT` fallback, display language (React `lng`, Angular `translate.use`), and `i18next.dir(resolvedLang)` direction — not the seed's B2E defaults.
-Follow the framework reference for the exact scaffold and never clobber existing wiring.
+Follow the framework reference for the exact scaffold. Rerun both checkers after edits. Before Step 5, the manifest check must pass and the wiring must be confirmed, including manual verification for any unresolved heuristic result.
 
 **Pause:** "i18n setup [exists / created]. It's loaded at boot: [confirm]."
 

@@ -1,0 +1,4 @@
+{"components":[
+ {"type":"DataStreamBundle","config":{"connectorType":"MORECONNECTORS","bundleName":"sfm_ServiceNow_Knowledge_Article_Bundle","bundleConfig":{"connectionName":"${DC_CONNECTION}","fetchImmediately":true}}},
+ {"type":"DataSemanticSearch","config":{"dataKitName":"sfm_ServiceNow_Knowledge_Article_Data_Kit","searchIndexName":"sfm_ExternalKnowledgeArticle","dataSpaceName":"default"}}
+]}

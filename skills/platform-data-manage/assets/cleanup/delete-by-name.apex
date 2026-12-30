@@ -33,7 +33,8 @@ System.debug('Mode: ' + (previewOnly ? 'PREVIEW ONLY' : '⚠️  DELETE MODE'));
 System.debug('═══════════════════════════════════════════════════════════════');
 System.debug('');
 
-// Query Accounts
+// Prefer deleting by IDs captured during the creation run rather than by name pattern.
+// Name patterns can match records you did not create.
 List<Account> accountsToDelete = [
     SELECT Id, Name, CreatedDate, CreatedBy.Name
     FROM Account
@@ -228,13 +229,5 @@ sf data delete bulk \
   --file delete-accounts.csv \
   --sobject Account \
   --target-org myorg \
-  --wait 30
-
-# For permanent delete (hard delete):
-sf data delete bulk \
-  --file delete-accounts.csv \
-  --sobject Account \
-  --target-org myorg \
-  --hard-delete \
   --wait 30
 */

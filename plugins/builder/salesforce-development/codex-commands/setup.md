@@ -6,3 +6,5 @@ Use only arguments supplied in the current user request or a subsequent explicit
 
 Codex presentation/input rules:
 Run the shared check-tools runtime. Treat its JSON as authoritative. Use the shared Phase 1 fallback presentation from the packaged platform-environment-validate skill; no post-tool banner is assumed. Preserve confirmation before installs. PATH changes may require a new Codex session. Name available Codex workflows when presenting next steps.
+
+Codex sandbox (optional): if `sf` commands fail with EPERM on `~/.sf` or cannot reach the org, offer the sandbox profile. Run `<plugin-root>/scripts/sf-context codex-sandbox plan`, show the user its diff, and only after an explicit yes run `<plugin-root>/scripts/sf-context codex-sandbox apply --yes` with `sandbox_permissions="require_escalated"` (it writes `~/.codex/config.toml`, outside the sandbox). If it refuses, show the manual steps it prints. Tell the user to restart Codex afterward.

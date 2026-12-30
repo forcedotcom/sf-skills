@@ -1,7 +1,7 @@
 {
   "name": "salesforce-development",
   "displayName": "Salesforce Development",
-  "version": "2.6.0",
+  "version": "2.11.0",
   "description": "Build Salesforce apps and agents using these core building blocks: metadata, Apex, deploy/retrieve, security, reporting, and generated installed-versus-available capability discovery.",
   "author": { "name": "Salesforce", "url": "https://github.com/forcedotcom/sf-skills" },
   "license": "Apache-2.0",
@@ -17,6 +17,13 @@
       "options": ["full", "plain", "off"],
       "default": "full"
     },
+    "skills_first": {
+      "type": "string",
+      "title": "Skills-first enforcement",
+      "description": "How raw sf calls that an installed skill owns are handled: enforce (default) blocks the raw call until the owning skill runs, advisory warns and lets the call run, off stays silent. The SF_PLUGIN_SKILLS_FIRST environment variable overrides this. Deploy safety gates are not affected.",
+      "options": ["enforce", "advisory", "off"],
+      "default": "enforce"
+    },
     "plugin_match_sensitivity": {
       "type": "string",
       "title": "Plugin recommendation",
@@ -25,11 +32,10 @@
       "default": "standard"
     },
     "headless_360_enabled": {
-      "type": "string",
+      "type": "boolean",
       "title": "Headless 360 MCP server",
       "description": "Enable the optional org-specific Headless 360 MCP server. Disabled by default; enabling requires the server to be activated in the target org.",
-      "options": ["disabled", "enabled"],
-      "default": "disabled"
+      "default": false
     }
   },
   "skills": "./skills/",
@@ -107,7 +113,7 @@
           },
           {
             "type": "command",
-            "if": "Bash(sf data query *)",
+            "if": "Bash(sf data *)",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/sf-context skills-first-advisory"
           },
           {
@@ -127,6 +133,16 @@
           },
           {
             "type": "command",
+            "if": "Bash(sfdx *)",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/sf-context skills-first-advisory"
+          },
+          {
+            "type": "command",
+            "if": "Bash(sf force:*)",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/sf-context skills-first-advisory"
+          },
+          {
+            "type": "command",
             "if": "Bash(*sf-context plugin-install * --accept-proposed*)",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/sf-context skills-first-advisory"
           },
@@ -139,6 +155,15 @@
             "type": "command",
             "if": "Bash(sf template generate project*)",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/sf-context scaffold-gate"
+          }
+        ]
+      },
+      {
+        "matcher": "PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/sf-context skills-first-advisory"
           }
         ]
       },

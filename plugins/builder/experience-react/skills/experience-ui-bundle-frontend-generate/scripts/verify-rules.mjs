@@ -16,9 +16,11 @@
 // Windows paths and spaces survive the shell.
 //
 // Exit 0 if no violations are found.
-// Exit 1 with every violation listed (rule + matching file paths) if any
-// are found — fix them before considering the task complete, even if lint
-// and build passed.
+// Exit 1 if any violation is found (every one listed with rule + file path —
+// fix them before considering the task complete, even if lint and build
+// passed), or if the given paths contain zero eligible files (.ts/.tsx/.js/
+// .jsx/.html outside node_modules/dist/build): nothing was checked, so "no
+// violations" would be a false pass. Pass the bundle's src/ and index.html.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -83,6 +85,14 @@ for (const t of targets) {
   collectFiles(t, files);
 }
 
+if (files.length === 0) {
+  console.error(
+    `ERROR: no eligible files (${[...INCLUDE_EXT].join(", ")}) found in: ${targets.join(" ")} — nothing was verified. ` +
+      "Pass the bundle's src/ directory and index.html (or the specific files you edited).",
+  );
+  process.exit(1);
+}
+
 let found = false;
 
 for (const rule of RULES) {
@@ -111,5 +121,5 @@ if (found) {
   process.exit(1);
 }
 
-console.log(`SUCCESS: No hard-rule violations found in: ${targets.join(" ")}`);
+console.log(`SUCCESS: No hard-rule violations found in ${files.length} file(s) under: ${targets.join(" ")}`);
 process.exit(0);

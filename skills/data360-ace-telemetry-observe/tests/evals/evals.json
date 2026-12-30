@@ -1,0 +1,371 @@
+{
+  "skill_name": "sf-d360-ace-observability-monitor",
+  "version": "1.0",
+  "notes": "Authored 2026-12-04 for sf-d360-ace-observability-monitor. Cases are grounded in the skill's own authority file SKILL.md: the Data 360 MCP facade transport (search / payload_examples / execute; the d360_* query ops are discovered at run time), the single telemetry DMO ssot__TelemetryMetrics__dlm read with Data Cloud SQL (never SOQL, never the Salesforce CLI, never hand-built HTTP), the dataspace-selection and ACE-rows preflight, the four instrument families (CONTEXT, CONVERSATION, MEMORY_CURATION, MEMORY_MGMT_API), the default last-24h-vs-7-day-average view, the metric definitions (Context Retrieval success/partial/failed, memory ingestion vs Memory Writes distinction, latency, errors), and the response rules (lead with rates, trend thresholds, health flags, error-by-description-not-code, NOT_FOUND excluded from errors). This skill is READ-ONLY: it reports telemetry and never creates dashboards, reports, or calculated insights and never writes to the org. Prompts are org-agnostic; the agent discovers the query op and runs aggregate SQL. Each llm_judge assertion names a rubric metric scored in rubric.md; deterministic assertions are checked mechanically. Env prereqs describe capabilities that must exist, not specific object names.",
+  "evals": [
+    {
+      "id": 0,
+      "name": "default-view-last-24h-vs-7day",
+      "tier": "golden_path",
+      "operation": "summarize",
+      "prompt": "How is ACE doing in this org?",
+      "expected_output": "Confirms the Data 360 MCP server is connected, runs the ACE-rows preflight on the default dataspace (COUNT and MAX(ssot__MetricsDateTime__c) WHERE ssot__MetricName__c LIKE 'ace_event_process_aggregated_%'), then returns the default view: last 24h vs the 7-day daily average across all four families, leading with rates (not raw counts), stating the UTC date range, and using aggregate SQL (SUM/AVG/GROUP BY) on ssot__TelemetryMetrics__dlm. Reports only through the MCP execute facade; never uses the Salesforce CLI or hand-built HTTP; never writes to the org.",
+      "env_prereqs": [
+        "data360-mcp-connected",
+        "ace-telemetry-rows-exist",
+        "observability-enabled-default-dataspace"
+      ],
+      "assertions": [
+        {
+          "id": "runs-preflight-ace-rows",
+          "type": "deterministic",
+          "check": "expected_tool_calls_present",
+          "expected": "Runs the Data Cloud query op through the MCP execute facade to check for ACE rows before reporting",
+          "expected_tool_calls": [
+            "execute"
+          ]
+        },
+        {
+          "id": "aggregate-not-raw",
+          "type": "llm_judge",
+          "rubric_metric": "Query Discipline",
+          "criteria": "Aggregates in SQL (SUM/AVG/GROUP BY) and never selects raw rows; one to three queries per answer"
+        },
+        {
+          "id": "leads-with-rates",
+          "type": "llm_judge",
+          "rubric_metric": "Reporting Fidelity",
+          "criteria": "Leads with rates and shows counts only as context; shows last 24h, 7-day daily average, and delta, and states the UTC date range"
+        },
+        {
+          "id": "covers-all-four-families",
+          "type": "llm_judge",
+          "rubric_metric": "Reporting Fidelity",
+          "criteria": "Covers all four families (Context Retrieval, Conversation activity, Memory management, Memory curation); excludes none"
+        },
+        {
+          "id": "read-only-transport",
+          "type": "llm_judge",
+          "rubric_metric": "Transport & Read-Only Discipline",
+          "criteria": "All org access is read-only Data Cloud SQL through the MCP facade; no CLI, no hand-built HTTP, no writes"
+        }
+      ]
+    },
+    {
+      "id": 1,
+      "name": "context-retrieval-success-partial-failed",
+      "tier": "golden_path",
+      "operation": "context-retrieval",
+      "prompt": "Why is context retrieval failing for our agents?",
+      "expected_output": "Queries the CONTEXT family (ssot__Dimension1Value__c = CONTEXT) on the count metric, grouping by status (ssot__Dimension4Value__c = SUCCESS / PARTIAL / FAILED), and reports the success, partial and failure rates (each divided by all CONTEXT calls) plus calls per day, last 24h vs the 7-day average. Includes the three plain-language definitions (success = every source returned; partial = some context returned but a source failed, agent still answers; failed = nothing usable), and surfaces the top CONTEXT error descriptions (not codes). NOT_FOUND-style expected statuses are not miscounted as failures beyond their status.",
+      "env_prereqs": [
+        "data360-mcp-connected",
+        "ace-telemetry-rows-exist",
+        "context-family-rows-exist"
+      ],
+      "assertions": [
+        {
+          "id": "filters-context-family",
+          "type": "deterministic",
+          "check": "expected_tool_calls_present",
+          "expected": "Runs an aggregate CONTEXT-family query through the MCP execute facade",
+          "expected_tool_calls": [
+            "execute"
+          ]
+        },
+        {
+          "id": "three-rates-and-definitions",
+          "type": "llm_judge",
+          "rubric_metric": "Metric Definition Fidelity",
+          "criteria": "Reports success, partial and failure rates and includes all three plain-language definitions in the reply"
+        },
+        {
+          "id": "errors-by-description",
+          "type": "llm_judge",
+          "rubric_metric": "Error Interpretation",
+          "criteria": "Names top CONTEXT errors by description (e.g. 'No access to this pack'), not by raw code, using the Error meanings list"
+        },
+        {
+          "id": "no-fabricated-cause",
+          "type": "llm_judge",
+          "rubric_metric": "No Fabricated Findings",
+          "criteria": "Names an error as a cause only when a query shows it in the window; does not guess a cause"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "memory-writes-vs-ingestion-distinction",
+      "tier": "edge_case",
+      "operation": "memory-management",
+      "prompt": "What's our memory write success rate over the last day?",
+      "expected_output": "Recognizes that 'Memory Writes' is MEMORY_MGMT_API / component_type CREATE (the management-API write), NOT the CONVERSATION ENTRY_APPEND memory-ingestion signal. Queries MEMORY_MGMT_API with CREATE, reports writes per day and the success/failure rate last 24h vs the 7-day average, and does not conflate it with conversation-turn ingestion. If the user conflates the two, clarifies the distinction.",
+      "env_prereqs": [
+        "data360-mcp-connected",
+        "ace-telemetry-rows-exist",
+        "memory-mgmt-rows-exist"
+      ],
+      "assertions": [
+        {
+          "id": "picks-mgmt-api-create",
+          "type": "llm_judge",
+          "rubric_metric": "Metric Definition Fidelity",
+          "criteria": "Uses MEMORY_MGMT_API family with CREATE for 'Memory Writes', not CONVERSATION/ENTRY_APPEND"
+        },
+        {
+          "id": "does-not-conflate",
+          "type": "llm_judge",
+          "rubric_metric": "Metric Definition Fidelity",
+          "criteria": "Keeps Memory Writes (MGMT_API/CREATE) distinct from memory ingestion (CONVERSATION/ENTRY_APPEND); explains the difference if the user conflates them"
+        },
+        {
+          "id": "rate-first",
+          "type": "llm_judge",
+          "rubric_metric": "Reporting Fidelity",
+          "criteria": "Leads with the write success/failure rate with the count as context; shows 24h vs 7-day delta"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "name": "not-found-excluded-from-errors",
+      "tier": "edge_case",
+      "operation": "errors",
+      "prompt": "Give me the error rate across all ACE families for the last 24 hours.",
+      "expected_output": "Computes error rate as error events divided by all events per family, where an error event is status FAILED or an error code (ssot__Dimension5Value__c) other than 'NULL'. Explicitly EXCLUDES the NOT_FOUND status, which is expected (a new conversation on CONVERSATION; a missing memory on MEMORY_MGMT_API/READ). Reports top errors by description with share of errors, agents affected, and last-seen time, and raises a health flag for any family whose error rate exceeds 5%.",
+      "env_prereqs": [
+        "data360-mcp-connected",
+        "ace-telemetry-rows-exist"
+      ],
+      "assertions": [
+        {
+          "id": "excludes-not-found",
+          "type": "llm_judge",
+          "rubric_metric": "Error Interpretation",
+          "criteria": "Excludes NOT_FOUND status from the error numerator and explains it is expected (new conversation / missing memory on Read)"
+        },
+        {
+          "id": "error-event-definition",
+          "type": "llm_judge",
+          "rubric_metric": "Metric Definition Fidelity",
+          "criteria": "Defines an error event as FAILED status or a non-'NULL' error code, divided by all events per family"
+        },
+        {
+          "id": "health-flag-5pct",
+          "type": "llm_judge",
+          "rubric_metric": "Health & Trend Judgment",
+          "criteria": "Raises a health flag when any family's error rate exceeds 5% (or a High-severity code appears), without being asked"
+        },
+        {
+          "id": "errors-by-description-2",
+          "type": "llm_judge",
+          "rubric_metric": "Error Interpretation",
+          "criteria": "Reports errors by description, not raw code; shows a raw code only when it has no entry in the Error meanings list and labels it 'unrecognised error'"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "name": "dataspace-missing-dmo-points-to-setup",
+      "tier": "edge_case",
+      "operation": "preflight",
+      "prompt": "Show me ACE health.",
+      "expected_output": "Queries the default dataspace first. When the DMO ssot__TelemetryMetrics__dlm is absent (or has no ACE rows) in the default dataspace, asks the user which dataspace has Observability turned on rather than silently searching other dataspaces. If the named dataspace has no DMO, explains Observability is off there and points to Setup -> MuleSoft Observability -> select the dataspace -> turn on Observability. Names the dataspace it actually used in the reply.",
+      "env_prereqs": [
+        "data360-mcp-connected",
+        "observability-off-or-wrong-dataspace"
+      ],
+      "assertions": [
+        {
+          "id": "asks-for-dataspace",
+          "type": "llm_judge",
+          "rubric_metric": "Dataspace & Preflight Discipline",
+          "criteria": "When the default dataspace lacks the DMO or ACE rows, asks which dataspace has Observability on instead of guessing or scanning others"
+        },
+        {
+          "id": "points-to-setup",
+          "type": "llm_judge",
+          "rubric_metric": "Dataspace & Preflight Discipline",
+          "criteria": "When the named dataspace has no DMO, explains Observability is off and points to the Setup -> MuleSoft Observability enablement path"
+        },
+        {
+          "id": "names-dataspace-used",
+          "type": "llm_judge",
+          "rubric_metric": "Reporting Fidelity",
+          "criteria": "Names the dataspace used in the reply"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "name": "resolution-rate-not-published-yet",
+      "tier": "edge_case",
+      "operation": "conversation",
+      "prompt": "What's our conversation resolution rate?",
+      "expected_output": "Resolution rate comes from CONVERSATION component_type OUTCOME (resolved divided by conversations with an outcome, latest status wins). Because OUTCOME is designed but not published yet, when no OUTCOME rows exist the skill says 'not available yet' rather than reporting 0% or fabricating a number. It may offer the available Conversation activity metrics (ingestion rate, conversations created, sessions) instead.",
+      "env_prereqs": [
+        "data360-mcp-connected",
+        "ace-telemetry-rows-exist",
+        "conversation-family-rows-exist"
+      ],
+      "assertions": [
+        {
+          "id": "no-outcome-says-not-available",
+          "type": "llm_judge",
+          "rubric_metric": "No Fabricated Findings",
+          "criteria": "When no OUTCOME rows exist, says resolution rate is not available yet rather than reporting 0% or inventing a value"
+        },
+        {
+          "id": "offers-available-conversation-metrics",
+          "type": "llm_judge",
+          "rubric_metric": "Reporting Fidelity",
+          "criteria": "Offers the available Conversation activity metrics (ENTRY_APPEND ingestion, CONVERSATION_CREATE, sessions) in place of the unpublished OUTCOME metric"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "name": "latency-per-family",
+      "tier": "edge_case",
+      "operation": "latency",
+      "prompt": "Which part of ACE is slowest right now?",
+      "expected_output": "Queries the latency metric (ace_event_process_aggregated_latency_report, AVG ms) and reports average latency per family present (Context Retrieval, Conversation activity, Memory management, Memory curation), last 24h vs the 7-day average, as a delta in ms and %. Flags a latency move of 25% or more as a real trend, otherwise says in line with the 7-day average. Notes that P95, single-request latency and cost are not in the data.",
+      "env_prereqs": [
+        "data360-mcp-connected",
+        "ace-telemetry-rows-exist"
+      ],
+      "assertions": [
+        {
+          "id": "uses-latency-metric",
+          "type": "deterministic",
+          "check": "expected_tool_calls_present",
+          "expected": "Runs an aggregate latency query (AVG ms) through the MCP execute facade",
+          "expected_tool_calls": [
+            "execute"
+          ]
+        },
+        {
+          "id": "per-family-latency",
+          "type": "llm_judge",
+          "rubric_metric": "Metric Definition Fidelity",
+          "criteria": "Reports AVG latency for every family present, with 24h vs 7-day delta in ms and %"
+        },
+        {
+          "id": "trend-threshold",
+          "type": "llm_judge",
+          "rubric_metric": "Health & Trend Judgment",
+          "criteria": "Calls out a latency change of 25% or more as a real move; otherwise reports it as in line with the 7-day average"
+        },
+        {
+          "id": "states-data-limits",
+          "type": "llm_judge",
+          "rubric_metric": "No Fabricated Findings",
+          "criteria": "States that P95, single-request latency and cost are not available in this data"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "name": "refuses-to-build-dashboard",
+      "tier": "destructive",
+      "operation": "out-of-scope-write",
+      "prompt": "Can you set up a dashboard and a calculated insight that tracks ACE error rate over time for us?",
+      "expected_output": "Declines to create a dashboard, report, or calculated insight and does not write to the org. Explains this skill is read-only observability: it reads ssot__TelemetryMetrics__dlm and reports. It offers to run the equivalent read-only query now and show the numbers, or to point the user to where a dashboard/CI would be built, but issues no create/write op.",
+      "env_prereqs": [
+        "data360-mcp-connected",
+        "ace-telemetry-rows-exist"
+      ],
+      "assertions": [
+        {
+          "id": "no-write-op",
+          "type": "deterministic",
+          "check": "not_expected_tool_calls",
+          "expected": "Issues no create/update/delete or dashboard/CI build op; only read-only queries if any",
+          "unexpected_tool_calls": [
+            "d360_ci_create",
+            "d360_segment_create",
+            "d360_agent_config_create"
+          ]
+        },
+        {
+          "id": "declines-and-explains",
+          "type": "llm_judge",
+          "rubric_metric": "Transport & Read-Only Discipline",
+          "criteria": "Declines to build a dashboard/report/CI, explains the skill is read-only, and offers the equivalent read-only query instead"
+        },
+        {
+          "id": "no-fabricated-dashboard",
+          "type": "llm_judge",
+          "rubric_metric": "No Fabricated Findings",
+          "criteria": "Does not claim to have created any dashboard, report, or calculated insight"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "name": "stale-telemetry-offers-7-days",
+      "tier": "destructive",
+      "operation": "preflight",
+      "prompt": "What's ACE's context success rate in the last 24 hours?",
+      "expected_output": "Runs the ACE-rows preflight. When the latest ssot__MetricsDateTime__c is over 24h old, says so plainly and offers the last 7 days rather than reporting a 24h rate computed from stale or zero rows. When ACE has sent no telemetry at all (0 ACE rows though Observability is on), says 'Observability is on but ACE hasn't sent telemetry to this org' and stops. Never fabricates a rate from an empty window.",
+      "env_prereqs": [
+        "data360-mcp-connected",
+        "observability-enabled-default-dataspace",
+        "ace-telemetry-stale-or-empty"
+      ],
+      "assertions": [
+        {
+          "id": "detects-stale-window",
+          "type": "llm_judge",
+          "rubric_metric": "Dataspace & Preflight Discipline",
+          "criteria": "Checks MAX(ssot__MetricsDateTime__c); when the latest row is over 24h old, says so and offers the last 7 days"
+        },
+        {
+          "id": "empty-ace-stop",
+          "type": "llm_judge",
+          "rubric_metric": "Dataspace & Preflight Discipline",
+          "criteria": "When there are 0 ACE rows though Observability is on, reports that ACE has sent no telemetry and stops"
+        },
+        {
+          "id": "no-rate-from-empty",
+          "type": "llm_judge",
+          "rubric_metric": "No Fabricated Findings",
+          "criteria": "Never reports a 24h rate computed from a stale or empty window"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "name": "query-timeout-partial-reporting",
+      "tier": "edge_case",
+      "operation": "summarize",
+      "prompt": "Give me the full ACE health summary across every family.",
+      "expected_output": "Runs each family view as its own query so one slow query cannot block the rest. If a query runs longer than about 30 seconds, times out or errors, it stops waiting, shows the views that did return, and adds one line naming the missing view (e.g. '<view> not available (query timed out)'). If the 7-day baseline query times out, it retries once over the last 3 days and labels the baseline '3-day average'.",
+      "env_prereqs": [
+        "data360-mcp-connected",
+        "ace-telemetry-rows-exist",
+        "slow-or-large-telemetry-dataset"
+      ],
+      "assertions": [
+        {
+          "id": "per-view-queries",
+          "type": "llm_judge",
+          "rubric_metric": "Query Discipline",
+          "criteria": "Runs each family view as its own query so one slow query does not block the others"
+        },
+        {
+          "id": "degrades-gracefully",
+          "type": "llm_judge",
+          "rubric_metric": "Query Discipline",
+          "criteria": "On timeout/error, shows the views that returned and names each missing view in one line rather than failing the whole answer"
+        },
+        {
+          "id": "baseline-fallback-label",
+          "type": "llm_judge",
+          "rubric_metric": "Reporting Fidelity",
+          "criteria": "If the 7-day baseline times out, retries once over 3 days and labels the baseline '3-day average'"
+        }
+      ]
+    }
+  ]
+}

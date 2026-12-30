@@ -50,13 +50,13 @@ Dev Hub status for 'my-org':
   Scratch org allocation, Dev Hub preferences, and the scratch org list are not available until Dev Hub is enabled. An empty allocation or a failed exit from those modes means Dev Hub is off, not that the org is unauthenticated.
 
   Enable it (deploys enableScratchOrgManagementPref=true; irreversible):
-    devhub.sh "my-org" --enable            # validate first (dry run)
-    devhub.sh "my-org" --enable --apply    # actually enable
+    devhub.sh 'my-org' --enable            # validate first (dry run)
+    devhub.sh 'my-org' --enable --apply    # actually enable
   Requires ModifyAllData or ModifyMetadata (System Administrator);
   not allowed in a sandbox or an org with a registered namespace.
 
   Manual alternative (Setup UI):
     1. Log in as a System Administrator.
     2. Setup > Quick Find > "Dev Hub" > Dev Hub > turn Enable Dev Hub On.
-    Open it directly: sf org open --path "lightning/setup/DevHub/home" --target-org "my-org"
+    Open it directly: sf org open --path 'lightning/setup/DevHub/home' --target-org 'my-org'
 ```

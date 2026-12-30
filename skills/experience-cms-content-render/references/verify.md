@@ -38,12 +38,3 @@ Report: files written/modified (paths + inserted line ranges); the `npm install`
 run; the typecheck result (clean / fixed N in generated files / skipped) plus any
 environment or pre-existing notes; ref name + identity; renderer type; chosen render
 target; and any HALTs. The skill does NOT run lint, a build, or the dev server.
-
-**Media on an authenticated channel — temporary-limitation note.** When this run
-scaffolds media (`sfdc_cms__{image,audio,video,document}`) whose ref is a `CmsRef`
-(a `contentKey`, read via authenticated Connect / a uiBundle channel), add a note to
-the report: *rendering that media inside an internal app is not supported yet — this
-is a temporary platform limitation planned for a future release; media served from a
-public delivery URL (a `CmsExternalRef`) renders today.* Scaffold normally and do not
-HALT — the note is informational only. Media registered as a `CmsExternalRef` (public
-URL) needs no note.

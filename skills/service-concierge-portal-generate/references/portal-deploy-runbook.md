@@ -8,7 +8,7 @@ The agent script does **not** change here — this is channel/site metadata arou
 
 ## Execution model — Headless first, UI fallback
 
-Every step in §A–§S below is executed headlessly via `sf` CLI + Data API + Metadata API + Tooling API. The Agentforce Orchestrator OrgPerm (§F.4) is enabled via a Connect API POST — no operator UI pause is required. Every Setup-URL fallback in this document is a *last resort* — attempt the headless path first, and only fall back to UI if the headless path returns an unrecoverable error.
+Every step in §A–§S below is executed headlessly via `sf` CLI + Data API + Metadata API + Tooling API. The Agentforce Orchestrator OrgPerm (§F.4) is enabled via a Connect API POST on v68+ orgs. Operator pauses are limited to §F.4.2a (choosing among existing Concierge orchestrators) and the §F.4.1 manual-UI fallback, which applies only on v67 or unsupported orgs where the POST returns `NOT_FOUND`/`UNSUPPORTED_OPERATION`. Every Setup-URL fallback in this document is a *last resort* — attempt the headless path first, and only fall back to UI if the headless path returns an unrecoverable error.
 
 If a non-critical step fails (branding polish, suggestion themes, progressive-rendering toggle), log the failure, continue, and surface the gap to the operator at the end. Do NOT abort the deploy for cosmetic gaps.
 
@@ -47,10 +47,10 @@ At the end of the run, print the live customer-facing portal URL for the operato
 > | 1 | Collect branding + access | §A `AskUserQuestion` × 7 | User confirms values |
 > | 2 | Prerequisite check | §B — `GET /connect/communities` returns 200 | JSON has `communities` array |
 > | 3 | Provision the site | §C — `POST /connect/communities` | Returns `id` (Network Id) |
-> | 4 | Channel + routing + escalation | §E — `sf agent activate` first; if `MESSAGING_CHANNEL_DEV_NAME` not passed in, delegate to `service-digital-engagement-channel-configure` to create the channel (deploy XML with `<sessionHandlerType>AgentforceServiceAgent</sessionHandlerType>` + `<sessionHandlerQueue>` only — `sessionHandlerAsa` is not accepted by the v67 Metadata API); then delegate to `service-agentforce-channel-configure` (Phase 1: queue, Phase 2: Data API PATCH of `SessionHandlerId` + `FallbackQueueId` on the MessagingChannel, Phase 3: escalation question) | SOQL confirms `SessionHandlerId=$BOT_ID`, `FallbackQueueId` set; `BotVersion.Status=Active`; escalation answered by operator |
+> | 4 | Channel + routing + escalation | §E — `sf agent activate` first; if `MESSAGING_CHANNEL_DEV_NAME` not passed in, delegate to `service-digital-engagement-channel-configure` to create the channel (deploy XML with `<sessionHandlerType>AgentforceServiceAgent</sessionHandlerType>` + `<sessionHandlerQueue>` + `<sessionHandlerAsa>` (bot dev name) — omitting `sessionHandlerAsa` fails at every API version with "Missing required Agentforce Service Agent"); then delegate to `service-agentforce-channel-configure` (Phase 1: queue, Phase 2: Data API PATCH of `SessionHandlerId` + `FallbackQueueId` on the MessagingChannel, Phase 3: escalation question) | SOQL confirms `SessionHandlerId=$BOT_ID`, `FallbackQueueId` set; `BotVersion.Status=Active`; escalation answered by operator |
 > | 6 | Retrieve + edit + deploy bundle | §F.0 — retrieve `DigitalExperienceBundle:site/$BUNDLE_NAME`; **edit `sfdc_cms__brandingSet/*/content.json` with the four colors from §A (§D)**; replace home placeholder with 4 Concierge components (empty `attributes: {}`); add `Conversation__c` route + `conversation` view (§F.0.a); flip `authenticationType`; deploy | Retrieve confirms components + route; branding JSON contains user-specified hex values |
 > | 7 | Wire Concierge runtime binding | §F.3.a–d — create `EmbeddedServiceConfig` via Connect API `POST /connect/embeddedmessaging/deployment/setup` (same as Web Chat §C.4, omit `hostDomain`; auto-generates `ESW_*` site + test page), insert NSSE, **deploy AND assign** guest permset to Site's `GuestUserId` | `/webruntime/api/…/concierge/config` returns `deploymentName + siteUrl + scrtUrl` **AND** `SELECT PermissionSet.Name FROM PermissionSetAssignment WHERE AssigneeId=<GuestUserId>` returns the `<Bundle>_Guest_Concierge` row |
-> | 8 | Enable Agentforce Orchestrator + create orchestrator binding | §F.4 — `POST /connect/self-service/setup/agentforceOrchestratorEnablement?includeAgentforceOrchestratorPerms=false` (headless, no operator pause); verify SOQL probe; then `POST /connect/self-service/setup/agentOrchestrator {name, developerName, agentId}` | Connect GET returns orchestrator with agentId |
+> | 8 | Enable Agentforce Orchestrator + reuse or create orchestrator | §F.4 — `POST /connect/self-service/setup/agentforceOrchestratorEnablement?includeAgentforceOrchestratorPerms=false` (enable is headless on v68+; manual UI fallback only on v67/unsupported orgs per §F.4.1); verify SOQL probe; list existing orchestrators (§F.4.2a) — if any exist, confirm with the operator which to use; only if none exist, `POST /connect/self-service/setup/agentOrchestrator {name, developerName, agentId}` then §F.4.4 **Data API** PATCH `NSSE.AgenticCtxtDecorDefinitionId` (not Tooling) | Connect GET returns the chosen/created orchestrator **AND** SOQL shows `NSSE.AgenticCtxtDecorDefinitionId` non-null |
 > | 9 | Deploy the bundle | §G — `sf project deploy start -m DigitalExperienceBundle:site/$BUNDLE_NAME` | Status: Succeeded |
 > | 10 | Publish the site | §I — `POST /connect/communities/$NETWORK_ID/publish`; PATCH `Network.Status=Live` | Site loads at `PUBLISHED_PORTAL_URL` |
 > | 11 | Network guest flags | §L.0 — PATCH `Network.OptionsGuestChatterEnabled=true AND OptionsGuestMemberVisibility=true` (single Data API call). ALSO verify auth ESC `AreGuestUsersAllowed=true` — flip via mdapi + republish if false. | `/concierge/config?asGuest=true` returns 200; SOQL confirms both Network flags + ESC flag true |
@@ -60,7 +60,7 @@ At the end of the run, print the live customer-facing portal URL for the operato
 > | 15 | Experience Builder Security — Clickjack + CSP + LWS | §L.4 — `CustomSite:$WRAPPER_SITE_NAME` mdapi flip `clickjackProtectionLevel=AllowAllFraming`; DEB bundle `mainAppPage/content.json` flip `isLockerServiceEnabled=false, isRelaxedCSPLevel=true`; redeploy + republish | Roundtrip retrieve confirms all 3 |
 > | 16 | AI Experiences toggles | §M — preflight `AiExperienceContextDefinition` describe (skip section on NOT_FOUND). PATCH `Network.OptionsDataCategoryContextPassingEnabled=true, OptionsSlfSrvcPersonalizationEnabled=false`. | Network PATCHes return 204 |
 > | 17 | Bot-routing wiring | §N — 3 writes: `PresenceUserConfigUser` (BotUser → default presence), `GroupMember` (BotUser → fallback queue), `Group.QueueRoutingConfigId` (queue → MessagingSession routing config) | SOQL verify all 3 |
-> | 18 | Search Manager Query Configuration | §O — deploy `searchCustomization` mdapi (channel=`LWRExperienceSiteSearch`, `<selectedObject>` for Case/Knowledge__kav/Product2); §O.5 PATCH `NSSE.SearchCustomizationId=$SEARCH_CUST_ID` | Roundtrip retrieve confirms |
+> | 18 | Search Manager Query Configuration | §O — deploy `searchCustomization` mdapi (channel=`CustomChannel`, `<selectedObject>` for Case/Knowledge__kav/Product2); §O.4 Tooling PATCH `NSSE.SearchCustomizationId=$SEARCH_CUST_ID`, then republish | Roundtrip retrieve confirms; Tooling query of NSSE returns the Id |
 > | 19a | S.1 — Member profiles *(only for auth paths)* | §S.1 — 4× `POST /sobjects/NetworkMemberGroup {NetworkId, ParentId=<ProfileId>}` for Customer Community × 4 | SOQL count ≥ 5 (incl. SysAdmin) |
 > | 19b | S.2 — Login & Reg + reCAPTCHA | §S.2 — PATCH `NetworkAuthApiSettings` booleans + `RecaptchaScoreThreshold` via Data API | Row PATCHed; SOQL confirms fields |
 > | 19c | S.3 — Head Markup verify | §S.3 — grep bundle `mainAppPage/content.json` for `headMarkup` key (default-populated) | Key present |
@@ -270,7 +270,7 @@ Delegate to **`service-agentforce-channel-configure`** (all three phases). Pass:
 
 That skill will:
 - Phase 1: resolve or create the fallback queue
-- Phase 2 Branch A: bind the agent via Data API PATCH — `sessionHandlerAsa` is NOT accepted by the v67 Metadata API, so the channel XML is deployed with only `<sessionHandlerType>AgentforceServiceAgent</sessionHandlerType>` + `<sessionHandlerQueue>`, then bound via `sf api request rest --method PATCH -o $ORG "/services/data/v67.0/sobjects/MessagingChannel/<CHAN_ID>" --body "{\"SessionHandlerId\":\"<BOT_ID>\",\"FallbackQueueId\":\"<QUEUE_ID>\"}"`. Bot must be Active before the PATCH. Verify `SessionHandlerId` + `FallbackQueueId` non-null via SOQL.
+- Phase 2 Branch A: bind the agent via Data API PATCH — include `<sessionHandlerAsa>` in the channel XML (always required at every API version, v67 included — a deploy without it fails with "Missing required Agentforce Service Agent", and the bot must already be Active), then bind via `sf api request rest --method PATCH -o $ORG "/services/data/v67.0/sobjects/MessagingChannel/<CHAN_ID>" --body "{\"SessionHandlerId\":\"<BOT_ID>\",\"FallbackQueueId\":\"<QUEUE_ID>\"}"`. Bot must be Active before the PATCH. Verify `SessionHandlerId` + `FallbackQueueId` non-null via SOQL.
 - Phase 3: ask the operator about outbound escalation and wire the `connection customer_web_client:` block if requested
 
 ## Step F — Deploy Concierge components into the bundle
@@ -278,12 +278,12 @@ That skill will:
 > **Successful headless path (one recipe, run top-to-bottom):**
 >
 > 1. **Welcome Greeting + Prompt Bar + Chiclet on Home** → three `runtime_service_concierge:*` components inside `sfdc_cms__view/home/content.json`. Set `textAlignment` and `customGreeting` on `conciergeWelcomeGreeting`. **Do NOT populate credential attributes** on `conciergePromptBar`/`conciergeChicletGroupContainer` — v67 DEB strips them. `conciergeChat` goes on the Conversation page only. See §F.0 for the JSON snippets.
-> 2. **Link prompt bar to Query Configuration** → does NOT live on the component. Lives on `NetworkSelfServiceExtension.SearchCustomizationId` (per-Network row). Recipe in §O.5.
+> 2. **Link prompt bar to Query Configuration** → does NOT live on the component. Lives on `NetworkSelfServiceExtension.SearchCustomizationId` (per-Network row). Recipe in §O.4.
 > 3. **Concierge Conversation page** → `sfdc_cms__route/Conversation__c/` + `sfdc_cms__view/conversation/`. **`urlPrefix` must be `conversation`, not `concierge`.** Copy both directories from a working reference bundle (see §F.0.a); do NOT hand-author the stringly-typed JSON.
 > 4. **Credentials on `conciergeChat`** → **no-op at the metadata layer**. Runtime resolves Org_ID / ESD_Developer_Name / siteURL / scrt2URL from `EmbeddedServiceConfig` + `NetworkSelfServiceExtension` + `Site` + `Network` at page-render time.
 > 5. **Concierge Sidebar in Theme Footer** → add `runtime_service_concierge:conciergeNavigationBar` to the `footer` region of `sfdc_cms__themeLayout/scopedHeaderAndFooter/content.json`. See §F.0 for the JSON shape.
 >
-> The whole stage is a single mdapi deploy of the bundle (Step G) + one NSSE PATCH (§O.5).
+> The whole stage is a single mdapi deploy of the bundle (Step G) + one NSSE PATCH (§O.4).
 
 **The retrieve/edit shape depends on `$BUNDLE_TYPE` from Step C.** `sf project retrieve start` must run from a valid SFDX project workspace (`sfdx-project.json` at cwd or above).
 
@@ -737,7 +737,7 @@ done
 - ✅ `TOGGLE_STATE=ON` → proceed with §F.4.2.
 - ❌ `TOGGLE_STATE=OFF` (both attempts) → toggle is genuinely OFF → proceed to §F.4.1 (headless enable).
 
-**F.4.1 — Headless enable via Connect API (fully headless — no operator pause).**
+**F.4.1 — Headless enable via Connect API (v68+; manual UI fallback on v67/unsupported orgs).**
 
 Enable Agentforce Orchestrator headlessly:
 
@@ -779,7 +779,20 @@ BOT_ID=$(sf data query -o "$ORG" -q "SELECT Id FROM BotDefinition WHERE Develope
   | python3 -c "import sys,json;print(json.load(sys.stdin)['result']['records'][0]['Id'])")
 ```
 
-**F.4.3 — Create the Orchestrator + Retriever + Parameters via one Connect POST.**
+**F.4.2a — Look for an existing Orchestrator before creating one.**
+
+An operator may already have configured an Orchestrator in this org (an org can have several with `AgenticContextDecoratorType=Concierge`, and binding one to the site is explicit — §F.4.4), so don't create one blindly. List the existing **Concierge** orchestrators first (other `AgenticContextDecoratorType` values are not candidates — the site only binds a Concierge one, and the create in §F.4.3 makes a Concierge one):
+
+```bash
+sf data query -o "$ORG" -q "SELECT Id, DeveloperName, MasterLabel, Status, AgenticContextDecoratorType FROM AgenticCtxtDecorDefinition WHERE AgenticContextDecoratorType = 'Concierge'" --json
+sf api request rest -o "$ORG" --method GET \
+  "/services/data/v67.0/connect/self-service/setup/agentOrchestrator"   # shows each orchestrator's agentIds; read only the entries whose id is in the query result
+```
+
+- **One or more Concierge records returned** → do NOT create. Ask the operator which to use (`AskUserQuestion`, one option per record labelled `MasterLabel (DeveloperName, Status)`, noting which already list `$BOT_ID` in `agentIds`). Set `ORCHESTRATOR_ID` to the chosen `Id`, skip §F.4.3, and continue at §F.4.4 to bind it to the site. If the chosen orchestrator's `agentIds` does not include `$BOT_ID`, **warn the operator** that the orchestrator is not wired to this agent and let them decide (pick another, or fix the agent in Setup → Agentforce Orchestrator) — never modify or delete an existing orchestrator from here.
+- **Zero Concierge records** → proceed to §F.4.3 to create one, then bind it to the site in §F.4.4, even if the org has orchestrators of other types.
+
+**F.4.3 — Create the Orchestrator + Retriever + Parameters via one Connect POST** *(only when §F.4.2a found no existing orchestrator)*.
 
 ```bash
 cat > /tmp/orch.json <<EOF
@@ -809,17 +822,21 @@ sf api request rest -o "$ORG" --method POST \
 | `greetingPrompt` | Optional | DeveloperName of a `GenAiPromptTemplate` (Flex type). |
 | `enableRecommendations` | Optional | Boolean. |
 
-Response: `{"orchestratorId":"1iE...UAM"}`. Capture this for verification.
+Response: `{"orchestratorId":"1iE...UAM"}`. Capture this as `ORCHESTRATOR_ID` for §F.4.4 and verification.
 
-**F.4.4 — NO NSSE PATCH on v67.** On v67, `NetworkSelfServiceExtension` has no `AgenticCtxtDecorDefinitionId` field. Binding is implicit: an org can only have one Orchestrator with `AgenticContextDecoratorType=Concierge`, and every LWR Concierge site picks it up automatically. Skip this step on v67. On v68+ where the NSSE field exists, PATCH it:
+**F.4.4 — Bind the chosen Orchestrator to the site (required — it is NOT implicit).** An org can have more than one Orchestrator with `AgenticContextDecoratorType=Concierge`, so the site does not pick one up on its own — bind the one the operator chose in §F.4.2a (or the one §F.4.3 just created) via `NetworkSelfServiceExtension.AgenticCtxtDecorDefinitionId`. Skipping it leaves Setup → AI Experiences → Agentforce Orchestrator empty. Before binding, if `$BOT_ID` is not in that orchestrator's `agentIds` (§F.4.5 shows them), warn the operator and get their decision first.
+
+**Use the Data API sObject endpoint, NOT the Tooling API.** The field exists only on the Data API `NetworkSelfServiceExtension`; the Tooling API sObject of the same name returns `INVALID_FIELD: No such column 'AgenticCtxtDecorDefinitionId'`. (The reverse holds for `SearchCustomizationId`, §O.4 — Tooling-only.)
 
 ```bash
-# ONLY run this block on v68+ orgs
 NSSE_ID=$(sf data query -o "$ORG" -q "SELECT Id FROM NetworkSelfServiceExtension WHERE NetworkId='$NETWORK_ID' LIMIT 1" --json \
   | python3 -c "import sys,json;print(json.load(sys.stdin)['result']['records'][0]['Id'])")
 sf api request rest -o "$ORG" --method PATCH \
-  "/services/data/v68.0/tooling/sobjects/NetworkSelfServiceExtension/$NSSE_ID" \
+  "/services/data/v67.0/sobjects/NetworkSelfServiceExtension/$NSSE_ID" \
   --body "{\"AgenticCtxtDecorDefinitionId\":\"$ORCHESTRATOR_ID\"}"
+
+# Verify — must return the orchestrator Id, not null
+sf data query -o "$ORG" -q "SELECT AgenticCtxtDecorDefinitionId FROM NetworkSelfServiceExtension WHERE Id='$NSSE_ID'"
 ```
 
 **F.4.5 — Verify.**
@@ -832,7 +849,7 @@ sf api request rest -o "$ORG" --method GET \
 # orchestrators[].agentIds should include your $BOT_ID
 ```
 
-**F.4.6 — Republish the site** *(only required when NSSE was patched — skip on v67)*.
+**F.4.6 — Republish the site** after the F.4.4 NSSE PATCH (§I publish + `Network.Status=Live`).
 
 ## Step G — Deploy the modified bundle
 
@@ -1203,7 +1220,7 @@ Wait a few minutes for the Automated Process pickup path to spin up, then re-tes
 
 Configures a `SearchCustomization` that scopes the portal's object search results (Product / Knowledge / Case).
 
-**Fully headless via Metadata API using `channel=LWRExperienceSiteSearch`** (NOT `CustomChannel` / `CustomExperience`).
+**Fully headless via Metadata API using `channel=CustomChannel`.** Do NOT use `LWRExperienceSiteSearch`: the site's AI Experiences → Search Configurations dropdown lists only `CustomChannel` configs, and the `SearchCustomizationId` PATCH rejects any other channel with "Select a custom experience query configuration. Other configurations aren't supported."
 
 ### O.1 — Preflight
 
@@ -1217,13 +1234,13 @@ If `NOT_FOUND` (very old orgs), skip §O.
 
 ### O.2 — Deploy the config
 
-`force-app/main/default/searchCustomizations/Help_Portal_LWR_Search.searchCustomization-meta.xml`:
+`force-app/main/default/searchCustomizations/Help_Portal_Custom_Search.searchCustomization-meta.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <SearchCustomization xmlns="http://soap.sforce.com/2006/04/metadata">
-    <channel>LWRExperienceSiteSearch</channel>
-    <masterLabel>Help Portal LWR Search</masterLabel>
+    <channel>CustomChannel</channel>
+    <masterLabel>Help Portal Custom Search</masterLabel>
     <selectedObject>Product2</selectedObject>
     <selectedObject>Knowledge__kav</selectedObject>
     <selectedObject>Case</selectedObject>
@@ -1234,39 +1251,39 @@ If `NOT_FOUND` (very old orgs), skip §O.
 sf project deploy start -o "$ORG" --source-dir force-app
 ```
 
-**Enum values on `SearchCustomization.Channel` (v67):** `GlobalSearch`, `CustomChannel`, `KnowledgeComponentSearch`, `LWRExperienceSiteSearch`. `LWRExperienceSiteSearch` is the correct choice for Help Portal.
+**Enum values on `SearchCustomization.Channel` (v67):** `GlobalSearch`, `CustomChannel`, `KnowledgeComponentSearch`, `LWRExperienceSiteSearch`. Use `CustomChannel` for Help Portal — it is the only value bindable to a site's NSSE (`LWRExperienceSiteSearch` configs are rejected by the bind and absent from the dropdown).
 
 ### O.3 — Verify
 
 ```bash
 sf data query -o "$ORG" --use-tooling-api \
-  -q "SELECT Id, DeveloperName, MasterLabel, Channel FROM SearchCustomization WHERE DeveloperName='Help_Portal_LWR_Search'"
+  -q "SELECT Id, DeveloperName, MasterLabel, Channel FROM SearchCustomization WHERE DeveloperName='Help_Portal_Custom_Search'"
 ```
 
 Round-trip retrieval:
 
 ```bash
-sf project retrieve start -o "$ORG" -m SearchCustomization:Help_Portal_LWR_Search
-cat force-app/main/default/searchCustomizations/Help_Portal_LWR_Search.searchCustomization-meta.xml
+sf project retrieve start -o "$ORG" -m SearchCustomization:Help_Portal_Custom_Search
+cat force-app/main/default/searchCustomizations/Help_Portal_Custom_Search.searchCustomization-meta.xml
 ```
 
 Expected: 3 `<selectedObject>` lines in alphabetical order.
 
 ### O.4 — Bind SearchCustomization to NSSE
 
-> **Skip this step on orgs with only one LWR site.** With a single `channel=LWRExperienceSiteSearch` SearchCustomization, the platform applies it by implicit channel-match — the explicit PATCH is unnecessary and fails with "Select a custom experience query configuration. Other configurations aren't supported." Only run this PATCH when the org has multiple LWR sites and you want to assign different query configs per site.
+> **Always run this step.** Nothing binds the config implicitly — skipping it leaves the AI Experiences → Search Configurations dropdown empty. The field is Tooling-API-only (the Data API sObject does not expose it; the reverse of `AgenticCtxtDecorDefinitionId`, §F.4.4). Republish the site afterwards (§I).
 
 ```bash
-SEARCH_CONFIG_ID=$(sf api request rest -o "$ORG" \
-  "/services/data/v67.0/tooling/query?q=SELECT+Id+FROM+SearchCustomization+WHERE+DeveloperName='Help_Portal_LWR_Search'" \
+SEARCH_CUST_ID=$(sf api request rest -o "$ORG" \
+  "/services/data/v67.0/tooling/query?q=SELECT+Id+FROM+SearchCustomization+WHERE+DeveloperName='Help_Portal_Custom_Search'" \
   | python3 -c "import sys,json,re;raw=sys.stdin.read();raw=re.sub(r'^\s*Warning[^\n]*\n','',raw,flags=re.M);print(json.loads(raw)['records'][0]['Id'])")
 
 sf api request rest -o "$ORG" --method PATCH \
   "/services/data/v67.0/tooling/sobjects/NetworkSelfServiceExtension/$NSSE_ID" \
-  --body "{\"SearchCustomizationId\":\"$SEARCH_CONFIG_ID\"}"
+  --body "{\"SearchCustomizationId\":\"$SEARCH_CUST_ID\"}"
 ```
 
-**Effect scope:** With `SearchCustomizationId=null`, the platform still applies the org's single `channel=LWRExperienceSiteSearch` SearchCustomization by implicit channel-match. The explicit PATCH matters when the org has multiple LWR sites and you want them to point at different query configs.
+**Verify:** `sf data query --use-tooling-api -q "SELECT SearchCustomizationId FROM NetworkSelfServiceExtension WHERE Id='$NSSE_ID'"` must return the config Id.
 
 ## Step P — Smart Search Assistance subagent *(UI-only — log and continue)*
 
@@ -1418,7 +1435,7 @@ sf org open --target-org $ORG --path "/<url-path>/"
 | Concierge components edited but don't render — no deploy error | Edited using `componentName` (ExperienceBundle field) on a DigitalExperienceBundle org, which needs `definition` instead | Use the JSON shape from §F.0 — `definition:`, UUID `id`, no `renderPriority` / `renditionMap` |
 | Bundle deploy fails on UUID | Duplicate `id` across components | Regenerate any UUID that collides; re-retrieve the bundle first if unsure of current state |
 | Concierge components don't render | Wrong region — placed in a custom or hidden region | Must go in the existing `content` region, inside the first column of the layout section |
-| `conciergePromptBar` renders but chat doesn't respond | MessagingChannel not bound to agent, or channel is inactive | Verify `SessionHandlerId` = BotDefinition Id via SOQL (`SELECT SessionHandlerId, FallbackQueueId, IsActive FROM MessagingChannel WHERE Id='$CHAN_ID'`) — bound via Data API PATCH, not `sessionHandlerAsa` in XML (rejected at v67); PATCH `IsActive=true` if deploy left it inactive |
+| `conciergePromptBar` renders but chat doesn't respond | MessagingChannel not bound to agent, or channel is inactive | Verify `SessionHandlerId` = BotDefinition Id via SOQL (`SELECT SessionHandlerId, FallbackQueueId, IsActive FROM MessagingChannel WHERE Id='$CHAN_ID'`) — bound via `sessionHandlerAsa` in the XML (required) and/or Data API PATCH of `SessionHandlerId`; PATCH `IsActive=true` if deploy left it inactive |
 | `/services/data/.../connect/self-service/concierge/config` returns **HTTP 400 — `Error querying NetworkSelfServiceExtension FK fields`** | Misleading error — this is what the raw Connect endpoint returns under guest identity regardless of wiring | Ignore the raw endpoint and probe `/webruntime/api/services/data/vXX.X/connect/self-service/concierge/config?asGuest=false` instead |
 | `/webruntime/api/.../concierge/config` returns `deploymentName: null` even after F.3 records exist | Site wasn't republished after F.3.a-d | Run Step I publish + `Network.Status=Live` PATCH again |
 | ESC deploy fails: *"This field requires the site type ChatterNetworkPicasso"* | `<site>` in `EmbeddedServiceConfig` metadata pointed at the classic companion site instead of the LWR site | Query `Site.Name` and pick the row matching `$BUNDLE_NAME` |

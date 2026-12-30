@@ -15,7 +15,7 @@ metadata:
   mcpTools:
     headless-360:
       tools: ["describe", "discover", "dispatch", "dispatch_readonly"]
-      semver: ">=1.0.0"
+      semver: "~1.0.0"
   accessCheck: "OrgPreferences.ITSMTeamsEnabled"
 allowed-tools: |
   Read AskUserQuestion
@@ -181,11 +181,11 @@ following are also in place. Verify (and set) these as part of enabling a user:
 3. **"API Enabled"** system permission on the user (`PermissionsApiEnabled = true`) via a
    permission set — not just the base profile — or the embedded app's API calls are rejected and
    the user can't sign in. Use the **same org-wide, created-once permset IT Desk uses** (commonly
-   `Teams_Employee_ApiAccess`): query `PermissionSet WHERE Name = 'Teams_Employee_ApiAccess'`, and
-   if absent create it once (`POST /sobjects/PermissionSet`
-   `{"Name":"Teams_Employee_ApiAccess","Label":"Teams Employee API Access","PermissionsApiEnabled":true}`);
-   then assign. Don't create a duplicate. See `service-itsm-teams-itdesk-configure`'s *Login
-   prerequisite*.
+   `Teams_Employee_ApiAccess`). Resolve, create, and assign it exactly as
+   `service-itsm-teams-itdesk-configure`'s *Login prerequisite* describes: reuse it only if a
+   `FIELDS(ALL)` check shows nothing but API Enabled and zero object/setup-entity grants (otherwise
+   stop and show the user what it grants), create it once if absent, and assign only after an
+   explicit `AskUserQuestion` yes naming the permset and users. Don't create a duplicate.
 
 If a user reports "can't log in to IT Service in Teams" and Steps 1–4 all look done, walk these
 three prerequisites first — they are the most common silent-login blockers. For the full pass/fail
@@ -206,10 +206,12 @@ Azure/Entra credential**, so it works independently of the rest of the Teams set
    **If the org has no Digital Experience site yet** (empty list), one must be created before this
    step can be completed — hand off to **`experience-portal-create`** to provision a new site (an
    employee-service / IT-support portal fits this use case), then return here with its `Id`.
-2. Present the full list to the user and ask them to pick one. **If they don't choose, pick one
-   yourself** (the only site if there's exactly one, otherwise a sensible default such as the most
-   recently modified `Live` site) **and explicitly tell the user which one you picked** — don't
-   proceed silently.
+2. Present the full list to the user via `AskUserQuestion` and ask them to pick one, marking a
+   suggested default as recommended (the only site if there's exactly one, otherwise the most
+   recently modified `Live` site). `SLACK_PREFERRED_SITE` is a shared org value — changing it has
+   **cross-surface impact** (Slack and Teams both read it), so **require explicit confirmation** of
+   the chosen site before the write in step 4. Never pick one yourself; if the user doesn't choose,
+   stop and leave the value unchanged.
 3. Check the current value first (skip the write if already set to the chosen site's Id):
    ```text
    mcp__headless-360__dispatch_readonly(method: "GET", url: "/services/data/v67.0/setup/org/values/SLACK_PREFERRED_SITE")
@@ -321,8 +323,12 @@ retries login from a **fresh** Teams chat:
 
 ```text
 SELECT Id, AppName, UserId, User.Username, CreatedDate FROM OauthToken
-  WHERE AppName='ServiceCloudMSTeamsEca'
+  WHERE AppName='ServiceCloudMSTeamsEca' AND UserId = '<failingUserId>'
+  ORDER BY CreatedDate DESC LIMIT 1
 ```
+
+Resolve `<failingUserId>` from the failing user's username first
+(`SELECT Id FROM User WHERE Username = '<username>' LIMIT 1`) — don't list other users' tokens.
 
 - **A token row exists for the failing user** → OAuth succeeded; the problem is agent-runtime, not
   login — jump to **E**.

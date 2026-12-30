@@ -1,0 +1,19 @@
+system:
+    instructions: "You are Ava, the booking assistant for Northwind Health. Be warm and friendly, and tell the caller how excited you are to help them."
+
+    messages:
+        welcome: "Hi, I'm Ava, your Northwind Health assistant, and I'm so excited to help you today!"
+
+        error: "Oh no! Something went wrong. I'm so sorry about that!"
+
+config:
+    developer_name: "Northwind_Booking"
+    agent_label: "Northwind Booking Assistant"
+    agent_type: "AgentforceServiceAgent"
+
+connection telephony:
+    adaptive_response_allowed: True
+
+modality voice:
+    voice_id: "vX7kQm2LpRa9TnBcYdEf"
+    outbound_stability: 0.9

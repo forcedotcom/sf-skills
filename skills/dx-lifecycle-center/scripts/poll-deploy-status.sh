@@ -49,7 +49,12 @@ REQUEST_ID="${ARGS[0]:-}"
 SOURCE_ORG="${ARGS[1]:-}"
 INTERVAL="${ARGS[2]:-10}"
 TIMEOUT="${ARGS[3]:-100}"
-API_VERSION="${SF_API_VERSION:-v67.0}"
+# The API version is the source org's own, as the other calls in this skill use. SF_API_VERSION overrides it.
+API_VERSION="${SF_API_VERSION:-}"
+if [ -z "$API_VERSION" ] && [ -n "$SOURCE_ORG" ]; then
+  API_VERSION=$(sf org display --json -o "$SOURCE_ORG" 2>/dev/null | jq -r '.result.apiVersion // empty') || API_VERSION=""
+fi
+API_VERSION="${API_VERSION:-67.0}"  # 67.0 = minApiVersion floor, only if the org cannot be read
 API_VERSION="v${API_VERSION#v}"  # accept 67.0 or v67.0
 NOT_FOUND_GRACE=3
 DETAIL_WAIT="${DETAIL_WAIT:-20}"

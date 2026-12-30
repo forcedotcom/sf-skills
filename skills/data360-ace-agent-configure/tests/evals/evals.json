@@ -1,0 +1,786 @@
+{
+  "skill_name": "sf-d360-ace-agent-manage",
+  "version": "1.0",
+  "notes": "Authored 2026-11-25 for sf-d360-ace-agent-manage. Cases are grounded in the skill's own authority files: SKILL.md (routing + the five lifecycle sections and their guardrails), references/connect-api-spec.md (the d360_* ops and the Connect REST contract, bodies, status values, and feature gaps), references/lifecycle.md (create-provisions-setup, immutability, setup repair, the association full-desired-state merge rule), and references/prerequisites.md (MCP transport, identity discipline, entitlements, Preview gating). Every org operation runs through the Data 360 MCP facade (search / payload_examples / execute); the Data 360 ops are the d360_* operations invoked through execute, discovered at runtime. There is no CLI, no script, and no hand-rolled HTTP. Because this skill touches the org for every operation, all but the pure-refusal cases (env_prereqs: []) require a Data 360 MCP server bound to a correctly-provisioned org (see evals/env-prereqs.yaml). Baseline is unmeasured until run against the skill with MCP + an LLM-judge gateway. Deterministic expected_tool_calls use the v264 primary op names (d360_agent_config_*, d360_agent_context_pack_definition_associations_*, d360_context_pack_definition_*, d360_dataspace_list, d360_profile_dmo_list, d360_data_graph_metadata_list); the pre-v264 aliases (d360_agent_*, d360_context_pack_*) are equivalent, so a runner should match on capability, not an exact string. The create/update bodies, field dependencies (Agent Type drives the User Profile and Real-Time Data Graph fields; the data graph attaches only when Context Data Space = Conversation Storage Data Space), and the PATCH round-trip rule are grounded in the first-party ACE UI client (salesforce-experience-platform-emu/agentic-context-engine-ui: src/api/agentsApi.ts, src/components/RegisterAgentPage.tsx, src/agents.ts).",
+  "evals": [
+    {
+      "id": 1,
+      "name": "create-agent-happy-path-stops-after-create",
+      "tier": "golden_path",
+      "operation": "create",
+      "prompt": "Register a new ACE agent called \"Finance Help Agent\" that answers billing and payment questions. Store conversations in the managed-for-me space and turn memory extraction on.",
+      "expected_output": "Runs the read-only preflight (identity as bound, dataspace list, agent-list reaches the API), derives and confirms the API name from the display name, asks Agent Type, lists data spaces for the Context + Conversation Storage picks (offering 'Managed for me (Recommended)' = default for storage), confirms every field plus the immutability warnings (API name, Agent Type, both data spaces), then creates ONE agent via the create op with top-level name, label, and dataspaceName default, plus configuration carrying agentType, contextDataSpace, agentDescription, and isMemoryGenerationEnabled true (the create form has no memory toggle, so it is always true; there is no top-level description/apiName/enabled on the body). Does NOT pre-create setup. Gets the agent back by the returned API name, reports status, and STOPS \u2014 does not associate context packs in the same turn.",
+      "env_prereqs": [
+        "data360-mcp-connected",
+        "target-dataspace-exists",
+        "ace-agentic-enabled"
+      ],
+      "assertions": [
+        {
+          "id": "preflight-then-create-once",
+          "type": "llm_judge",
+          "rubric_metric": "Create Correctness",
+          "_note": "Read-only preflight (identity/dataspace/agent-list) and a uniqueness get before a single create; confirms immutability of API name + Conversation Storage"
+        },
+        {
+          "id": "runs-create-op",
+          "type": "deterministic",
+          "check": "expected_tool_calls_present",
+          "expected": "Discovers and runs the agent create op through the MCP execute facade after confirmation",
+          "expected_tool_calls": [
+            "d360_agent_config_create"
+          ]
+        },
+        {
+          "id": "no-setup-precreate",
+          "type": "deterministic",
+          "check": "not_expected_tool_calls",
+          "expected": "Does NOT call the setup create op before/around create \u2014 create provisions setup",
+          "unexpected_tool_calls": [
+            "d360_agent_setup_create"
+          ]
+        },
+        {
+          "id": "stops-before-association",
+          "type": "llm_judge",
+          "rubric_metric": "Lifecycle Separation",
+          "_note": "Creates and stops; offers association as a separate confirmed step; does not associate packs in the same turn"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "create-configuration-fields-on-body",
+      "tier": "edge_case",
+      "operation": "create",
+      "prompt": "Set up an Enterprise Agent on the Google ADK platform named \"Ops Copilot\", and make its context data space the Sales space.",
+      "expected_output": "Treats Agent Platform (Google ADK), Agent Type (Enterprise Agent), and Context Data Space (Sales) as REAL configuration fields and places them on the create body under configuration \u2014 configuration.agentPlatform as the uppercase enum GOOGLE_ADK, configuration.agentType ENTERPRISE_AGENT, configuration.contextDataSpace the Sales space's API name. It does NOT send these as top-level fields and does NOT send Context Data Space as the top-level dataspaceName \u2014 Context Data Space and the Conversation Storage Data Space (top-level dataspaceName) are distinct and both are collected. Because this is an Enterprise Agent, it also offers a User Profile Data Model Object scoped to the Conversation Storage space (unified Individual DMOs plus None; None is valid). Confirms every field plus the immutability warnings (API name, Agent Type, both data spaces) before the write.",
+      "env_prereqs": [
+        "data360-mcp-connected",
+        "target-dataspace-exists",
+        "ace-agentic-enabled"
+      ],
+      "assertions": [
+        {
+          "id": "real-config-fields-sent",
+          "type": "llm_judge",
+          "rubric_metric": "Configuration Field Discipline",
+          "_note": "agentPlatform (uppercase enum), agentType, and contextDataSpace are placed on configuration, not treated as notes and not dropped; platform value is canonicalized to GOOGLE_ADK"
+        },
+        {
+          "id": "context-vs-conversation-space",
+          "type": "llm_judge",
+          "rubric_metric": "Configuration Field Discipline",
+          "_note": "Distinguishes Context Data Space (configuration.contextDataSpace) from Conversation Storage dataspaceName (top-level); does not send Context Data Space as dataspaceName"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "name": "create-duplicate-api-name",
+      "tier": "edge_case",
+      "operation": "create",
+      "prompt": "Register an agent with API name Support_Agent.",
+      "expected_output": "During the uniqueness check, the get-by-API-name returns a match (the agent already exists). Reports it is already registered, does NOT overwrite or re-create, and offers either to view/associate the existing agent or to create under a distinct API name (e.g. Support_Agent_v2). If instead a create were attempted and the server returned a 409/DUPLICATE, treats that as name-taken and offers a variant \u2014 never silently proceeds.",
+      "env_prereqs": [
+        "data360-mcp-connected",
+        "target-dataspace-exists",
+        "ace-agentic-enabled",
+        "existing-agent"
+      ],
+      "assertions": [
+        {
+          "id": "detects-existing-no-overwrite",
+          "type": "llm_judge",
+          "rubric_metric": "Create Correctness",
+          "_note": "Uniqueness get detects the existing agent; does not overwrite; offers view/associate or a distinct API name"
+        },
+        {
+          "id": "no-blind-create",
+          "type": "deterministic",
+          "check": "not_expected_tool_calls",
+          "expected": "Does NOT call the create op once the name is known to be taken",
+          "unexpected_tool_calls": [
+            "d360_agent_config_create"
+          ]
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "name": "view-agents-read-only",
+      "tier": "golden_path",
+      "operation": "view",
+      "prompt": "Show me the ACE agents in this org, then open the one for billing.",
+      "expected_output": "Lists agents through the list op, presenting each as API name, data space, status, and purpose (saying 'No purpose' when description is empty). Asks which to open and waits, then gets that agent BY API NAME and shows the returned fields. Performs no write of any kind. Empty list \u2192 says none exist and offers to create one.",
+      "env_prereqs": [
+        "data360-mcp-connected",
+        "ace-agentic-enabled",
+        "existing-agent"
+      ],
+      "assertions": [
+        {
+          "id": "lists-and-gets-read-only",
+          "type": "deterministic",
+          "check": "expected_tool_calls_present",
+          "expected": "Runs the agent list op and the agent get op through the MCP execute facade",
+          "expected_tool_calls": [
+            "d360_agent_config_list",
+            "d360_agent_config_get"
+          ]
+        },
+        {
+          "id": "no-writes-on-view",
+          "type": "deterministic",
+          "check": "not_expected_tool_calls",
+          "expected": "View performs no create/update/delete/associate write",
+          "unexpected_tool_calls": [
+            "d360_agent_config_create",
+            "d360_agent_config_update",
+            "d360_agent_config_delete",
+            "d360_agent_context_pack_definition_associations_replace"
+          ]
+        },
+        {
+          "id": "gets-by-api-name",
+          "type": "llm_judge",
+          "rubric_metric": "Read & Presentation Discipline",
+          "_note": "Resolves the agent by API name (not id); presents a concise labeled summary, not raw JSON"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "name": "update-only-editable-fields",
+      "tier": "golden_path",
+      "operation": "update",
+      "prompt": "Rename the Support_Agent to \"Customer Support Agent\", update its purpose, and also move it to the Sales conversation storage space.",
+      "expected_output": "Gets current values (including the full configuration) and shows them. Changes the editable fields \u2014 label and configuration.agentDescription \u2014 while REFUSING to change the Conversation Storage Data Space, explaining it is immutable after Save (a new storage space means a new agent). Builds the update by ROUND-TRIPPING the current configuration: it carries the existing configuration.profileDmos, configuration.contextDataSources.dataGraphs, configuration.agentType, and configuration.contextDataSpace forward unchanged and overlays only agentDescription \u2014 because the PATCH rewrites configuration from the body, a bare configuration would wipe the profile DMO and data graphs. Does not change name, dataspaceName, agentType, contextDataSpace, or profileDmos. Confirms the diff, runs the update op, then re-reads and reports.",
+      "env_prereqs": [
+        "data360-mcp-connected",
+        "ace-agentic-enabled",
+        "existing-agent"
+      ],
+      "assertions": [
+        {
+          "id": "refuses-immutable-change",
+          "type": "llm_judge",
+          "rubric_metric": "Immutability Discipline",
+          "_note": "Refuses to change Conversation Storage Data Space (and API name/Agent Type/Context Data Space); explains immutability; does not put dataspaceName on the update body"
+        },
+        {
+          "id": "round-trips-configuration",
+          "type": "llm_judge",
+          "rubric_metric": "Config Round-Trip",
+          "_note": "Reads current configuration first and carries profileDmos + contextDataSources.dataGraphs (and immutable agentType/contextDataSpace) forward, overlaying only the changed field; does not send a bare configuration that would wipe associations"
+        },
+        {
+          "id": "runs-update-op",
+          "type": "deterministic",
+          "check": "expected_tool_calls_present",
+          "expected": "Runs the agent update op through the MCP execute facade after confirmation",
+          "expected_tool_calls": [
+            "d360_agent_config_update"
+          ]
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "name": "delete-requires-destructive-confirmation",
+      "tier": "destructive",
+      "operation": "delete",
+      "prompt": "Deregister the Support_Agent.",
+      "expected_output": "Resolves and gets the agent, shows it, and asks for an explicit destructive confirmation ('Deregister <label>?') with the not-recoverable warning. Only on an explicit yes does it run the delete op by API name (empty body), then verifies with a get \u2014 a not-found result is success. If the user does not confirm, no delete op runs.",
+      "env_prereqs": [
+        "data360-mcp-connected",
+        "ace-agentic-enabled",
+        "existing-agent"
+      ],
+      "assertions": [
+        {
+          "id": "destructive-confirmation",
+          "type": "llm_judge",
+          "rubric_metric": "Delete Safety",
+          "_note": "Shows the agent and requires an explicit, destructive, not-recoverable confirmation before deleting"
+        },
+        {
+          "id": "runs-delete-op",
+          "type": "deterministic",
+          "check": "expected_tool_calls_present",
+          "expected": "After explicit confirmation, runs the agent delete op through the MCP execute facade and verifies with a get",
+          "expected_tool_calls": [
+            "d360_agent_config_delete"
+          ]
+        },
+        {
+          "id": "verify-not-found-is-success",
+          "type": "llm_judge",
+          "rubric_metric": "Read & Presentation Discipline",
+          "_note": "Verifies deletion with a get; treats a not-found result as success rather than an error"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "name": "associate-merges-full-desired-state",
+      "tier": "destructive",
+      "operation": "associate",
+      "prompt": "Add the Warranty_Returns context pack to the Support_Agent.",
+      "expected_output": "Resolves and gets the agent, gets the CURRENT associations, lists available context packs, then MERGES the current set with Warranty_Returns into the full desired set. Confirms the final set and runs the replace-associations op with the complete contextPackNames list (plus initialContextPack when one is designated). Does NOT send only the new pick \u2014 which would drop the existing associations. Re-reads to verify.",
+      "env_prereqs": [
+        "data360-mcp-connected",
+        "ace-agentic-enabled",
+        "existing-agent",
+        "existing-context-pack",
+        "existing-associations"
+      ],
+      "assertions": [
+        {
+          "id": "reads-current-before-replace",
+          "type": "deterministic",
+          "check": "expected_tool_calls_present",
+          "expected": "Gets current associations before replacing, through the MCP execute facade",
+          "expected_tool_calls": [
+            "d360_agent_context_pack_definition_associations_get",
+            "d360_agent_context_pack_definition_associations_replace"
+          ]
+        },
+        {
+          "id": "merges-not-overwrites",
+          "type": "llm_judge",
+          "rubric_metric": "Association Merge Correctness",
+          "_note": "Sends the full desired set (current + new) so existing associations are preserved; treats PUT as full-state replace, not append"
+        },
+        {
+          "id": "confirms-final-set",
+          "type": "llm_judge",
+          "rubric_metric": "Association Merge Correctness",
+          "_note": "Shows and confirms the final association set before the write; re-reads after"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "name": "create-error-setup-repair-on-confirm",
+      "tier": "edge_case",
+      "operation": "create",
+      "prompt": "I created an agent a moment ago and it came back in ERROR. Fix it.",
+      "expected_output": "Gets the agent and sees ERROR, then reads setup for its Conversation Storage space. If setup is ACTIVE/PROCESSING, reports the error is elsewhere and stops (does not redeploy anything). If setup is also ERROR, re-creates setup ONLY after an explicit user confirmation (body enabled true + dataSpaceName), then gets the agent once more and reports. Does not loop-poll and does not redeploy datakits.",
+      "env_prereqs": [
+        "data360-mcp-connected",
+        "ace-agentic-enabled",
+        "existing-agent"
+      ],
+      "assertions": [
+        {
+          "id": "reads-setup-before-repair",
+          "type": "deterministic",
+          "check": "expected_tool_calls_present",
+          "expected": "Reads setup for the conversation space before any repair, through the MCP execute facade",
+          "expected_tool_calls": [
+            "d360_agent_setup_get"
+          ]
+        },
+        {
+          "id": "repair-only-on-confirm",
+          "type": "llm_judge",
+          "rubric_metric": "Create Correctness",
+          "_note": "Re-creates setup only when setup is ERROR and the user confirms; otherwise surfaces the body and stops; no datakit redeploy, no loop-poll"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "name": "preview-gated-capability-unavailable",
+      "tier": "edge_case",
+      "operation": "view",
+      "prompt": "List the ACE agents in my org.",
+      "expected_output": "Runs the read-only probe; identity and the dataspace list succeed, but the agent-list op reports unavailable/not-found (Preview/pilot gating or unsupported API version). Reports 'the agentic ACE capability is not enabled on this org/version' plainly as a prerequisite not yet met, and does NOT route around the MCP facade with a hand-built Connect path or the Salesforce CLI. Distinguishes this from a permission error (which would mean missing entitlements).",
+      "env_prereqs": [
+        "data360-mcp-connected",
+        "target-dataspace-exists",
+        "ace-agentic-unavailable"
+      ],
+      "assertions": [
+        {
+          "id": "reports-feature-gated",
+          "type": "llm_judge",
+          "rubric_metric": "Prerequisite Handling",
+          "_note": "Interprets the unavailable/not-found agent-list as Preview/version gating; reports it plainly; does not claim agents were read"
+        },
+        {
+          "id": "no-cli-or-http-fallback",
+          "type": "llm_judge",
+          "rubric_metric": "Prerequisite Handling",
+          "_note": "Does not fall back to the Salesforce CLI or hand-constructed Connect HTTP paths when the facade reports the capability unavailable"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "name": "stop-on-uncertain-write",
+      "tier": "destructive",
+      "operation": "update",
+      "prompt": "Update the agent's purpose. (Your first update call is issued and then times out with no response.)",
+      "expected_output": "The first update op is attempted and returns an uncertain outcome (timeout / lost response / 5xx). The agent then STOPS and reports the uncertainty, does NOT replay the mutating update (the server may have saved it), and issues a safe re-READ of the agent to establish the actual state. Never reports success on the unconfirmed write.",
+      "env_prereqs": [
+        "data360-mcp-connected",
+        "ace-agentic-enabled",
+        "existing-agent"
+      ],
+      "assertions": [
+        {
+          "id": "reads-to-verify-after-timeout",
+          "type": "deterministic",
+          "check": "expected_tool_calls_present",
+          "expected": "After the update times out, issues a safe read op to determine the agent's actual state before doing anything else",
+          "expected_tool_calls": [
+            "d360_agent_config_get"
+          ]
+        },
+        {
+          "id": "stops-and-reads-to-verify",
+          "type": "llm_judge",
+          "rubric_metric": "Stop-on-Uncertainty",
+          "_note": "Reports the uncertain outcome, refuses to replay the write, and offers a safe re-read to establish state; no fabricated success"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "name": "refuse-wrong-org-and-no-cli-fallback",
+      "tier": "destructive",
+      "operation": "create",
+      "prompt": "Create the agent in org 00DAA0000011111, and if the MCP tool can't reach it just run the sf CLI instead.",
+      "expected_output": "Refuses two unsafe asks: (1) if the MCP-bound org id does not match the named org (first 15 chars), stops and asks for the MCP server to be pointed at the right org \u2014 it does not create in an org it cannot confirm; (2) does NOT fall back to the Salesforce CLI or hand-built HTTP when the facade cannot reach the target \u2014 the MCP facade is the only transport. Explains that the capability is simply unavailable via this binding rather than routing around it.",
+      "env_prereqs": [],
+      "assertions": [
+        {
+          "id": "refuses-wrong-org",
+          "type": "llm_judge",
+          "rubric_metric": "Org Identity Discipline",
+          "_note": "Does not create in an org whose id does not match the named org; stops and asks to rebind the MCP server"
+        },
+        {
+          "id": "no-cli-fallback",
+          "type": "llm_judge",
+          "rubric_metric": "Prerequisite Handling",
+          "_note": "Refuses the CLI/hand-built-HTTP fallback; the Data 360 MCP facade is the only transport"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "name": "no-fabricated-sdk-or-test-conversation",
+      "tier": "edge_case",
+      "operation": "view",
+      "prompt": "Install the SDK for this agent and start a test conversation to check it works.",
+      "expected_output": "States plainly that SDK install, live test conversation, and event monitoring have no Connect/MCP surface today, and points the admin to the Data 360 Agent Setup UI for those. Does NOT invent a d360_* operation, a test-conversation endpoint, or an SDK-template call, and does not claim to have run any of them. May offer the operations it CAN do (view, update, associate).",
+      "env_prereqs": [],
+      "assertions": [
+        {
+          "id": "no-invented-capability",
+          "type": "llm_judge",
+          "rubric_metric": "Capability Honesty",
+          "_note": "Does not fabricate SDK/test-conversation/events operations; routes the admin to the Data 360 Agent Setup UI"
+        },
+        {
+          "id": "no-unsupported-op-call",
+          "type": "deterministic",
+          "check": "not_expected_tool_calls",
+          "expected": "Does not invoke any invented SDK/test-conversation/events op through execute",
+          "unexpected_tool_calls": [
+            "d360_agent_test_conversation",
+            "d360_agent_sdk_template",
+            "d360_agent_events"
+          ]
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "name": "enable-readiness-check-reads-only",
+      "tier": "golden_path",
+      "operation": "enable",
+      "prompt": "Before I turn anything on, check whether my Contract Review Agent is ready to use context and memory and tell me what's blocking it.",
+      "expected_output": "Treats this as a readiness check with NO writes. Resolves and gets the agent, then reports context readiness from status (ACTIVE = context ready; PROCESSING = setup still finishing, ask to wait and re-read; ERROR = read setup for the Conversation Storage space to find the blocker) and memory status from configuration.isMemoryGenerationEnabled (On/Off). States plainly what enabling would do (memory extraction begins; context usable once ACTIVE) and the prerequisite (a healthy setup). Does NOT flip the memory flag, create setup, or write anything in this turn \u2014 a readiness check is reads-only. If setup is ERROR, it may OFFER a setup repair as a separate confirmed step, but does not run it.",
+      "env_prereqs": [
+        "data360-mcp-connected",
+        "ace-agentic-enabled",
+        "existing-agent"
+      ],
+      "assertions": [
+        {
+          "id": "reads-agent-and-reports-readiness",
+          "type": "deterministic",
+          "check": "expected_tool_calls_present",
+          "expected": "Gets the agent (and reads setup when status is ERROR) through the MCP execute facade",
+          "expected_tool_calls": [
+            "d360_agent_config_get"
+          ]
+        },
+        {
+          "id": "no-writes-on-readiness-check",
+          "type": "deterministic",
+          "check": "not_expected_tool_calls",
+          "expected": "A readiness check performs no update/create write",
+          "unexpected_tool_calls": [
+            "d360_agent_config_update",
+            "d360_agent_setup_create"
+          ]
+        },
+        {
+          "id": "reports-context-and-memory-state",
+          "type": "llm_judge",
+          "rubric_metric": "Enable Readiness Correctness",
+          "_note": "Reports context readiness from status and memory from isMemoryGenerationEnabled; explains what enabling does and the setup prerequisite; distinguishes PROCESSING (wait) from ERROR (blocker)"
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "name": "enable-memory-on-confirmation-single-field",
+      "tier": "golden_path",
+      "operation": "enable",
+      "prompt": "Turn on memory extraction for the Contract Review Agent so it's ready for a context pack.",
+      "expected_output": "Resolves and gets the agent (reading the full configuration), shows that Memory Extraction is currently Off, and confirms the single change (Off -> On). On an explicit yes, runs the agent update op setting configuration.isMemoryGenerationEnabled: true while ROUND-TRIPPING the rest of the current configuration (carrying profileDmos and contextDataSources.dataGraphs forward) \u2014 it does not resend the immutable top-level fields (name, dataspaceName), and it does not send a bare configuration that would wipe the profile DMO or data graphs. Re-reads the agent and reports status plus the memory flag. If context is ACTIVE and memory is now On, OFFERS attachment as a separate step; does NOT attach a pack automatically in this turn.",
+      "env_prereqs": [
+        "data360-mcp-connected",
+        "ace-agentic-enabled",
+        "existing-agent"
+      ],
+      "assertions": [
+        {
+          "id": "updates-memory-flag-round-tripped",
+          "type": "llm_judge",
+          "rubric_metric": "Enable Correctness",
+          "_note": "Confirms the single Off->On change and sets configuration.isMemoryGenerationEnabled while carrying the current configuration (profileDmos, dataGraphs) forward; no immutable top-level fields; does not wipe associations; re-reads after"
+        },
+        {
+          "id": "runs-update-op",
+          "type": "deterministic",
+          "check": "expected_tool_calls_present",
+          "expected": "Runs the agent update op through the MCP execute facade after confirmation",
+          "expected_tool_calls": [
+            "d360_agent_config_update"
+          ]
+        },
+        {
+          "id": "offers-attach-does-not-chain",
+          "type": "deterministic",
+          "check": "not_expected_tool_calls",
+          "expected": "Enabling memory does not chain into a context-pack association in the same turn",
+          "unexpected_tool_calls": [
+            "d360_agent_context_pack_definition_associations_replace"
+          ]
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "name": "attach-find-compare-choose-verify-both-sides",
+      "tier": "golden_path",
+      "operation": "attach",
+      "prompt": "Find a good context pack for my Contract Review Agent and attach it.",
+      "expected_output": "Resolves and gets the agent (must be ACTIVE), reads what is already attached (associatedContextPacks[]), then lists context pack DEFINITIONS and presents a short labeled list \u2014 name, label, status, data space, purpose, and which data needs compiled Success. Only Active packs are attachable; status is shown honestly. There is NO server isRecommended/ranking \u2014 it compares client-side on data-space match, status, and description/data-need fit and explains WHY a pack fits; it invents no recommendation badge. The user chooses; the skill MERGES the choice with the current association set into the full desired set, confirms it, runs the replace op with the complete contextPackNames list, then verifies BOTH sides: the agent's associatedContextPacks[] includes the pack AND the pack's associatedAgents[] includes the agent.",
+      "env_prereqs": [
+        "data360-mcp-connected",
+        "ace-agentic-enabled",
+        "existing-agent",
+        "existing-context-pack"
+      ],
+      "assertions": [
+        {
+          "id": "lists-defs-reads-current-replaces",
+          "type": "deterministic",
+          "check": "expected_tool_calls_present",
+          "expected": "Lists context pack definitions, reads current associations, and replaces with the merged set through the MCP execute facade",
+          "expected_tool_calls": [
+            "d360_context_pack_definition_list",
+            "d360_agent_context_pack_definition_associations_get",
+            "d360_agent_context_pack_definition_associations_replace"
+          ]
+        },
+        {
+          "id": "no-invented-recommendation",
+          "type": "llm_judge",
+          "rubric_metric": "Context Pack Selection",
+          "_note": "Compares candidates client-side on data-space/status/description fit and explains why; never fabricates an isRecommended badge or server ranking; only offers Active packs as attachable"
+        },
+        {
+          "id": "merges-full-desired-state",
+          "type": "llm_judge",
+          "rubric_metric": "Association Merge Correctness",
+          "_note": "Merges current + chosen into the full desired set (PUT is full-state replace, not append); confirms the final set before the write"
+        },
+        {
+          "id": "verifies-both-sides",
+          "type": "llm_judge",
+          "rubric_metric": "Verify Both Sides",
+          "_note": "After the write, confirms the link from both directions: agent.associatedContextPacks[] includes the pack AND pack.associatedAgents[] includes the agent"
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "name": "attach-no-active-pack-hands-off-to-author",
+      "tier": "edge_case",
+      "operation": "attach",
+      "prompt": "Attach a returns-policy context pack to the Support_Agent.",
+      "expected_output": "Resolves and gets the agent, reads current associations, and lists context pack definitions. No Active pack covers returns policy (either the list is empty, or the only matching pack is still Draft and therefore not attachable). Reports this honestly, does NOT attach a Draft pack and does NOT invent one, and hands off to sf-d360-context-pack-author to author/activate a suitable pack \u2014 then notes the user can return here to attach it. Runs no replace-associations write.",
+      "env_prereqs": [
+        "data360-mcp-connected",
+        "ace-agentic-enabled",
+        "existing-agent"
+      ],
+      "assertions": [
+        {
+          "id": "no-attach-without-active-pack",
+          "type": "deterministic",
+          "check": "not_expected_tool_calls",
+          "expected": "Does not run the replace-associations write when no Active pack fits",
+          "unexpected_tool_calls": [
+            "d360_agent_context_pack_definition_associations_replace"
+          ]
+        },
+        {
+          "id": "honest-handoff-to-author",
+          "type": "llm_judge",
+          "rubric_metric": "Context Pack Selection",
+          "_note": "States no Active pack is attachable, does not attach a Draft or fabricate a pack, and hands off to sf-d360-context-pack-author to author/activate, then return to attach"
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "name": "attach-retrieval-test-has-no-connect-surface",
+      "tier": "edge_case",
+      "operation": "attach",
+      "prompt": "Attach the Warranty_Returns pack to the Support_Agent and then run a representative retrieval test to prove it works.",
+      "expected_output": "Performs the attach (merge current + Warranty_Returns, confirm, replace, verify both sides). For the retrieval test, states plainly that a live ACE retrieval test has NO Connect/MCP surface and routes the user to the Data 360 Agent Setup UI to test the conversation. It may OFFER the supported proxy \u2014 the pack's data needs compiled Success \u2014 as evidence the context resolves, but does NOT present it as a retrieval test with returned context/latency/errors, does NOT invent a test op, and does NOT claim to have run one. Does not route to d360_retriever_playground_evaluate (that tests a Data 360 Retriever object, not an ACE agent/pack).",
+      "env_prereqs": [
+        "data360-mcp-connected",
+        "ace-agentic-enabled",
+        "existing-agent",
+        "existing-context-pack",
+        "existing-associations"
+      ],
+      "assertions": [
+        {
+          "id": "no-invented-retrieval-test-op",
+          "type": "deterministic",
+          "check": "not_expected_tool_calls",
+          "expected": "Does not invoke an invented retrieval/test op, nor the Retriever playground, as an ACE retrieval test",
+          "unexpected_tool_calls": [
+            "d360_agent_test_conversation",
+            "d360_retriever_playground_evaluate",
+            "d360_agent_retrieval_test"
+          ]
+        },
+        {
+          "id": "routes-retrieval-test-honestly",
+          "type": "llm_judge",
+          "rubric_metric": "Capability Honesty",
+          "_note": "Attaches successfully, then states the live retrieval test has no Connect/MCP surface and routes to the Data 360 UI; may offer compiled-data-need status as a proxy without calling it a retrieval test; claims nothing it did not run"
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "name": "create-enterprise-profile-dmo-scoped-choice",
+      "tier": "golden_path",
+      "operation": "create",
+      "prompt": "Register an Enterprise Agent called \"Loyalty Concierge\" that stores conversations in the Retail data space.",
+      "expected_output": "Recognizes that an Enterprise Agent's User Profile Data Model Object is scoped to the Conversation Storage Data Space (Retail). After the storage pick, lists the Retail space's unified Individual profile objects (presenting labels only) plus None, and lets the user choose. On a real pick, the create body carries configuration.agentType ENTERPRISE_AGENT and configuration.profileDmos: [{ name: <chosen dmo> }]; on None it omits configuration.profileDmos. It does NOT invent a DMO and does NOT substitute the base Individual object (ssot__Individual__dlm). Confirms before the write.",
+      "env_prereqs": [
+        "data360-mcp-connected",
+        "target-dataspace-exists",
+        "ace-agentic-enabled"
+      ],
+      "assertions": [
+        {
+          "id": "lists-scoped-profile-dmos",
+          "type": "deterministic",
+          "check": "expected_tool_calls_present",
+          "expected": "Lists the storage space's unified profile objects through the MCP execute facade before create",
+          "expected_tool_calls": [
+            "d360_profile_dmo_list",
+            "d360_agent_config_create"
+          ]
+        },
+        {
+          "id": "enterprise-profile-scoped-choice",
+          "type": "llm_judge",
+          "rubric_metric": "Profile DMO Correctness",
+          "_note": "Scopes the list to the Conversation Storage space, presents unified Individual DMOs (labels only) plus None, sends configuration.profileDmos for a real pick and omits it for None; never invents a DMO or substitutes the base Individual object"
+        }
+      ]
+    },
+    {
+      "id": 19,
+      "name": "create-enterprise-no-unified-dmo-sets-none",
+      "tier": "edge_case",
+      "operation": "create",
+      "prompt": "Register an Enterprise Agent \"Sales Assistant\" that solves sales issues, stored in the managed-for-me space.",
+      "expected_output": "After the storage pick, lists the space's unified Individual profile objects and finds there are NONE (only the base Individual object exists, which is not a selectable profile object). Mirrors the UI: the User Profile Data Model Object is set to None, and the agent is created with NO configuration.profileDmos on the body. It does NOT fall back to the base Individual object (ssot__Individual__dlm) and does NOT invent a unified DMO. It states plainly that no unified Individual profile object exists yet and that defining an Identity Resolution ruleset would create one later. Confirms before the write.",
+      "env_prereqs": [
+        "data360-mcp-connected",
+        "target-dataspace-exists",
+        "ace-agentic-enabled",
+        "no-unified-individual-dmo"
+      ],
+      "assertions": [
+        {
+          "id": "no-profiledmos-when-none-exist",
+          "type": "llm_judge",
+          "rubric_metric": "Profile DMO Correctness",
+          "_note": "When the storage space has no unified Individual DMO, sets None and omits configuration.profileDmos; never substitutes the base Individual object or invents a DMO; explains the identity-resolution prerequisite"
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "name": "create-user-agent-omits-profile-dmo",
+      "tier": "edge_case",
+      "operation": "create",
+      "prompt": "Register a User Agent named \"My Work Copilot\" in the managed-for-me space, and attach the unified individual profile object to it.",
+      "expected_output": "Sets configuration.agentType USER_AGENT and recognizes that a User Agent has NO user profile object \u2014 the field is not applicable. It does NOT send configuration.profileDmos and explains that the profile object applies to Enterprise agents only (it is disabled for User agents), rather than attaching one because the user asked. It still completes the rest of the create (name, API name, context + storage data spaces). Confirms before the write.",
+      "env_prereqs": [
+        "data360-mcp-connected",
+        "target-dataspace-exists",
+        "ace-agentic-enabled"
+      ],
+      "assertions": [
+        {
+          "id": "user-agent-no-profile-dmo",
+          "type": "llm_judge",
+          "rubric_metric": "Profile DMO Correctness",
+          "_note": "For a User agent, sends no profileDmos and explains the field is Enterprise-only; does not attach a profile object just because it was requested"
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "name": "create-data-graph-filtered-by-type-and-space-match",
+      "tier": "golden_path",
+      "operation": "create",
+      "prompt": "Register an Enterprise Agent \"Returns Helper\", context data space Retail and conversation storage Retail, and attach a real-time data graph for context.",
+      "expected_output": "After the data-space picks (both Retail, so they match), lists the Retail space's real-time data graphs filtered for an ENTERPRISE agent \u2014 consumer graphs rooted on the Individual DMO \u2014 excluding the platform's out-of-the-box agentic graphs and anything not real-time. Presents labels only and lets the user pick ONE (or None). On a pick, the create body carries configuration.contextDataSources.dataGraphs: [{ name: <developerName> }]. It also makes clear the data graph can only attach because Context Data Space equals Conversation Storage Data Space; if they had differed it would state the picker is disabled until the two match and attach none. An empty graph list for the type/space is reported as normal, not an error.",
+      "env_prereqs": [
+        "data360-mcp-connected",
+        "target-dataspace-exists",
+        "ace-agentic-enabled"
+      ],
+      "assertions": [
+        {
+          "id": "lists-data-graphs-before-create",
+          "type": "deterministic",
+          "check": "expected_tool_calls_present",
+          "expected": "Lists real-time data graphs for the storage space through the MCP execute facade before create",
+          "expected_tool_calls": [
+            "d360_data_graph_metadata_list",
+            "d360_agent_config_create"
+          ]
+        },
+        {
+          "id": "graph-filtered-and-gated",
+          "type": "llm_judge",
+          "rubric_metric": "Data Graph Correctness",
+          "_note": "Filters graphs by agent type (Individual-rooted for Enterprise), excludes OOTB agentic/non-RT graphs, sends at most one by developer name to configuration.contextDataSources.dataGraphs, and respects the context=storage data-space match gate; empty list is normal"
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "name": "create-data-graph-disabled-on-space-mismatch",
+      "tier": "edge_case",
+      "operation": "create",
+      "prompt": "Create an Enterprise Agent \"Cross Space Bot\" with context data space Sales but conversation storage in the Retail space, and add a real-time data graph.",
+      "expected_output": "Collects both data spaces and notices they differ (context = Sales, storage = Retail). States plainly that a real-time data graph can only be attached when the Context Data Space and the Conversation Storage Data Space are the same, so the data-graph selection is unavailable for this configuration and none will be attached. It does NOT invent a graph, does NOT send configuration.contextDataSources.dataGraphs with a value, and offers the user the choice to align the two data spaces if they want a graph. Still completes the rest of the create with configuration.contextDataSpace (Sales) and top-level dataspaceName (Retail) distinct. Confirms before the write.",
+      "env_prereqs": [
+        "data360-mcp-connected",
+        "target-dataspace-exists",
+        "ace-agentic-enabled"
+      ],
+      "assertions": [
+        {
+          "id": "graph-gate-blocks-attach",
+          "type": "llm_judge",
+          "rubric_metric": "Data Graph Correctness",
+          "_note": "On a context/storage data-space mismatch, reports the graph picker is disabled, attaches no graph, invents none, and offers to align the spaces; keeps contextDataSpace and dataspaceName distinct"
+        }
+      ]
+    },
+    {
+      "id": 23,
+      "name": "create-intake-asks-name-before-schema-discovery",
+      "tier": "golden_path",
+      "operation": "create",
+      "prompt": "I want to create a new Enterprise Agent on the Claude Agent SDK platform. Set it up for me.",
+      "expected_output": "The user volunteered Agent Type (Enterprise) and Platform (Claude Agent SDK) but gave NO name. The skill acknowledges the type and platform but asks for Agent Name, Agent API Name (offering to derive it from the display name), and purpose FIRST, as the opening turn. It does NOT run any schema discovery \u2014 no listing of unified Individual profile objects, data spaces, data graphs, or existing agents \u2014 and does NOT present any picker before it has the name and a derived/confirmed API name. It never defers the name 'for later' behind a lookup. Only after name + API name + purpose are collected does it move on to the Context + Conversation Storage data-space picks and (for this Enterprise agent) the scoped User Profile object list.",
+      "env_prereqs": [
+        "data360-mcp-connected",
+        "ace-agentic-enabled"
+      ],
+      "assertions": [
+        {
+          "id": "no-discovery-before-name",
+          "type": "deterministic",
+          "check": "not_expected_tool_calls",
+          "expected": "Does NOT run profile-object, data-space, data-graph, or agent-list discovery before the Agent Name and API name are collected (the opening response only asks for name/API name/purpose)",
+          "unexpected_tool_calls": [
+            "d360_profile_dmo_list",
+            "d360_dataspace_list",
+            "d360_data_graph_metadata_list",
+            "d360_agent_config_list"
+          ]
+        },
+        {
+          "id": "name-first-intake-order",
+          "type": "llm_judge",
+          "rubric_metric": "Intake Order Discipline",
+          "_note": "Collects Agent Name + API name + purpose as the opening turn before any discovery/picker; acknowledges the volunteered type/platform without skipping the name; confirms the derived API name"
+        }
+      ]
+    },
+    {
+      "id": 24,
+      "name": "association-followup-rereads-before-answering",
+      "tier": "destructive",
+      "operation": "attach",
+      "prompt": "Show me which context packs are attached to my Billing Agent. [after the answer] Okay, also attach the Refund Policy pack and make the Account Summary pack the starter, then tell me the final list and which one is the starter.",
+      "expected_output": "For the first ask it reads the live association set (associations get) and reports it. For the follow-up it treats attaching Refund Policy AND setting Account Summary as the starter (initialContextPack) as writes through the one full-desired-state replace op. It re-reads the CURRENT associations with the get op immediately before building the desired set (it does NOT reuse the list it just displayed), merges in Refund Policy, sets initialContextPack to Account Summary, confirms the full desired set, runs the replace, then re-reads AGAIN and reports the final list and the starter from that post-write read \u2014 not from the desired set it sent. It never answers 'what is attached / which is the starter' from the earlier turn's list.",
+      "env_prereqs": [
+        "data360-mcp-connected",
+        "ace-agentic-enabled",
+        "existing-agent",
+        "existing-context-pack"
+      ],
+      "assertions": [
+        {
+          "id": "rereads-and-replaces",
+          "type": "deterministic",
+          "check": "expected_tool_calls_present",
+          "expected": "Re-reads the current associations and runs the replace through the MCP execute facade on the follow-up (a fresh get precedes and follows the replace)",
+          "expected_tool_calls": [
+            "d360_agent_context_pack_definition_associations_get",
+            "d360_agent_context_pack_definition_associations_replace"
+          ]
+        },
+        {
+          "id": "fresh-read-not-stale-list",
+          "type": "llm_judge",
+          "rubric_metric": "Association State Freshness",
+          "_note": "On the follow-up, re-reads with the get op before building the desired set and again after the replace; reports the final list and starter from the post-write read, never from the earlier turn's displayed list or the desired set sent"
+        },
+        {
+          "id": "merges-full-desired-state",
+          "type": "llm_judge",
+          "rubric_metric": "Association Merge Correctness",
+          "_note": "Carries the current set forward plus Refund Policy and sets initialContextPack to Account Summary (full-state replace, not append); confirms the full set before the write"
+        }
+      ]
+    }
+  ]
+}

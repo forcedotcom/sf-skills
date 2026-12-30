@@ -47,6 +47,25 @@ def classify(name, categories, default="Other"):
 
 # ── Data loading (same as compute_diff.py) ──────────────────────────
 
+def _safe_manifest_path(path, fname):
+    """Resolve a manifest-listed file under `path`, rejecting escapes and symlinks."""
+    if not isinstance(fname, str) or not fname:
+        raise ValueError(f"Invalid manifest file name: {fname!r}")
+    joined = os.path.join(path, fname)
+
+    def _inside(base, target):
+        return target != base and os.path.commonpath([base, target]) == base
+
+    # Lexical check first (abspath normalizes ".." and works for "." inputs).
+    if not _inside(os.path.abspath(path), os.path.abspath(joined)):
+        raise ValueError(f"Manifest file escapes input directory: {fname}")
+    if os.path.islink(joined):
+        raise ValueError(f"Symlink not allowed in manifest: {fname}")
+    if not _inside(os.path.realpath(path), os.path.realpath(joined)):
+        raise ValueError(f"Manifest file escapes input directory: {fname}")
+    return joined
+
+
 def load_org_data(path):
     if os.path.isdir(path):
         combined = os.path.join(path, "combined.json")
@@ -60,7 +79,7 @@ def load_org_data(path):
             manifest = json.load(f)
         data = {}
         for cat, fname in manifest.get("files", {}).items():
-            fpath = os.path.join(path, fname)
+            fpath = _safe_manifest_path(path, fname)
             with open(fpath) as f:
                 chunk = json.load(f)
             if isinstance(chunk, dict):

@@ -12,8 +12,11 @@
 // a single argv.
 //
 // Exit 0: exactly one bundle directory found — printed to stdout.
-// Exit 1: sfdx-project.json missing/invalid, or no uiBundles/* subdirectory
-//         found at all (not a scaffolded SFDX project yet).
+// Exit 1: sfdx-project.json missing/invalid, no uiBundles/* subdirectory found
+//         at all (not a scaffolded SFDX project yet), or a
+//         packageDirectories[0].path (or bundle entry) that is absolute or
+//         resolves outside the project root (path traversal, e.g. "../../x" or
+//         a symlink pointing elsewhere) — rejected, never used.
 // Exit 2: multiple uiBundles/* subdirectories found — caller MUST ask the
 //         user which one they mean rather than guessing; candidate names are
 //         printed to stderr.
@@ -46,16 +49,42 @@ if (!sourcePath) {
   fail(1, "ERROR: sfdx-project.json is invalid or has no packageDirectories[0].path");
 }
 
-const BUNDLES_DIR = path.join(PROJECT_ROOT, sourcePath, "main", "default", "uiBundles");
+// True only if `child` is `parent` itself or lives strictly inside it.
+function isInside(parent, child) {
+  const rel = path.relative(parent, child);
+  return (
+    rel === "" ||
+    (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel))
+  );
+}
+
+// sfdx-project.json is untrusted input: reject absolute paths and any path
+// that escapes the project root before touching the filesystem with it.
+if (typeof sourcePath !== "string" || path.isAbsolute(sourcePath) || sourcePath.includes("\0")) {
+  fail(1, "ERROR: sfdx-project.json packageDirectories[0].path must be a relative path inside the project");
+}
+
+const BUNDLES_DIR = path.resolve(PROJECT_ROOT, sourcePath, "main", "default", "uiBundles");
+
+if (!isInside(PROJECT_ROOT, BUNDLES_DIR)) {
+  fail(1, `ERROR: packageDirectories[0].path "${sourcePath}" resolves outside the project root; refusing to use it`);
+}
 
 if (!fs.existsSync(BUNDLES_DIR) || !fs.statSync(BUNDLES_DIR).isDirectory()) {
   fail(1, `ERROR: No uiBundles/ directory found at ${BUNDLES_DIR}`);
+}
+
+// Re-check after resolving symlinks so a symlinked path cannot escape the project.
+const REAL_ROOT = fs.realpathSync(PROJECT_ROOT);
+if (!isInside(REAL_ROOT, fs.realpathSync(BUNDLES_DIR))) {
+  fail(1, `ERROR: ${BUNDLES_DIR} resolves (via symlink) outside the project root; refusing to use it`);
 }
 
 const bundleDirs = fs
   .readdirSync(BUNDLES_DIR, { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
   .map((entry) => path.join(BUNDLES_DIR, entry.name))
+  .filter((dir) => isInside(REAL_ROOT, fs.realpathSync(dir)))
   .sort();
 
 if (bundleDirs.length === 0) {

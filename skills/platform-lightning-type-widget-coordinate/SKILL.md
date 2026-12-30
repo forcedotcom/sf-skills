@@ -43,7 +43,7 @@ Apex-backed Lightning Types only — root `lightning:type` of the form `@apexCla
 
 | Step | What to do |
 |---|---|
-| 1. Load skill | Invoke the named skill. Even if you remember its content, skills evolve — always load fresh. |
+| 1. Load skill | Invoke the published and reviewed version of the named skill. Do not rely on a remembered copy. If the skill cannot be loaded, halt and report instead of proceeding. |
 | 2. Execute | Follow the loaded skill's workflow. |
 | 3. Verify | Confirm outputs exist and match the spec. |
 | 4. Checkpoint | Confirm phase completion before moving on. |
@@ -198,7 +198,7 @@ NEXT STEPS:
 3. **No silent Apex changes** to existing Apex. If Phase 4 needs to modify a pre-existing class, surface it in Phase 3. **A leaf skill that hits a shape gap mid-Phase-4 MUST stop and surface to the orchestrator instead of editing `.cls` directly** — Phase 3 covers gaps the orchestrator already knew about; this clause covers gaps discovered later by a leaf skill.
 4. **No invented fields, no silent omissions.** Every `{!$attrs.X}` must trace to the widget `schema.json`, and the widget `schema.json` must be a subset of the Apex class's `@AuraEnabled` fields. Default disposition for every Apex field is **include**; omission requires the field to appear in the Phase 3 build plan's `Properties omitted:` section with a rationale the user has approved. `field-trace` prints both APEX_FIELDS and WIDGET_PROPS lists and warns on silent omissions. `List<InnerClass>` fields are NEVER candidates for silent omission.
 5. **One clarification at most** when Lightning Type lookup is ambiguous.
-6. **Always load the leaf skill** before generation. Do not author from memory.
+6. **Always load the published and reviewed leaf skill** before generation. Do not author from memory. If it cannot be loaded, halt and report to the user.
 7. **Out-of-scope types stop the orchestrator.** If Phase 2 discovers an object/JSON-based Lightning Type, route the user to `platform-custom-lightning-type-generate` and `platform-widget-generate` separately.
 8. **Run gates, do not describe them.** Phase 5 gates are concrete checks/commands. Reporting `pass` without executing the gate is a hard violation; report `not run` instead.
 9. **Lightning Type rendition is mandatory, never optional.** Both paths end with `<pkgDir>/lightningTypes/<TypeName>/renderer.json` wiring the Lightning Type to the widget via `@widget/c/<widgetName>` with attribute mapping per the widget-rendition pattern. Without this, the widget bundle ships dead. `renderer-wires-widget` enforces existence and binding.

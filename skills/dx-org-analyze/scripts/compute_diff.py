@@ -69,7 +69,16 @@ def drift_level(score):
 
 
 def safe_pct(num, denom):
-    return (num / denom * 100) if denom > 0 else 0.0
+    """Percentage, or None when there is no data (denom <= 0).
+
+    None means "not measurable" and must never be read as zero drift.
+    """
+    return (num / denom * 100) if denom > 0 else None
+
+
+def fmt_pct(value, scale=1.0):
+    """Format a possibly-None percentage for the report."""
+    return "n/a" if value is None else f"{value * scale:.0f}%"
 
 
 # ── Core diff logic ──────────────────────────────────────────────────
@@ -523,7 +532,7 @@ def compute_drift(meta_stats, perm_diff, a_data, b_data):
     perm_drift = safe_pct(len(perm_diff["a_only"]) + len(perm_diff["b_only"]), perm_denom)
     # Floor: any real permission difference should register as at least 1% so it
     # isn't silently swallowed by rounding when shared_enabled >> diff count.
-    if 0 < perm_drift < 1:
+    if perm_drift is not None and 0 < perm_drift < 1:
         perm_drift = 1.0
 
     a_profiles = {s for s in _get_names(a_data, "Profile")}
@@ -532,16 +541,34 @@ def compute_drift(meta_stats, perm_diff, a_data, b_data):
     prof_diff_count = len(a_profiles - b_profiles) + len(b_profiles - a_profiles)
     prof_drift = safe_pct(prof_diff_count, prof_unique)
 
-    overall = (WEIGHT_METADATA * metadata_drift +
-               WEIGHT_PERMISSION * perm_drift +
-               WEIGHT_PROFILE * prof_drift)
+    # Missing dimensions (None) are excluded and the remaining weights are
+    # renormalized; they are reported in "incomplete_dimensions". If nothing is
+    # measurable, overall is None / level UNKNOWN (never silently 0%).
+    dims = [("metadata", metadata_drift, WEIGHT_METADATA),
+            ("permission", perm_drift, WEIGHT_PERMISSION),
+            ("profile", prof_drift, WEIGHT_PROFILE)]
+    present = [(v, w) for _, v, w in dims if v is not None]
+    wtot = sum(w for _, w in present)
+    # Effective (renormalized) weights actually used; None for missing dims.
+    effective = {n: (None if v is None else round(w / wtot, 4)) for n, v, w in dims}
+    incomplete = [n for n, v, _ in dims if v is None]
+    if present:
+        wsum = sum(w for _, w in present)
+        overall = sum(v * w for v, w in present) / wsum
+    else:
+        overall = None
+
+    def _r(x):
+        return None if x is None else round(x, 1)
 
     return {
-        "metadata": round(metadata_drift, 1),
-        "permission": round(perm_drift, 1),
-        "profile": round(prof_drift, 1),
-        "overall": round(overall, 1),
-        "level": drift_level(overall),
+        "metadata": _r(metadata_drift),
+        "permission": _r(perm_drift),
+        "profile": _r(prof_drift),
+        "overall": _r(overall),
+        "level": drift_level(overall) if overall is not None else "UNKNOWN",
+        "incomplete_dimensions": incomplete,
+        "effective_weights": effective,
         "totals": {
             "a_only": total_a_only, "b_only": total_b_only,
             "shared": total_shared, "different": total_different,
@@ -587,14 +614,18 @@ def render_markdown(a_data, b_data, meta_stats, perm_diff, val_diff, pkg_diff, l
     w()
     w("---")
     w()
-    w(f"## Drift Score: {d['overall']:.0f}% — {d['level']}")
+    w(f"## Drift Score: {fmt_pct(d['overall'])} — {d['level']}")
+    if d.get("incomplete_dimensions"):
+        w()
+        w(f"> **Incomplete data:** no data to measure {', '.join(d['incomplete_dimensions'])}; excluded from the overall score (not counted as zero drift).")
     w()
     w("| Dimension | Score | Weight | Contribution |")
     w("|-----------|-------|--------|--------------|")
-    w(f"| Metadata Components | {d['metadata']:.0f}% | 60% | {d['metadata'] * 0.6:.0f}% |")
-    w(f"| Org Permissions | {d['permission']:.0f}% | 30% | {d['permission'] * 0.3:.0f}% |")
-    w(f"| Profiles | {d['profile']:.0f}% | 10% | {d['profile'] * 0.1:.0f}% |")
-    w(f"| **Overall** | | | **{d['overall']:.0f}%** |")
+    ew = d.get("effective_weights") or {"metadata": WEIGHT_METADATA, "permission": WEIGHT_PERMISSION, "profile": WEIGHT_PROFILE}
+    for label, key in (("Metadata Components", "metadata"), ("Org Permissions", "permission"), ("Profiles", "profile")):
+        wt = ew.get(key)
+        w(f"| {label} | {fmt_pct(d[key])} | {fmt_pct(wt, 100)} | {fmt_pct(d[key], wt) if wt is not None else 'n/a'} |")
+    w(f"| **Overall** | | | **{fmt_pct(d['overall'])}** |")
     w()
 
     # 8b — Summary Statistics
@@ -617,9 +648,9 @@ def render_markdown(a_data, b_data, meta_stats, perm_diff, val_diff, pkg_diff, l
         types_with = len([s for s in meta_stats if s["a_count"] + s["b_count"] > 0])
         w(f"- **Metadata types discovered:** {types_discovered}, {types_with} with components")
     w(f"- **Total unique components:** {t['unique']}")
-    w(f"- **Only in {label_a}:** {t['a_only']} ({safe_pct(t['a_only'], t['unique']):.0f}%)")
-    w(f"- **Only in {label_b}:** {t['b_only']} ({safe_pct(t['b_only'], t['unique']):.0f}%)")
-    w(f"- **In both:** {t['shared']} ({safe_pct(t['shared'], t['unique']):.0f}%)")
+    w(f"- **Only in {label_a}:** {t['a_only']} ({fmt_pct(safe_pct(t['a_only'], t['unique']))})")
+    w(f"- **Only in {label_b}:** {t['b_only']} ({fmt_pct(safe_pct(t['b_only'], t['unique']))})")
+    w(f"- **In both:** {t['shared']} ({fmt_pct(safe_pct(t['shared'], t['unique']))})")
     w(f"- **Org Permissions:** {len(perm_diff['a_only'])} {label_a}-only, {len(perm_diff['b_only'])} {label_b}-only, {perm_diff['shared_count']} shared")
     w(f"- **Org Values:** {len(val_diff['diffs'])} of {val_diff['total']} differ")
     w(f"- **Installed Packages:** {pkg_diff['a_total']} in {label_a}, {pkg_diff['b_total']} in {label_b} ({len(pkg_diff['version_mismatches'])} version mismatches)")
@@ -989,6 +1020,25 @@ def render_markdown(a_data, b_data, meta_stats, perm_diff, val_diff, pkg_diff, l
 
 # ── Data loader (split directory or single JSON) ────────────────────
 
+def _safe_manifest_path(path, fname):
+    """Resolve a manifest-listed file under `path`, rejecting escapes and symlinks."""
+    if not isinstance(fname, str) or not fname:
+        raise ValueError(f"Invalid manifest file name: {fname!r}")
+    joined = os.path.join(path, fname)
+
+    def _inside(base, target):
+        return target != base and os.path.commonpath([base, target]) == base
+
+    # Lexical check first (abspath normalizes ".." and works for "." inputs).
+    if not _inside(os.path.abspath(path), os.path.abspath(joined)):
+        raise ValueError(f"Manifest file escapes input directory: {fname}")
+    if os.path.islink(joined):
+        raise ValueError(f"Symlink not allowed in manifest: {fname}")
+    if not _inside(os.path.realpath(path), os.path.realpath(joined)):
+        raise ValueError(f"Manifest file escapes input directory: {fname}")
+    return joined
+
+
 def load_org_data(path):
     """Load org data from a split directory or a single JSON file.
 
@@ -1018,7 +1068,7 @@ def load_org_data(path):
             manifest = json.load(f)
         data = {}
         for cat, fname in manifest.get("files", {}).items():
-            fpath = os.path.join(path, fname)
+            fpath = _safe_manifest_path(path, fname)
             with open(fpath) as f:
                 chunk = json.load(f)
             if isinstance(chunk, dict):

@@ -1,0 +1,12 @@
+topic Verify_Member:
+    label: "Verify Member"
+    description: "Collect the member's email and membership ID to locate their record."
+
+    reasoning:
+        instructions: ->
+            | Ask the user for their email address. Then ask for their membership ID. The membership ID is case-sensitive and contains both letters and numbers. If the value appears invalid, tell the user it is invalid and ask again.
+
+        actions:
+            find_member: @actions.Lookup_Member_Record
+                with email = ...
+                with member_id = ...

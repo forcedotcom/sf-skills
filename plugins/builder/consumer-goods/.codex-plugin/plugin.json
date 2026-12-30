@@ -1,6 +1,6 @@
 {
   "name": "consumer-goods",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Set up Consumer Goods Cloud TPM liability accruals and its summary Lightning component, Trade Promotion Effectiveness (TPE) data kits and dashboards, promotion-measure export to Data Cloud, optional custom KPI measures, and supported Consumer Goods sync configuration and assignments.",
   "author": {
     "name": "Salesforce"

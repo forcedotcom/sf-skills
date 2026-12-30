@@ -222,11 +222,11 @@ and a **Resolve Within** milestone per priority tier:
 | Moderate or Low | 240 min | 960 min |
 
 The skill does **not** build this table milestone-by-milestone. One call to the platform seeder route
-(`PATCH /headless/invoke/platform/slasettings/save-selected-options`, body
+(`setup.platform.slasettings.saveSelectedOptions`, body
 `{"selectedOptions":["incident"]}` — lowercase) provisions the whole active bundle server-side: the
 policy, both MilestoneTypes, all 6 milestones (the tiers above), and the Entitlement + auto-apply
 criteria. The table is here so you know what the seeder produces — not a build list. Detect first
-(`GET /headless/invoke/platform/slasettings`, `incident:true` = already seeded) because the seeder
+(`setup.platform.slasettings.getExistingCheckboxStates_DefaultSlaPolicyController`, `incident:true` = already seeded) because the seeder
 isn't idempotent. Full recipe: `references/mcp-invocation.md` (Predefined Incident Policy). Unlike the
 custom patterns above, when the user picks this at the fork the skill seeds → verifies → **stops** (no
 *proactive* custom milestone offer after — but an *explicit* request to attach a milestone to the

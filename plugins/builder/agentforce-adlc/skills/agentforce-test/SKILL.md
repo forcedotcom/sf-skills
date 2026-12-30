@@ -201,7 +201,7 @@ When the `.agent` file includes a `modality voice:` block, add these voice-readi
 3. **Confirmation patterns** — For actions that modify data, verify the agent repeats back key information (account numbers, dates, amounts) before executing.
 4. **Speak-up behavior** — If `speak_up_config` is set, note that silent-user handling is configured (a static config check — silent-user behavior is not exercisable via text preview).
 5. **Connection blocks** — Verify the voice agent has `connection customer_web_client:` (ECv2) with `adaptive_response_allowed: True`, and a `VoiceCallId` linked variable bound to `@VoiceCall.Id`. `connection messaging:` is additive (present only if the agent escalates to a human). There is no `connection voice:` surface type — flag it if present.
-6. **Latency risk (static + trace)** — From the trace, flag actions on the response path that are slow (SOQL, external HTTP, retrieval) with no ack/filler phrase in the preceding turn, and bulky retrieval returned raw to the planner. These are heuristic latency flags, not measured audio timing — see `/agentforce-generate` [`references/voice-latency-heuristics.md`](../agentforce-generate/references/voice-latency-heuristics.md) for the pattern catalog. Latency fixes are flag-only unless purely instructional.
+6. **Latency risk (static + trace)** — From the trace, flag actions on the response path that are slow (SOQL, external HTTP, retrieval) with no ack/filler phrase in the preceding turn, and bulky retrieval returned raw to the planner. These are heuristic latency flags, not measured audio timing — see `/agentforce-generate` [`references/voice-latency-heuristics.md`](references/_vendored/voice-latency-heuristics.md) for the pattern catalog. Latency fixes are flag-only unless purely instructional.
 7. **Spoken-form numbers** — If a response surfaces prices, phone numbers, or IDs as raw digits/symbols (`$19.99`, `+14155551212`), flag a missing spoken-form rule (TTS garble risk).
 
 Add these checks to the verdict alongside standard routing/grounding/safety analysis, and label them as text-proxy checks (final voice QA requires the Agent Builder voice preview / a live channel).
@@ -264,7 +264,7 @@ testCases:
 - `expectedActions` is a **flat string array** with **Level 2 invocation names** (from `reasoning: actions:`), NOT Level 1 definition names (from `subagent: actions:`)
 - Action assertion uses **superset matching** -- test PASSES if actual actions include all expected
 - **Always add `expectedOutcome`** -- most reliable assertion type (LLM-as-judge)
-- For guardrail tests, omit `expectedTopic` and use `expectedOutcome` only. Filter out `topic_assertion` FAILURE for these (false negatives from empty assertion XML).
+- For guardrail tests, omit `expectedTopic` and use `expectedOutcome` only. Count only `output_validation` for these: empty topic and action assertions can FAIL.
 
 ### Deploy and Run
 
@@ -280,21 +280,7 @@ JOB_ID=$(python3 -c "import json; print(json.load(open('/tmp/run.json'))['result
 sf agent test results --json --job-id "$JOB_ID" --result-format json -o <org> | tee /tmp/results.json
 ```
 
-### Parse Results
-
-```bash
-python3 -c "
-import json
-data = json.load(open('/tmp/results.json'))
-for tc in data['result']['testCases']:
-    utterance = tc['inputs']['utterance'][:50]
-    results = {r['name']: r['result'] for r in tc.get('testResults', [])}
-    topic = results.get('topic_assertion', 'N/A')
-    action = results.get('action_assertion', 'N/A')
-    outcome = results.get('output_validation', 'N/A')
-    print(f'{utterance:<50} topic={topic:<6} action={action:<6} outcome={outcome}')
-"
-```
+**Activate the subject first** (`sf agent activate`): an inactive subject yields an empty run, no error.
 
 ### Topic Name Resolution
 
@@ -305,7 +291,14 @@ Topic names in Testing Center may differ from `.agent` file names. If assertions
 
 **Topic hash drift**: Runtime hash suffix changes after agent republish. Re-run discovery after each publish.
 
-See `references/batch-testing.md` for full YAML field reference, multi-turn examples, known bugs, and auto-generation from `.agent` files.
+### NGT Runner (`agentforce-studio`, beta, opt-in)
+
+> Default is legacy (`testing-center`). Read `references/ngt-batch-testing.md` first.
+
+- Opt in only if asked, NGT specs exist, or multi-agent handoffs need scoring; probe first, else legacy.
+- `name:` must equal `--api-name`; `description:` max 100 chars.
+- Multi-agent: every case needs `agent_handoff_match` **and** `topic_sequence_match`; one scorer set per suite.
+- A run can stay `IN_PROGRESS` ~15 min per failing evaluation column; keep polling (`references/troubleshooting.md`).
 
 ---
 

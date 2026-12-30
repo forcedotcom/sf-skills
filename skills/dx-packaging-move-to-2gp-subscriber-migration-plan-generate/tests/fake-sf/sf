@@ -1,0 +1,29 @@
+#!/usr/bin/env node
+// Stand-in for the Salesforce CLI in tests. Answers `org display` and `data query` from the JSON file in
+// FAKE_SF_CONFIG: { "<Object>@<org>" or "<Object>": { result, warnings, raised } }, where `raised` is the
+// answer when SF_ORG_MAX_QUERY_LIMIT is set. An answer can instead be { error } (a CLI error body),
+// { stdout } (printed as is, exit 1), or { crash: true } (exit 1 with no output, as when the CLI is killed). Logs each query as "<Object>@<org> <limit>" to FAKE_SF_LOG,
+// and, when FAKE_SF_SOQL_LOG is set, "<org>\t<soql>" there.
+const { appendFileSync, readFileSync } = require('node:fs');
+
+const args = process.argv.slice(2);
+const flag = (name) => args[args.indexOf(name) + 1];
+const reply = (body) => { process.stdout.write(JSON.stringify(body)); process.exit(body.status === 0 ? 0 : 1); };
+
+if (args[0] === 'org' && args[1] === 'display') reply({ status: 0, result: { username: flag('--target-org') } });
+if (args[0] !== 'data' || args[1] !== 'query') reply({ status: 1, message: `fake sf: unexpected command ${args.join(' ')}` });
+
+const soql = readFileSync(flag('--file'), 'utf8');
+const object = soql.match(/\bFROM\s+(\w+)/)[1];
+const org = flag('--target-org');
+const limit = process.env.SF_ORG_MAX_QUERY_LIMIT ?? '-';
+appendFileSync(process.env.FAKE_SF_LOG, `${object}@${org} ${limit}\n`);
+if (process.env.FAKE_SF_SOQL_LOG) appendFileSync(process.env.FAKE_SF_SOQL_LOG, `${org}\t${soql.replace(/\s+/g, ' ')}\n`);
+const config = JSON.parse(readFileSync(process.env.FAKE_SF_CONFIG, 'utf8'));
+const entry = config[`${object}@${org}`] ?? config[object];
+if (!entry) reply({ status: 1, message: `sObject type '${object}' is not supported.` });
+const answer = limit !== '-' && entry.raised ? entry.raised : entry;
+if (answer.crash) process.exit(1);
+if (answer.stdout !== undefined) { process.stdout.write(answer.stdout); process.exit(1); }
+if (answer.error) reply({ status: 1, message: answer.error });
+reply({ status: 0, result: answer.result, warnings: answer.warnings ?? [] });

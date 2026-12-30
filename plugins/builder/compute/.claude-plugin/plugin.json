@@ -1,0 +1,11 @@
+{
+  "name": "compute",
+  "displayName": "Salesforce Compute",
+  "version": "0.1.0",
+  "description": "Scaffold, deploy, observe, scale, and retrieve Salesforce Compute apps using natural-language requests backed by the sf compute CLI.",
+  "author": { "name": "Salesforce" },
+  "license": "Apache-2.0",
+  "keywords": ["compute", "sf compute", "deploy", "scale", "observe", "retrieve", "custom app", "python", "java", "node"],
+  "dependencies": [],
+  "skills": "./skills/"
+}

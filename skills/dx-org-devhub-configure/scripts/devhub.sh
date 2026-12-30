@@ -233,13 +233,14 @@ fi
 # network prompt longer than the eval harness tool timeout, and the agent
 # then stops before it writes report.md. A parent-side wait is used because
 # an alarm set before exec is not reliable on every platform.
+SF_BOUND_SECS="${DEVHUB_SF_TIMEOUT:-20}"
 sf_bounded() {
   local out_file pid i
   out_file="$(mktemp)"
   sf "$@" >"$out_file" 2>/dev/null &
   pid=$!
   i=0
-  while [ "$i" -lt 20 ]; do
+  while [ "$i" -lt "$SF_BOUND_SECS" ]; do
     if ! kill -0 "$pid" 2>/dev/null; then
       wait "$pid"
       local rc=$?
@@ -261,8 +262,33 @@ sf_bounded() {
 # List the orgs authenticated with the Salesforce CLI. Handles both the newer
 # {result:{nonScratchOrgs,scratchOrgs}} shape and the older {result:[...]}.
 list_orgs() {
-  local out
-  out="$(sf_bounded org list --json 2>/dev/null)" || { echo "Could not list authenticated orgs (is the Salesforce CLI installed and working?)." >&2; return 1; }
+  local out rc
+  out="$(sf_bounded org list --json 2>/dev/null)"
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    if [ "$rc" -eq 142 ]; then
+      # A timeout means the CLI is installed but blocked, not missing. Say so,
+      # and surface the configured default org so the caller can still proceed.
+      echo "Could not list authenticated orgs: 'sf org list' did not finish within ${SF_BOUND_SECS}s." >&2
+      echo "  The Salesforce CLI is installed but slow or blocked (a stuck 'sf' process waiting on a prompt," >&2
+      echo "  an unreachable org behind a proxy/VPN, or a keychain wait). Check connectivity or stop that process, or raise DEVHUB_SF_TIMEOUT, then retry." >&2
+      # The same stuck CLI that timed out org list will also block a plain
+      # config read. Bound both lookups and still return when neither finishes.
+      local dflt cfg
+      cfg="$(sf_bounded config get target-org --json)" || true
+      dflt="$(printf '%s' "$cfg" | jq -r '.result[0].value // empty' 2>/dev/null)" || true
+      if [ -z "$dflt" ]; then
+        cfg="$(sf_bounded config get target-dev-hub --json)" || true
+        dflt="$(printf '%s' "$cfg" | jq -r '.result[0].value // empty' 2>/dev/null)" || true
+      fi
+      if [ -n "$dflt" ]; then
+        echo "  Configured default org: $dflt (pass it explicitly to continue without the org list)." >&2
+      fi
+    else
+      echo "Could not list authenticated orgs (is the Salesforce CLI installed and working?)." >&2
+    fi
+    return 1
+  fi
   local norm
   norm="$(printf '%s' "$out" | jq -c '
     [ ((.result.nonScratchOrgs // []) + (.result.scratchOrgs // []) + (.result.other // []) +
@@ -372,9 +398,10 @@ render_settings() {
   rows="$(read_devhub_settings)"
   if [ -z "$rows" ]; then
     if [ "$OUTPUT" = "json" ]; then
-      jq -n --arg org "$TARGET" '{org:$org, settings:{}, note:"Could not read DevHubSettings (Dev Hub may be off, or you lack access)."}'
+      jq -n --arg org "$TARGET" '{org:$org, settings:{}, note:"Dev Hub is enabled, but the DevHubSettings read failed (Tooling API error or missing access); preference values are unknown."}'
     else
-      echo "Could not read DevHubSettings for '$TARGET' — Dev Hub may be off, or you may lack access." >&2
+      echo "Dev Hub is enabled on '$TARGET', but its DevHubSettings could not be read (the Tooling API request failed or you lack access)." >&2
+      echo "  Preference values are unknown. Check Setup > Quick Find > Dev Hub as a System Administrator, or retry with an admin user." >&2
     fi
     return 1
   fi
@@ -441,7 +468,7 @@ print_ui_fallback() {
   echo "    1. Log in as a System Administrator."
   echo "    2. Setup > Quick Find > \"Dev Hub\" > Dev Hub > turn Enable Dev Hub On."
   if [ -n "$INSTANCE_URL" ]; then
-    echo "    Open it directly: sf org open --path \"lightning/setup/DevHub/home\" --target-org \"$TARGET\""
+    echo "    Open it directly: sf org open --path 'lightning/setup/DevHub/home' --target-org $(shell_quote "$TARGET")"
   fi
 }
 
@@ -631,9 +658,9 @@ JSON
         if [ "$verified" = "enabled" ]; then
           echo "  Verified: ScratchOrgInfo is now queryable."
         else
-          echo "  Note: provisioning may take a moment; re-run 'devhub.sh \"$TARGET\"' to confirm."
+          echo "  Note: provisioning may take a moment; re-run devhub.sh $(shell_quote "$TARGET") to confirm."
         fi
-        echo "  Set it as your default Dev Hub:  sf config set target-dev-hub \"$TARGET\""
+        echo "  Set it as your default Dev Hub:  sf config set target-dev-hub $(shell_quote "$TARGET")"
       else
         echo "  Success — Dev Hub preferences deployed."
       fi
@@ -659,13 +686,31 @@ JSON
 # --- status (default) ----------------------------------------------------
 render_status() {
   if [ "$OUTPUT" = "json" ]; then
-    local rows a_max a_rem d_max d_rem
-    rows="$(allocation_rows 2>/dev/null || true)"
+    local rows a_max a_rem d_max d_rem alloc_rc
+    # A failed limits call must not look like a successful status with null
+    # allocation. Empty rows after a successful call stay null: the org simply
+    # reported no scratch-org limits.
+    rows="$(allocation_rows 2>/dev/null)"
+    alloc_rc=$?
+    org_facts
+    if [ "$alloc_rc" -ne 0 ]; then
+      jq -n --arg org "$TARGET" --arg state "$DEVHUB_STATE" \
+        --argjson count "${SCRATCH_COUNT:-null}" \
+        --arg edition "${ORG_EDITION}" --arg sandbox "${ORG_IS_SANDBOX}" \
+        '{org:$org,
+          devHubEnabled:($state=="enabled"),
+          status:$state,
+          edition:(if $edition=="" then null else $edition end),
+          isSandbox:(if $sandbox=="" then null else ($sandbox=="true") end),
+          activeScratchOrgSignups:$count,
+          allocation:null,
+          error:"allocation query failed"}'
+      return 1
+    fi
     a_rem="$(printf '%s\n' "$rows" | awk -F'\t' '$1=="ActiveScratchOrgs"{print $2}')"
     a_max="$(printf '%s\n' "$rows" | awk -F'\t' '$1=="ActiveScratchOrgs"{print $3}')"
     d_rem="$(printf '%s\n' "$rows" | awk -F'\t' '$1=="DailyScratchOrgs"{print $2}')"
     d_max="$(printf '%s\n' "$rows" | awk -F'\t' '$1=="DailyScratchOrgs"{print $3}')"
-    org_facts
     jq -n --arg org "$TARGET" --arg state "$DEVHUB_STATE" \
       --argjson count "${SCRATCH_COUNT:-null}" \
       --arg edition "${ORG_EDITION}" --arg sandbox "${ORG_IS_SANDBOX}" \
@@ -712,8 +757,8 @@ render_status() {
       echo
     else
       echo "  Enable it (deploys $DEVHUB_SWITCH=true; irreversible):"
-      echo "    devhub.sh \"$TARGET\" --enable            # validate first (dry run)"
-      echo "    devhub.sh \"$TARGET\" --enable --apply    # actually enable"
+      echo "    devhub.sh $(shell_quote "$TARGET") --enable            # validate first (dry run)"
+      echo "    devhub.sh $(shell_quote "$TARGET") --enable --apply    # actually enable"
       echo "  Requires ModifyAllData or ModifyMetadata (System Administrator);"
       echo "  not allowed in a sandbox or an org with a registered namespace."
       echo
@@ -749,7 +794,7 @@ if [ "$MODE" = "settings" ] && [ "$DEVHUB_STATE" != "enabled" ]; then
     echo "Dev Hub is not enabled on '$TARGET' — there are no DevHubSettings to read." >&2
     echo "  Packaging (enablePackaging2), org shape export (enableShapeExportPref), and scratch org snapshots (enableScratchOrgSnapshotPref) cannot be read until Dev Hub is enabled. Do not guess ON or OFF." >&2
     echo "  Validate with a dry run first. Enabling is irreversible and needs a System Administrator (ModifyAllData or ModifyMetadata)." >&2
-    echo "  Enable it first with:  devhub.sh \"$TARGET\" --enable --apply" >&2
+    echo "  Enable it first with:  devhub.sh $(shell_quote "$TARGET") --enable --apply" >&2
   fi
   exit 1
 fi

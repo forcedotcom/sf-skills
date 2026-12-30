@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<AuthProvider xmlns="http://soap.sforce.com/2006/04/metadata">
+    <authorizeUrl>${SNOW_URL}/oauth_auth.do</authorizeUrl>
+    <consumerKey>${SNOW_CLIENT_ID}</consumerKey>
+    <consumerSecret>${SNOW_CLIENT_SECRET}</consumerSecret>
+    <friendlyName>ServiceNow OAuth</friendlyName>
+    <includeOrgIdInIdentifier>false</includeOrgIdInIdentifier>
+    <isPkceEnabled>false</isPkceEnabled>
+    <providerType>OpenIdConnect</providerType>
+    <requireMfa>false</requireMfa>
+    <sendAccessTokenInHeader>true</sendAccessTokenInHeader>
+    <sendClientCredentialsInHeader>false</sendClientCredentialsInHeader>
+    <sendSecretInApis>true</sendSecretInApis>
+    <tokenUrl>${SNOW_URL}/oauth_token.do</tokenUrl>
+</AuthProvider>

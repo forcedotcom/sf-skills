@@ -7,6 +7,7 @@ Structural consistency tests and diff computation tests for the `dx-org-analyze`
 | Test | What it checks |
 |------|----------------|
 | `test_consistency.sh` | Frontmatter fields, SF CLI auth documented, drift formula, severity levels, public API usage, no internal tool references, core rules |
+| `test_collect_org_data.sh` | Offline security tests: instanceUrl allow-list, redirect refusal, pagination caps/loop detection |
 | `test_compute_diff.sh` | Diff computation against fixture data: metadata, permissions, org values, packages, licenses, markdown report structure |
 
 ## What's not covered
@@ -20,7 +21,7 @@ Structural consistency tests and diff computation tests for the `dx-org-analyze`
 
 ```bash
 # Run all tests
-bash tests/test_consistency.sh && bash tests/test_compute_diff.sh
+bash tests/test_consistency.sh && bash tests/test_compute_diff.sh && bash tests/test_collect_org_data.sh
 
 # Run individually
 bash tests/test_consistency.sh    # Skill structure tests

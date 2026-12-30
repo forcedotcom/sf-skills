@@ -10,6 +10,8 @@
 set -euo pipefail
 
 CONFIG_FILE="code-analyzer.yml"
+# Accept `--type apex`, `--type=apex` or a bare `apex`
+if [ "${1:-}" = "--type" ]; then shift; fi
 PROJECT_TYPE="${1:-auto}"
 
 # Remove --type prefix if present
@@ -88,6 +90,8 @@ ignores:
 
 engines:
   eslint:
+    # WARNING: auto_discover_eslint_config loads the project's ESLint config as executable code.
+    # Only keep this enabled after verifying eslint.config.js and its plugin dependencies.
     auto_discover_eslint_config: true
 YAML
         ;;
@@ -109,6 +113,8 @@ engines:
   sfge:
     java_max_heap_size: "4g"
   eslint:
+    # WARNING: auto_discover_eslint_config loads the project's ESLint config as executable code.
+    # Only keep this enabled after verifying eslint.config.js and its plugin dependencies.
     auto_discover_eslint_config: true
 YAML
         ;;

@@ -5,6 +5,9 @@ metadata:
   version: "1.0"
   domains: ["Platform"]
   minApiVersion: "60.0"
+  cliTools:
+    - tool: ["sf"]
+      semver: ">=2.0.0"
 ---
 
 ## When to Use This Skill
@@ -17,7 +20,6 @@ Start by defining the required permission set properties:
 
 ```xml
 <PermissionSet xmlns="http://soap.sforce.com/2006/04/metadata">
-    <fullName>YourPermissionSetName</fullName>
     <label>Display Name for Administrators</label>
     <description>Clear description of purpose and intended audience</description>
 </PermissionSet>
@@ -25,6 +27,9 @@ Start by defining the required permission set properties:
 
 **Naming conventions:**
 - Use descriptive API names (e.g., `Sales_Manager_Access`)
+- Build the label and API name from the request's own wording, keeping any product or feature name it uses (a request for "Agentforce surveys" gives `Agentforce Survey Creator`, not `Survey Creator`)
+- Keep `<label>` to 80 characters and `<description>` to 255 characters; a longer value fails deployment with "data value too large". Summarize the purpose in one sentence rather than listing every object and class
+- The API name comes from the file name (`permissionsets/Sales_Manager_Access.permissionset-meta.xml`) or, through Headless 360, from the request's `fullName`. Leave `<fullName>` out of the XML; if present, it must equal that name exactly, or the deploy fails with "fullName specified in file does not match file name"
 
 ## Step 2: Configure Object Permissions
 
@@ -38,7 +43,6 @@ Add CRUD permissions for standard and custom objects:
     <allowDelete>false</allowDelete>
     <modifyAllRecords>false</modifyAllRecords>
     <viewAllRecords>false</viewAllRecords>
-    <viewAllFields>false</viewAllFields>
     <object>Account</object>
 </objectPermissions>
 ```
@@ -70,7 +74,7 @@ Define field permissions for sensitive or custom fields:
 ```
 - Use format `ObjectName.FieldName` for field references
 - Set both readable and editable to true when the user needs edit access; editable implies readable
-- If all fields should be visible, can alternatively enable the "viewAllFields" object permission
+- If all fields should be visible, can alternatively set `<viewAllFields>true</viewAllFields>` in the object permission (read only, API 63.0 or later)
 - Only grant field permissions for fields the request explicitly names. Never invent a field by pattern-matching another one mentioned in the request (e.g., a request naming `BillingAddress`/`BillingCity` is not license to also add the parallel `Shipping*` fields) — an invented field can fail deployment even when the pattern-matched name looks legitimate.
 
 ## Step 4: Grant User Permissions
@@ -147,16 +151,18 @@ Grant access to custom code:
 Specify license requirements and record type visibility:
 
 ```xml
-<license>Salesforce</license>
 <hasActivationRequired>false</hasActivationRequired>
 <recordTypeVisibilities>
     <recordType>Account.Business</recordType>
     <visible>true</visible>
-    <default>true</default>
 </recordTypeVisibilities>
 ```
+
+- Leave out `<license>` unless the user asks for one; without it the permission set can be assigned to any user. A license can't be changed after create
+- A permission set takes only `<recordType>` and `<visible>`. `<default>` belongs to profiles and fails on a permission set
+
 ## Step 8: Set Agent Access (Optional)
-                                              
+
 Enable access to Agentforce Employee Agents for users assigned to this permission set:
 
 <agentAccesses>
@@ -174,7 +180,7 @@ Important:
 ## Validation Checklist
 
 Before deploying, verify:
-- [ ] fullName, label, description set
+- [ ] label (80 characters or fewer) and description (255 characters or fewer) set; no `<fullName>`, or one that equals the file name
 - [ ] Permissions follow least privilege
 - [ ] No required fields in `<fieldPermissions>`
 - [ ] No duplicate permissions
@@ -183,10 +189,34 @@ Before deploying, verify:
 ## What Causes Deployment Failure
 
 - **Field permissions on required fields:** Any required field in `<fieldPermissions>` fails deployment. Required fields cannot have FLS; omit them entirely. Always confirm from object/field metadata that a field exists and is not required—never assume.
+- **Label or description too long:** a `<label>` over 80 characters or a `<description>` over 255 characters fails with "data value too large".
 - **Incorrect API names:** Using the wrong name or missing suffixes (e.g. missing `__c` for custom objects, fields, tabs) cause failure.
 - **Invented fields:** A field permission for a field that doesn't exist on the object (including a plausible-looking one pattern-matched from another field in the request) fails deployment. Only grant field permissions for fields the request actually names.
 - **Missing permission dependencies:** Some user permissions (e.g. `ModifyAllData`) fail to deploy unless their dependent permissions are also enabled. Do not add unrequested user permissions to work around a dependency error — escalate org-wide or administrative requests for security review instead.
 
-## Deployment
+## Deploying to a Connected Org
 
-Deploy using Salesforce CLI
+- **File only**: when the user asks only for the permission set file, write `permissionsets/<Name>.permissionset-meta.xml` and make no org calls
+- **Salesforce CLI**: in a local Salesforce DX project, save the file as `force-app/main/default/permissionsets/<Name>.permissionset-meta.xml` and run `sf project deploy start --source-dir <path> --dry-run` first, then without `--dry-run`
+- **Headless 360**: there is no CLI. Make these calls through dispatch, each with `skillId` set to `platform-permission-set-generate`. SOQL goes in the `q` query parameter.
+
+| Operation | Method and path | Request |
+|---|---|---|
+| List editable permission sets | `GET /services/data/v67.0/tooling/query` | `q=SELECT Id, Name, Label, Description FROM PermissionSet WHERE IsOwnedByProfile = false AND IsCustom = true AND NamespacePrefix = null AND Type IN ('Regular', 'Session') ORDER BY Label` |
+| Find a permission set by name or label | `GET /services/data/v67.0/tooling/query` | `q=SELECT Id, Name, Label, Type, IsCustom, NamespacePrefix FROM PermissionSet WHERE IsOwnedByProfile = false AND Type IN ('Regular', 'Session') AND (Name = '<API name>' OR Label = '<label>')` |
+| Read a permission set | `GET /headless/metadata` | `type=PermissionSet&fullName=<API name>` |
+| Check the named fields | `GET /services/data/v67.0/query` | `q=SELECT QualifiedApiName, IsPermissionable, IsCalculated FROM EntityParticle WHERE EntityDefinition.QualifiedApiName = '<Object>' AND QualifiedApiName IN ('<Field>', ...)` |
+| Describe an object (fallback) | `GET /services/data/v67.0/sobjects/<Object>/describe` | none |
+| Check referenced components | `GET /services/data/v67.0/query` | `q=SELECT Name FROM ApexClass WHERE Name IN (...)`; likewise `ApexPage`, `RecordType` (`DeveloperName`, `SobjectType`) and `BotDefinition` (`DeveloperName`) |
+| Check referenced apps | `GET /headless/metadata` | `type=CustomApplication&fullName=<app>`, for example `standard__Sales`; a 404 means the app doesn't exist |
+| Create a permission set | `POST /headless/metadata` | body `{"type": "PermissionSet", "fullName": "<API name>", "xmlRep": "<XML>"}` |
+| Update a permission set | `PUT /headless/metadata` | same body, with the full XML from the read |
+| Verify the save | `GET /headless/metadata` | `type=PermissionSet&fullName=<API name>` |
+
+- **Headless 360 requests**: the `/headless/metadata` body is a JSON object, never a string. The request's `fullName` names the permission set, so leave `<fullName>` out of the `xmlRep`. On every dispatch call pass this skill's id, `platform-permission-set-generate`, as the `skillId` argument of the dispatch tool call, even when the fields, objects or apps being granted were created by another skill. Don't put `skillId` in the request body or the path
+- **Pick or find the permission set**: to add access to an existing one the user hasn't named, list the editable ones and offer them as a numbered list; to check a name, find it by name or label. Salesforce-managed and packaged permission sets (`IsCustom` false, or a namespace such as `force`) and the `Group` rows behind permission set groups cannot be edited
+- **Check before you save**: check only the named fields, and fall back to the much larger object describe only if that query fails. Leave out fields with no row or with `IsPermissionable` false (required and master-detail fields), and never make an `IsCalculated` (formula) field editable. Check referenced Apex classes, Visualforce pages, record types, agents and apps by name; leave out any that don't exist and say so
+- **Preview, then save**: show the XML and a plain-language summary of the access it grants, and save only after the user confirms. `ViewAllData`, `ModifyAllData` and `ManageUsers` need explicit confirmation
+- **Updating an existing permission set**: read its current definition first and send back the full XML with your changes; the save replaces it wholesale, so never drop permissions the user didn't ask to change. The license can't change after create
+- **Verify**: read the permission set back and report success only when every requested permission is present with the values you sent. The read-back can include elements you didn't send, such as `false` defaults; those are not a failure
+- **Errors**: `DUPLICATE_VALUE` means the name exists or an earlier save landed; read it back and update. A 500 or a timeout can still mean it saved, so read it back before retrying. `METADATA_CRUD_ERROR` "Missing org permissions for FileBasedMetadataDao" means the org lacks the FileBasedMetadataCrud entitlement. On any other failure, show the error and what you were about to save, fix the XML if the error points to it, and otherwise route the admin to Setup > Permission Sets. In Headless 360, don't fall back to the Salesforce CLI

@@ -127,7 +127,7 @@ engines:
       xml: [".xml"]
 ```
 
-⚠️ **IMPORTANT:** PMD's XML language only scans `.xml` files by default. You MUST add `file_extensions: { xml: [".xml"] }` under `engines.pmd` in your config. This single entry covers ALL Salesforce metadata compound extensions (`.permissionset-meta.xml`, `.field-meta.xml`, `.flow-meta.xml`, etc.) because the system reads the final `.xml` portion of the filename.
+ℹ️ PMD's XML language scans `.xml` by default, which already covers ALL Salesforce metadata compound extensions (verified on 5.16; no `file_extensions` entry needed). If a rule never fires, `file_extensions: { xml: [".xml"] }` under `engines.pmd` is harmless. It covers (`.permissionset-meta.xml`, `.field-meta.xml`, `.flow-meta.xml`, etc.) because the system reads the final `.xml` portion of the filename.
 
 ⚠️ **Do NOT add compound extensions** like `.permissionset-meta.xml` to the list — Code Analyzer's validator only accepts single-segment extensions matching `/^[.][a-zA-Z0-9]+$/` and will reject them with a config error.
 
@@ -280,6 +280,6 @@ This ensures the rule only fires on permission set files, not on profile or othe
 | `@Text` matches but parent navigation fails | `@Text` matches TEXT NODES. Go up with `../..`: text→element→parent. |
 | Number comparison fails | `@Text` lives on the **child text node**, NOT on the element. Use: `//*[local-name()='element']/*[number(@Text) < N]` — the `/*` navigates to the text node. Do NOT put `[@Text]` predicate directly on the element (returns 0 matches). |
 | Too many violations on large orgs | Scope with `file_extensions` in PMD config or add `ignores.files` patterns |
-| Rule doesn't fire on metadata files | Add `file_extensions: { xml: [".xml"] }` under `engines.pmd` — this covers all compound extensions. Do NOT add `.permissionset-meta.xml` etc. (validator rejects them). |
+| Rule doesn't fire on metadata files | Usually not a config issue (`.xml` is scanned by default); check the XPath first, then optionally add `file_extensions: { xml: [".xml"] }` under `engines.pmd`. Do NOT add `.permissionset-meta.xml` etc. (validator rejects them). |
 | ast-dump fails with "XmlEncoding" error | Known issue. Read the raw XML file — the file content IS the DOM structure |
 | ast-dump shows different structure | XML AST is the literal DOM — what you see in the file is what you get |

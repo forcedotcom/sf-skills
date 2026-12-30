@@ -16,6 +16,9 @@ printf '%s\n' "$*" >> "$SF_STUB_LOG"
 
 case "$*" in
   "config get target-org --json")
+    if [ "${SF_TEST_HANG_CONFIG:-0}" = "1" ]; then
+      sleep 60
+    fi
     if [ "${SF_TEST_NO_DEFAULT:-0}" = "1" ]; then
       printf '%s\n' '{"status":0,"result":[]}'
     else
@@ -23,6 +26,9 @@ case "$*" in
     fi
     ;;
   "config get target-dev-hub --json")
+    if [ "${SF_TEST_HANG_CONFIG:-0}" = "1" ]; then
+      sleep 60
+    fi
     if [ "${SF_TEST_NO_DEFAULT:-0}" = "1" ]; then
       printf '%s\n' '{"status":0,"result":[]}'
     else
@@ -160,10 +166,25 @@ hang_start=$(date +%s)
 hang_out="$(env SF_TEST_HANG=1 "$SCRIPT" --list-orgs 2>&1)"
 hang_rc=$?
 hang_elapsed=$(( $(date +%s) - hang_start ))
-if [ "$hang_rc" -eq 1 ] && [ "$hang_elapsed" -lt 35 ] && printf '%s' "$hang_out" | grep -Fq "Could not list authenticated orgs"; then
+if [ "$hang_rc" -eq 1 ] && [ "$hang_elapsed" -lt 35 ] && printf '%s' "$hang_out" | grep -Fq "Could not list authenticated orgs" \
+  && printf '%s' "$hang_out" | grep -Fq "did not finish within" && printf '%s' "$hang_out" | grep -Fq "default-org" \
+  && ! printf '%s' "$hang_out" | grep -Fq "installed and working"; then
   pass=$((pass + 1)); printf 'PASS: list-orgs bounds a hung sf org list (%ss)\n' "$hang_elapsed"
 else
   fail=$((fail + 1)); printf 'FAIL: list-orgs bounds a hung sf org list (exit %s, %ss)\n%s\n' "$hang_rc" "$hang_elapsed" "$hang_out"
+fi
+
+# A timeout fallback must not call unbounded config reads. Both config gets
+# hang here, so three bounded calls at 1s each must still return.
+cfg_start=$(date +%s)
+cfg_out="$(env SF_TEST_HANG=1 SF_TEST_HANG_CONFIG=1 DEVHUB_SF_TIMEOUT=1 "$SCRIPT" --list-orgs 2>&1)"
+cfg_rc=$?
+cfg_elapsed=$(( $(date +%s) - cfg_start ))
+if [ "$cfg_rc" -eq 1 ] && [ "$cfg_elapsed" -lt 12 ] && printf '%s' "$cfg_out" | grep -Fq "did not finish within" \
+  && ! printf '%s' "$cfg_out" | grep -Fq "Configured default org"; then
+  pass=$((pass + 1)); printf 'PASS: list-orgs bounds hung config reads (%ss)\n' "$cfg_elapsed"
+else
+  fail=$((fail + 1)); printf 'FAIL: list-orgs bounds hung config reads (exit %s, %ss)\n%s\n' "$cfg_rc" "$cfg_elapsed" "$cfg_out"
 fi
 
 # --- new: JSON fidelity for the added fields ---
@@ -196,6 +217,30 @@ else
   pass=$((pass + 1))
   printf 'PASS: cleanup trap treated TMPDIR as data\n'
 fi
+
+# Copy-paste guidance must quote TARGET so $(...) in an alias is data.
+payload='bad$(touch '"$MARKER"')'
+quote_out="$("$SCRIPT" "$payload" 2>&1)" || true
+enable_line="$(printf '%s\n' "$quote_out" | grep -F "devhub.sh 'bad\$(touch $MARKER)' --enable" | head -n 1)"
+open_line="$(printf '%s\n' "$quote_out" | grep -F "sf org open --path 'lightning/setup/DevHub/home' --target-org 'bad\$(touch $MARKER)'" | head -n 1)"
+if [ ! -e "$MARKER" ] && [ -n "$enable_line" ] && [ -n "$open_line" ]; then
+  cat > "$STUB_DIR/devhub.sh" <<EOF
+#!/bin/sh
+printf '%s\n' "\$1" > "$WORK_DIR/quoted-arg"
+EOF
+  chmod +x "$STUB_DIR/devhub.sh"
+  PATH="$STUB_DIR:$PATH" bash -c "$enable_line"
+  if [ ! -e "$MARKER" ] && [ "$(cat "$WORK_DIR/quoted-arg")" = "$payload" ]; then
+    pass=$((pass + 1)); printf 'PASS: guidance shell-quotes TARGET before paste\n'
+  else
+    fail=$((fail + 1)); printf 'FAIL: pasted guidance executed or split TARGET\n%s\n' "$enable_line"
+  fi
+else
+  fail=$((fail + 1)); printf 'FAIL: guidance did not shell-quote TARGET\n%s\n' "$quote_out"
+fi
+
+check "status JSON reports allocation query failure" 1 "allocation query failed" \
+  env SF_TEST_DEVHUB_ENABLED=1 SF_TEST_LIMITS_FAIL=1 "$SCRIPT" explicit-org --json
 
 printf '\nRESULT: %s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

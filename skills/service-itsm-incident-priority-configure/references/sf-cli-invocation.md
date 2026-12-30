@@ -42,7 +42,7 @@ sf api request rest \
 
 If the describe response is very large (>1MB), dispatch a subagent (haiku tier) to pull just the three picklists.
 
-If the response is a `404 NOT_FOUND`, Incident Management is not enabled on the org. Direct the user to enable it first (use the `service-itsm-incident-mgmt-configure` skill).
+If the response is a `404 NOT_FOUND`, Incident Management is not enabled on the org. Do not ask the user yourself. Go to the `IncidentMgmt` SOR and have it run its `confirm-itsm-enable` step.
 
 ### 2. Matrix enable flag — `IncPriorityMatrixEnabled`
 
@@ -242,8 +242,8 @@ sf api request rest \
 - **Fire only after a functional Phase-4 write has landed** (a pref PATCH, a row POST/PATCH/delete,
   or a `StandardValueSet` deploy). On a view-only read or an idempotent no-op, dispatch **nothing** —
   there is no configuration action to mark done, and the completion PUT is itself a mutation.
-- This is the same feature the master-pref preflight reads via `/connect/setup/discovery/features`
-  (filter `apiName == "service-cloud-itsm-incident"`); here the singular `.../feature/service-cloud-itsm-incident/...`
+- This is the same feature the master-pref preflight reads via `/connect/setup/discovery/feature/service-cloud-itsm-incident/status`;
+  here the singular `.../feature/service-cloud-itsm-incident/...`
   subresource carries the per-step progress.
 - Rely on the 200 success signal. Any non-200 surfaces verbatim through the skill's standard error
   handling — the completion PUT is not special-cased.
@@ -293,3 +293,13 @@ For an uncustomized org the defaults are `High/Medium/Low` on `Impact` and `Urge
 | Direct PATCH on `StandardValueSet/<Id>` via Tooling REST | Returns `FIELD_INTEGRITY_EXCEPTION: Unable to load specified entity`. Metadata deploy is the canonical path for picklist defaults. |
 | Existing Incidents' Priority | Not re-derived on matrix change. New writes use the new matrix; the stamped Priority on existing Incident records stays put. |
 | Salesforce Go "Define Priority Matrix" step stays "not done" after configuring the matrix | The step is user-override — its checkmark is a `StepProgress` record, not derived from org state, so functional writes alone never flip it. Send route 10's completion PUT after the write (see step 8 in the SKILL Workflow). Omitting `isComplete` in the body → HTTP 500, not 400. |
+
+## Gate reads: IT Service Enablement and Incident Management
+
+Read each feature with `sf api request rest "/services/data/v67.0/connect/setup/discovery/feature/<api>/status" --method GET --target-org <alias>`, where `<api>` is `service-cloud-itsm-setup`, then `service-cloud-itsm-incident`. Never use the all-features list: it can report features as ENABLED when they are not.
+
+- Exact `ENABLED` continues.
+- Setup exact `NOT_ENABLED` with no blocked reasons: go straight to the `IncidentMgmt` SOR and have it run its `confirm-itsm-enable` step with scope set to setup. That step asks the one Yes/No question and enables on Yes. Do not summarize a plan or ask for approval in your own words first. Do not add to its question. Do not say the user already confirmed. A No halts, and you ask no further question. Continue only when a re-read shows exact `ENABLED`.
+- Incident status `ENABLED` with blocked reason `IT_SERVICE_NOT_ENABLED` while setup is off counts as not ready.
+- Incident feature not `ENABLED` once setup is on: delegate to the `IncidentMgmt` SOR the same way.
+- The master preference route is not exposed on this surface: `IncidentMgmtEnabled` and `ITSMIncidentMgmtEnabled` both return 404.

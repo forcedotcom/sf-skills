@@ -31,8 +31,15 @@ Paths below are shown relative to the bots root directory. For org-backed retrie
    - variables updated by the action (bot variables set from invocation outputs)
    - escalation actions from system messages:
      - if a dialog contains `conversationSystemMessage` of type `Transfer`, add an action entry with `action_type: "escalate"`
-     - determine escalation target type (`queue`, `flow`, `bot`, or `skill`) by reading `systemMessageMappings` under that `conversationSystemMessage` and resolving referenced variables against declarations in `<conversationVariables>`
-     - store both the resolved `target_type` and mapped target identifier/value on the action record
+     - resolve the escalation target (`target_type` is one of `queue`, `flow`, `bot`, or `skill`) from the `systemMessageMappings` under that `conversationSystemMessage`:
+       - **`systemMessageMappings` present:** for each mapped variable (`variableName`):
+         - **target type** — infer from the variable's `SObjectType` in its `<conversationVariables>` declaration (for example `FlowDefinition` -> `flow`, `Queue` -> `queue`). If `SObjectType` is absent or matches none of these, record it as an open question; do not guess.
+         - **target value/name** — infer from the variable/value assignments that write the mapped variable earlier in the conversation: `VariableOperation` `Set` steps whose `botVariableOperands` `targetName` is the mapped variable (use `sourceName` for a metadata reference such as `sourceType: FlowDefinition`, or `sourceValue` for a literal), and action output mappings (`invocationMappings` of type `Output`) that write it. When an action output writes the variable, the value is dynamic: record the action and output parameter instead of a fixed name. When different paths assign different values, record each value with the condition under which it is assigned. If no assignment is found, record it as an open question.
+       - **`systemMessageMappings` absent:** the transfer uses the bot's default routing. Read the `<defaultOutboundFlow>` entry in `bots/<BotName>/<BotName>.bot-meta.xml`. The target type is `flow` and the target name is that entry's value. If the bot has no `<defaultOutboundFlow>`, record the unresolved target as an open question.
+     - store the resolved `target_type`, the target identifier/value, the source of the resolution (`systemMessageMappings` variable + assignment step, or `defaultOutboundFlow`), and the condition guarding the transfer step on the action record
+   - end chat from system messages:
+     - if a dialog contains `conversationSystemMessage` of type `EndChat`, add an action entry with `action_type: "end_session"`
+     - this is the terminal step in the conversation and indicates that the conversation should be ended
    - persist this as `invoked_actions` on the dialog node and as action-level records in `action_inventory`
 5. While scanning each step, detect transition-producing step types:
    - `Navigation` with `<botNavigationLinks>`
@@ -161,13 +168,29 @@ Paths below are shown relative to the bots root directory. For org-backed retrie
      - add an action entry with `action_type: "knowledge"`
      - include `knowledgeFallbackEnabled: true`
 - When both fields are `true`, capture both flags (either on one combined knowledge action record or two explicit knowledge action records), but ensure both booleans are present in extracted output.
+- Also detect custom knowledge feedback when either knowledge flag is `true`:
+  1. Look in the dialogs mapped in `<conversationSystemDialogs>` with `<type>KnowledgeAction</type>` or `<type>KnowledgeFallback</type>`, and the dialogs they move to through `Navigation` steps.
+  2. The feedback is custom when the bot asks the customer for feedback on the knowledge answer and passes the answer or the feedback to its own `apex` or `flow` invocation. The standard `logFeedback` invocation (`generateKnowledgeLogData`) is not custom and is not converted: add `standard_knowledge_feedback` to the knowledge action entry with its dialogs and steps, so the run summary lists it under **Not converted**.
+  3. When the feedback is custom, add `custom_knowledge_feedback` to the knowledge action entry with the feedback dialogs and their feedback steps in order, as they are in the bot: questions, conditions, variables, invocations with their input/output mappings, messages and transitions.
+- Record where the value of every action input comes from, per call (`call_context`), as `input_source`:
+  1. An input mapping (`invocationMappings` of type `Input`) has either a `<value>` (a fixed value) or a `<variableName>` with its `<variableType>`.
+  2. When the input reads a `ConversationVariable`, find where that variable gets its value earlier in the conversation:
+     - A `VariableOperation` `Set` step whose `targetName` is the variable. The value comes from the variable in `sourceName` (of type `sourceType`), or is the fixed value in `sourceValue`. When `sourceName` is another `ConversationVariable`, repeat this step for that variable.
+     - An action output mapping (`invocationMappings` of type `Output`) that writes the variable.
+  3. Record the source as one of:
+     - `context` — a context variable; include the context variable and its `source` (for example `MessagingSession.CaseId`)
+     - `literal` — a fixed value; include the value
+     - `action_output` — an output of an earlier action; include the action and output parameter
+     - `collected` — a value the bot asks the customer for
+  4. Also record every action output that writes back to the same variable, and every condition the bot checks on that variable before the call.
+  5. When different paths give different sources, record each source with the condition under which it applies. When no source is found, record it as an open question.
 
 **Offline mode signature generation (required):**
 
 When input mode is offline (`.bot-meta.xml` + `.botVersion-meta.xml` provided, no org fetch):
 
-1. Generate action signatures from bot metadata mappings only (do not block on missing Apex/Flow source code).
-2. For each invocation mapping:
+1. Prioritize existing local implementation files. For each invoked action, if its Apex class (under `classes/`, using `@InvocableMethod` / `@InvocableVariable`), Flow (under `flows/`), or other referenced artifact is present in `--offline-dir`, generate the signature from that file.
+2. Fall back to bot metadata mappings only for actions whose implementation files are not present locally (do not block on missing Apex/Flow source code). For each such invocation mapping:
    - extract action parameter names from invocation input/output mapping keys
    - resolve mapped bot variable names from mapping values
    - infer parameter types from mapped variable declarations in `<conversationVariables>` / `<contextVariables>` when available
@@ -234,7 +257,7 @@ Write the extraction summary to a JSON file before starting mapping.
 - The file content must preserve the extraction output shape defined above
 - If extraction is rerun, overwrite this file with the latest extraction snapshot
 
-`action_inventory` should include any extracted knowledge action entries with explicit `knowledgeActionEnabled` and/or `knowledgeFallbackEnabled` boolean flags when present in bot version metadata.
+`action_inventory` should include any extracted knowledge action entries with explicit `knowledgeActionEnabled` and/or `knowledgeFallbackEnabled` boolean flags when present in bot version metadata, and `custom_knowledge_feedback` when detected. Every action input in `action_inventory` carries its `input_source` per call.
 
 ## Extraction Principles
 

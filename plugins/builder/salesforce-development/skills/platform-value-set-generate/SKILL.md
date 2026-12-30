@@ -3,6 +3,7 @@ name: platform-value-set-generate
 description: "Use to create, generate, or validate a Salesforce GlobalValueSet (reusable picklist shared across fields) or customize a StandardValueSet (built-in picklists like Industry, Lead Source, Opportunity Stage). Trigger on global/standard value set, reusable picklist, .globalValueSet-meta.xml or .standardValueSet-meta.xml, or deploy errors adding values to a standard picklist. DO NOT TRIGGER for a one-off inline picklist on a single field with no reuse — use platform-custom-field-generate."
 metadata:
   version: "1.0"
+  tags: ["setup"]
   domains: ["Platform"]
   minApiVersion: "60.0"
   relatedSkills:

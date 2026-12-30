@@ -37,12 +37,15 @@ set -euo pipefail  # exit on error (-e), undefined vars (-u), and propagate pipe
 #      heuristic: the manifest may be wired via a variable/spread this check
 #      cannot see. VERIFY by hand; reconcile only if it genuinely dangles, and
 #      never clobber the existing init.
+#  74  inspection error — a required source check could not complete.
 #  64  usage error — the source dir does not exist (bad argument or wrong cwd).
 #      This is NOT a "no init found" result; do not scaffold. Fix the path and
 #      re-run. (64 = EX_USAGE, kept out of the 0-3 semantic range so exit 1
 #      uniquely means "no init found".)
 # The message still names the specific file/symbol/gap for the report, but the
 # decision is the exit code.
+
+source "$(dirname "${BASH_SOURCE[0]}")/../../scripts/inspection.sh" || exit 74
 
 SRC_DIR="${1:-src}"
 if [ ! -d "$SRC_DIR" ]; then
@@ -54,13 +57,20 @@ fi
 # Use POSIX character classes, not \s / \b: BSD/macOS grep -E does not honor those.
 # A trailing [^A-Za-z0-9_] (or end of line) stands in for the word boundary so
 # initI18nFoo does not match.
-DEFINES=$(grep -rlE '(function|const)[[:space:]]+initI18n([^A-Za-z0-9_]|$)|initI18n[[:space:]]*=' "$SRC_DIR" \
-            --include='*.ts' --include='*.tsx' 2>/dev/null | head -1 || true)
+DEFINITIONS=$(scan_grep -rlE '(function|const)[[:space:]]+initI18n([^A-Za-z0-9_]|$)|initI18n[[:space:]]*=' "$SRC_DIR" \
+            --include='*.ts' --include='*.tsx') \
+  || inspection_error "looking for a React i18n initializer under $SRC_DIR"
+DEFINES=${DEFINITIONS%%$'\n'*}
 
 # A boot-time call to initI18n() somewhere other than its own definition file.
-CALLS=$(grep -rlE '(^|[^A-Za-z0-9_])initI18n[[:space:]]*\(' "$SRC_DIR" \
-          --include='*.ts' --include='*.tsx' 2>/dev/null \
-        | grep -vF "${DEFINES:-/dev/null}" | head -1 || true)
+CALLS=$(scan_grep -rlE '(^|[^A-Za-z0-9_])initI18n[[:space:]]*\(' "$SRC_DIR" \
+          --include='*.ts' --include='*.tsx') \
+  || inspection_error "looking for a React i18n boot call under $SRC_DIR"
+if [ -n "$DEFINITIONS" ]; then
+  CALLS=$(printf '%s\n' "$CALLS" | scan_grep -vFx -e "$DEFINITIONS") \
+    || inspection_error "excluding initializer files from React boot candidates"
+fi
+CALLS=${CALLS%%$'\n'*}
 
 if [ -n "$DEFINES" ] && [ -n "$CALLS" ]; then
   # Wiring exists. Determine whether the manifest is already reconciled into the
@@ -82,16 +92,19 @@ if [ -n "$DEFINES" ] && [ -n "$CALLS" ]; then
   # wherever it lives, and the file that actually constructs backendOptions.
   # Is the manifest imported anywhere at all? (Used only for the "manifest
   # import missing" message; the wired/dangling decision is made per-file below.)
-  MANIFEST_IMPORT_LINE=$(grep -rhnE '^[[:space:]]*import[^A-Za-z0-9_].*(label-manifest|labelManifest)' "$SRC_DIR" \
-                          --include='*.ts' --include='*.tsx' 2>/dev/null | head -1 || true)
+  MANIFEST_IMPORT_LINE=$(scan_grep -rhnE '^[[:space:]]*import[^A-Za-z0-9_].*(label-manifest|labelManifest)' "$SRC_DIR" \
+                          --include='*.ts' --include='*.tsx') \
+    || inspection_error "looking for React manifest imports"
   # EVERY file that constructs backendOptions, not just the first: a decoy (a
   # comment, a types file, an unused second backend) can sort earlier in the
   # tree walk, so we check whether the manifest lands in ANY file's backendOptions.
-  BACKEND_FILES=$(grep -rlE 'backendOptions' "$SRC_DIR" \
-                   --include='*.ts' --include='*.tsx' 2>/dev/null || true)
+  BACKEND_FILES=$(scan_grep -rlE 'backendOptions' "$SRC_DIR" \
+                   --include='*.ts' --include='*.tsx') \
+    || inspection_error "looking for React backend options"
   # Any backend config token at all, for the "no backend config" message.
-  BACKEND_OPTS=$(grep -rlE 'backendOptions|SalesforceBackend' "$SRC_DIR" \
-                   --include='*.ts' --include='*.tsx' 2>/dev/null | head -1 || true)
+  BACKEND_OPTS=$(scan_grep -rlE 'backendOptions|SalesforceBackend' "$SRC_DIR" \
+                   --include='*.ts' --include='*.tsx') \
+    || inspection_error "looking for Salesforce backend configuration"
 
   # sed program that resolves the manifest's LOCAL name from an import line.
   # Two forms bind a local name, plus the default import:
@@ -122,10 +135,13 @@ if [ -n "$DEFINES" ] && [ -n "$CALLS" ]; then
   if [ -n "$BACKEND_FILES" ]; then
     while IFS= read -r BACKEND_FILE; do
       [ -z "$BACKEND_FILE" ] && continue
-      FILE_IMPORT=$(grep -nE '^[[:space:]]*import[^A-Za-z0-9_].*(label-manifest|labelManifest)' \
-                      "$BACKEND_FILE" 2>/dev/null | head -1 || true)
+      FILE_IMPORT=$(scan_grep -nE '^[[:space:]]*import[^A-Za-z0-9_].*(label-manifest|labelManifest)' \
+                      "$BACKEND_FILE") \
+        || inspection_error "reading the React manifest import in $BACKEND_FILE"
+      FILE_IMPORT=${FILE_IMPORT%%$'\n'*}
       [ -z "$FILE_IMPORT" ] && continue   # this file cannot use a binding it never imported
-      SYM=$(printf '%s\n' "$FILE_IMPORT" | sed -E "$RESOLVE_SYMBOL")
+      SYM=$(printf '%s\n' "$FILE_IMPORT" | sed -E "$RESOLVE_SYMBOL") \
+        || inspection_error "resolving the React manifest binding in $BACKEND_FILE"
       [ -z "$SYM" ] && continue
       # Emit every backendOptions array block. State (started/seeking/capturing/
       # depth/out) is awk-global and persists across lines so a multi-line array
@@ -164,10 +180,13 @@ if [ -n "$DEFINES" ] && [ -n "$CALLS" ]; then
           }
           if (capturing) out = out "\n"
         }
-      ')
-      if printf '%s' "$BLOCKS" \
-           | grep -qE "(^|[^A-Za-z0-9_])${SYM}([^A-Za-z0-9_]|$)" 2>/dev/null; then
-        MANIFEST_USED="yes"; MANIFEST_SYMBOL="$SYM"; break
+      ') || inspection_error "reading React backend options in $BACKEND_FILE"
+      MATCH=$(printf '%s' "$BLOCKS" \
+           | scan_grep -E "(^|[^A-Za-z0-9_])${SYM}([^A-Za-z0-9_]|$)") \
+        || inspection_error "checking the React manifest binding in $BACKEND_FILE"
+      if [ -n "$MATCH" ] && [ -z "$MANIFEST_USED" ]; then
+        MANIFEST_USED="yes"
+        MANIFEST_SYMBOL="$SYM"
       fi
     done <<EOF
 $BACKEND_FILES
@@ -193,7 +212,7 @@ EOF
 fi
 
 if [ -z "$DEFINES" ]; then
-  echo "no i18n init found (no initI18n() definition under $SRC_DIR) -> scaffold it"
+  echo "no recognized initI18n() definition under $SRC_DIR"
   exit 1
 fi
 echo "initI18n() defined in $DEFINES but not called at boot -> add the boot-time call"

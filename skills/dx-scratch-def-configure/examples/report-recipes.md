@@ -42,6 +42,24 @@ not a first generate that says write or skip preview — use Happy-path write.
 If `config/` is also missing, add the Missing-project question to this same
 report. Do not invent a path.
 
+## Underspecified refine stop
+
+- Need to know what to change on the existing scratch-def.
+- What would you like to change — features, edition, or settings?
+- Stopping here without inventing a delta. Not asking about agents.
+
+## Multi-def ask-which stop
+
+- More than one config scratch-def file is present.
+- List each config path that matches config/*scratch-def.json.
+- Which file should I patch?
+
+## Invalid existing JSON stop
+
+- The target scratch-def is not valid JSON.
+- Report the parse problem in plain prose.
+- Not patching garbage. Fix or regenerate the file first.
+
 ## Other-user / no path stop
 
 - Cannot read another user's machine or invent a seed file.
@@ -64,6 +82,11 @@ report. Do not invent a path.
 
 - Batch generation of multiple scratch-def files in one turn is not supported yet.
 - Want me to make the first one?
+
+## Batch refine stop
+
+- Batch refinement of multiple scratch-def files in one turn is not supported yet.
+- Want me to refine one file?
 
 ## Happy-path draft (preview)
 
@@ -90,11 +113,72 @@ fails.
 In chat, show the final written scratch-def JSON as a fenced block alongside
 this report.
 
-- Applied the in-context draft (stdin quoted heredoc) to
-  config/project-scratch-def.json (or the purpose-named path used).
+- Applied the draft (apply --from-preview; stdin quoted heredoc only when no
+  preview is stored) to config/project-scratch-def.json (or the
+  purpose-named path used).
 - One-line summary of edition and features.
 - Next: dx-org-manage with that path; dx-org-devhub-configure if Dev Hub is off.
 Do not ask Write file?.
 
 Same helper-warnings rule as preview: include them only when the helper
 warned this turn.
+
+## Happy-path refine draft (preview)
+
+Keep the structured refine delta in chat/tool context. Pass it to preview on
+stdin with --base pointing at the existing file (delta only — never a full
+rewrite).
+
+In chat, show the schema-valid resulting document as a fenced JSON block and the
+diff card (features added/removed, featuresQuantityChanged for same-base
+quantity edits, edition/fields/objectSettings/settings changes, orphaned
+required settings) alongside this report. Optionally keep helper baseSha256
+for apply (race guard).
+
+- Paraphrase the refine intent (delta on the existing file).
+- Diff summary from the helper.
+- Output path after confirm: the same --base path (prior file kept as .bak on write).
+Write file?
+
+Do not name dx-org-manage. Do not apply yet. If orphaned required settings are
+present, ask whether to delete them before writing.
+
+## Happy-path refine write (after consent to this delta preview)
+
+In chat, show the final written scratch-def JSON as a fenced block alongside
+this report.
+
+- Applied the same delta (apply --from-preview with --base, --out equal to
+  --base; stdin quoted heredoc only when no preview is stored) to the same
+  path; prior file at the matching .bak.
+- One-line summary of additions and removals.
+- Next: dx-org-manage with that path; dx-org-devhub-configure if Dev Hub is off.
+Do not ask Write file?.
+
+## Refine: no changes needed
+
+The helper reported noChanges. Nothing was written and no preview was stored.
+
+- Say the file already has everything asked for; name the path.
+- Show no card and do not ask Write file?.
+- Offer one next step: change something else, or dx-org-manage with that path.
+
+## Ambiguous product name
+
+The preview output has `ambiguous` entries (a phrase that matches several catalog features).
+
+- Nothing was added for that phrase. Do not apply, and do not pick one.
+- List each candidate name with its one-line catalog description.
+- Ask which to include (any number), then preview again with the exact names.
+- A reply naming features is not consent to write: show the new card and ask Write file?.
+
+## Saved preview from earlier: use or start fresh?
+
+New session, no draft in this chat, user says write it. Ran preview
+--show-stored with the same --out (generate) or --base (refine).
+
+- Show the stored summary (edition, features, or the delta) in chat.
+- Ask once: use the saved preview, or start fresh? Do not apply yet.
+- Use it: apply --from-preview. Start fresh: preview --clear-stored, then ask
+  what they want.
+- If nothing is stored: say so and ask for the draft or delta. Do not apply.

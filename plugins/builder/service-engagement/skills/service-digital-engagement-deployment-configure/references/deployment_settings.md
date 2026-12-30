@@ -41,7 +41,7 @@ Links the deployment to a messaging channel and configures widget behavior. All 
 | `messagingChannel` | String | — | **Required.** Channel `channelPlatformKey` |
 | `businessHours` | String | — | BusinessHours `businessHoursName` |
 | `displayNameFormat` | String | — | Display name shown when pre-chat is enabled. **Exactly 3 brace tokens** (empty for unused, e.g. `{_firstName}{_lastName}{}`); each token = a pre-chat field's `externalParameterName`, **not** its `formField`. See `references/prechat_forms.md` → displayNameFormat Rules |
-| `formula` | String | — | Condition logic expression referencing `sequence` numbers from `<embdMsgChannelInvitationConditions>` (e.g., `1 AND 2`, `1 OR 2 OR 3`). Required when `isInvitationEnabled` is `true`. Must be updated whenever conditions are added or removed |
+| `formula` | String | — | Condition logic expression referencing `sequence` numbers from `<embdMsgChannelInvitationConditions>` (e.g., `1 AND 2`, `1 OR 2 OR 3`). Required when `isInvitationEnabled` is `true`. Must match the condition `sequence` numbers. **Resend it on every update** (an omitted `formula` is cleared) |
 | `isChatInvitationCustomizable` | Boolean | `false` | **Required.** Allow customizing chat invitation. Can only be `true` for Web deployments; must be `false` for API/Mobile |
 | `isEnabled` | Boolean | `true` | **Required.** Whether messaging is enabled on this deployment |
 | `isInvitationEnabled` | Boolean | `false` | **Required.** Enable proactive chat invitations. Can only be `true` for Web deployments; must be `false` for API/Mobile |
@@ -76,32 +76,17 @@ Referenced as a top-level `<branding>` field with the BrandingSet name.
 
 ### Invitation Condition Rules (`<embdMsgChannelInvitationConditions>`)
 
-Available since API v58.0. Repeatable. Configures conditions under which the messaging widget proactively invites a visitor to chat. Applicable to Web deployments only.
+Available since API v58.0. Repeatable. Configures conditions under which the messaging widget proactively invites a visitor to chat. Applicable to Web deployments only. Value limits, the operand matrix per type, the 10-condition cap and the formula checks are in `references/chat_invitations.md`.
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `sequence` | Integer | Yes | Position in `conditionLogic` expression (1-based) |
-| `conditionType` | Enum | Yes | The type of condition to evaluate (e.g., `SecondsOnPage`, `SecondsOnSite`, `NumberOfPageViews`, `UrlMatch`, `CustomVariable`) |
-| `operand` | Enum | Yes | Comparison operator (`Equals`, `NotEqual`, `Contains`, `NotContain`, `GreaterThan`, `LessThan`, `LessOrEqual`, `GreaterOrEqual`, `StartWith`) |
+| `sequence` | Integer | Yes | Number the `formula` uses to refer to this condition. Unique per deployment, 1-based by convention |
+| `conditionType` | Enum | Yes | The type of condition to evaluate (`SecondsOnPage`, `SecondsOnSite`, `NumberOfPageViews`, `UrlMatch`, `CustomVariable`) |
+| `operand` | Enum | Yes | Comparison operator; the allowed ones depend on `conditionType` (`Equals`, `NotEqual`, `Contains`, `NotContain`, `GreaterThan`, `LessThan`, `LessOrEqual`, `GreaterOrEqual`, `StartWith`) |
 | `customVariableName` | String | No | Custom variable name (when `conditionType` references a CustomVariable) |
 | `value` | String | Yes | The value to compare against |
 
-### Example
-
-```xml
-<embdMsgChannelInvitationConditions>
-    <sequence>1</sequence>
-    <conditionType>UrlMatch</conditionType>
-    <operand>Contains</operand>
-    <value>/support</value>
-</embdMsgChannelInvitationConditions>
-<embdMsgChannelInvitationConditions>
-    <sequence>2</sequence>
-    <conditionType>SecondsOnPage</conditionType>
-    <operand>GreaterThan</operand>
-    <value>30</value>
-</embdMsgChannelInvitationConditions>
-```
+Example: `examples/esd_web_invitation.xml`.
 
 ---
 
@@ -112,7 +97,8 @@ Available since API v58.0. Repeatable. Configures conditions under which the mes
 | Create any ESD (Web) | No | No | Yes |
 | Create any ESD (API/Mobile) | Yes | No | Yes |
 | Update ESD (top-level + channel settings) | Yes | Yes | No |
-| Update ESD (forms/labels) | Yes | No | No |
+| Update ESD (forms) | Yes | No | No |
+| Custom labels (not in `EmbeddedServiceConfig` XML) | No | Yes | No |
 | Create BrandingSet | No (auto-created by Connect API) | No | Yes |
 | Update BrandingSet properties | No | Yes | No |
 | Publish ESD | No | No | Yes |

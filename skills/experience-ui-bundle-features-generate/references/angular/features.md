@@ -32,7 +32,7 @@ These are the paths to expect as conflicts in the two-pass conflict flow; resolv
 
 Mount the OOTB component the feature ships rather than hand-rolling a parallel one. Angular
 mounts by **selector** (in a template) or by **route** (lazy-loaded standalone component) —
-use whichever `describe`/README specifies. For search mounted on a results page template:
+use whichever the installed source and `describe` specify. For search mounted on a results page template:
 
 ```html
 <!-- search-results.html — use the feature's selector; do NOT hand-roll a results page -->

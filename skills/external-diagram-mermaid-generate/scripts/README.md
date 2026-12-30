@@ -34,10 +34,10 @@ python mermaid_preview.py start --file <path-to-mermaid-file>
 **Options:**
 | Option | Description | Default |
 |--------|-------------|---------|
-| `--file`, `-f` | Mermaid file to watch | `/tmp/mermaid-preview.mmd` |
+| `--file`, `-f` | Mermaid file to watch | `<tmpdir>/mermaid-preview-<uid>/preview.mmd` |
 | `--port`, `-p` | Server port | `8765` |
 | `--no-browser` | Don't auto-open browser | `false` |
-| `--pid-file` | PID file location | `/tmp/mermaid-preview.pid` |
+| `--pid-file` | PID file location | `<tmpdir>/mermaid-preview-<uid>/preview.pid` |
 
 ### Stopping the Server
 
@@ -79,7 +79,7 @@ python mermaid_preview.py status
 │  └───────────────────────────────────────────────────────┘  │
 └─────────────────────────────────────────────────────────────┘
                           ↑
-                 /tmp/mermaid-preview.mmd
+                 <tmpdir>/mermaid-preview-<uid>/preview.mmd
                      (your diagram file)
 ```
 
@@ -95,7 +95,7 @@ When using the sf-diagram skill, you can request a preview:
 1. Ask sf-diagram to create a diagram
 2. Say "preview this diagram" or "show me the preview"
 3. The skill will:
-   - Save the diagram to `/tmp/mermaid-preview.mmd`
+   - Save the diagram to `<tmpdir>/mermaid-preview-<uid>/preview.mmd`
    - Start the preview server
    - Give you the URL: `http://localhost:8765`
 4. As you iterate on the diagram, the browser auto-refreshes
@@ -130,7 +130,7 @@ python mermaid_preview.py start --file diagram.mmd --port 8766
 
 ```bash
 # Remove stale PID file
-rm /tmp/mermaid-preview.pid
+rm <tmpdir>/mermaid-preview-<uid>/preview.pid
 
 # Try starting again
 python mermaid_preview.py start --file diagram.mmd

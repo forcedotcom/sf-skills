@@ -71,7 +71,7 @@ English (`en_US`) needs no activation; it's always available.
 
 ## Step 3: Deploy the bundle + labels + translations
 
-Before deploying, inspect the local diff and construct exact source paths for the target bundle, `CustomLabels.labels-meta.xml`, and only the locale files changed by this task. Show the actual metadata diff/components, not only the filenames; if either shared label file contains unrelated changes, stop or get explicit approval for those changes too. Show the resolved target org (`sf org display --target-org <alias>`) and wait for explicit confirmation. Then deploy the approved paths, for example:
+Before deploying, inspect the local diff and construct exact source paths for the target bundle, `CustomLabels.labels-meta.xml`, and only the locale files changed by this task. Show the actual metadata diff/components, not only the filenames; if either shared label file contains unrelated changes, stop or get explicit approval for those changes too. Verify the CLI identity, org ID, and production status using [the security scope](./security-scope.md#org-identity). Show the resolved target and wait for explicit confirmation. Then deploy the approved paths, for example:
 
 ```bash
 sf project deploy start \

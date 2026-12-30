@@ -10,7 +10,7 @@ Common issues and solutions during installation and configuration.
 
 **Solutions:**
 1. Check if installed: `which sf` or `where sf`
-2. If not installed: `npm install -g @salesforce/cli`
+2. If not installed: `npm install -g @salesforce/cli@latest`
 3. If installed but not in PATH:
    - macOS/Linux: Add `export PATH="$(npm prefix -g)/bin:$PATH"` to `~/.zshrc` or `~/.bashrc`
    - Windows: Add npm global bin to System PATH
@@ -23,7 +23,7 @@ Common issues and solutions during installation and configuration.
 **Solutions:**
 | Error | Fix |
 |-------|-----|
-| Permission denied | `sudo sf plugins install @salesforce/plugin-code-analyzer` or fix npm permissions |
+| Permission denied | Fix npm prefix permissions (`npm config set prefix ~/.npm-global`) — do NOT use `sudo` for plugin installation |
 | Network timeout | Check proxy: `npm config set proxy http://proxy:port` |
 | Node version error | Upgrade Node.js to 18+: `nvm install 20 && nvm use 20` |
 | Corrupt install | `sf plugins uninstall @salesforce/plugin-code-analyzer && sf plugins install @salesforce/plugin-code-analyzer` |
@@ -88,7 +88,7 @@ export JAVA_HOME="/opt/homebrew/opt/openjdk@11"
 ```yaml
 engines:
   sfge:
-    java_max_heap_size: "4g"  # Default is 1g, increase for large projects
+    java_max_heap_size: "4g"  # No default set (JVM default); <200 classes→2g, 200-500→4g, 500-1000→6g, 1000+→8g
 ```
 
 **Guidelines:**

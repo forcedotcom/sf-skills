@@ -22,7 +22,7 @@ metadata:
 
 > **Ecosystem:** This skill is part of a 3-skill Code Analyzer suite — `dx-code-analyzer-run` (scans & results) · `dx-code-analyzer-configure` (setup, config, CI/CD) · `dx-code-analyzer-custom-rule-create` (custom rule authoring).
 
-Use this skill when the user needs to **create a custom rule** that enforces a pattern not covered by Code Analyzer's built-in rules. Supports Regex engine (text pattern matching) and PMD engine (structural XPath queries against the AST).
+Use this skill when the user needs to **create a custom rule** that enforces a pattern not covered by Code Analyzer's built-in rules. Supports the Regex engine (text patterns), the PMD engine (XPath over the AST), and ESLint (JS/LWC).
 
 ## When This Skill Owns the Task
 
@@ -42,7 +42,6 @@ Delegate elsewhere when the user is:
 - Running a scan against existing rules → `dx-code-analyzer-run` skill
 - Configuring engines, prerequisites, CI/CD → `dx-code-analyzer-configure` skill
 - Explaining what an existing built-in rule means → `dx-code-analyzer-run` skill
-- Writing Apex code or tests → `generating-apex` / `running-apex-tests` skills
 
 ---
 
@@ -73,13 +72,12 @@ These are non-negotiable rules. Violating any of them is a skill failure regardl
 
    **If a script's output looks wrong (rule fails to validate, YAML parse error, stray characters in the regex):**
    - DO NOT patch the YAML by hand. That is exactly the failure mode this constraint exists to prevent.
-   - **Always** delete the broken rule's entire YAML block, then re-invoke the script with corrected arguments. Removing a block you just wrote does not violate this rule; rewriting fields inside it does.
-   - If the script accepted bad input and produced bad output, the **input** was wrong (e.g., `--regex "/.../ g"` with a stray space — the flags must be `/g` exactly, no whitespace). Re-invoke with the corrected argument.
+   - **Always** delete the broken rule's entire YAML block, then re-invoke the script with corrected arguments (the input was wrong, e.g. a stray space in `--regex`). Removing a block you just wrote does not violate this rule; rewriting fields inside it does.
    - If you genuinely believe the script has a bug, STOP and surface it to the user. Do not hand-edit as a workaround.
 
 4. **`--regex` must be `/pattern/flags` with NO whitespace.** The script trims and validates flags strictly — only `g`, `i`, `m`, `s`, `u`, `y`. `/pat/ g` (with a space) is rejected; so is `/pat/x` (invalid flag) and `/pat/` (no flags). The global flag `g` is mandatory. If validation fails, fix the argument — do NOT bypass by writing YAML directly.
 
-5. **ALWAYS validate after creation.** Run `sf code-analyzer rules --rule-selector <engine>:<name>` before testing. If `Found 0 rules`, the YAML didn't parse — delete the block, fix the argument, re-invoke the script.
+5. **ALWAYS validate after creation.** Run `sf code-analyzer rules --rule-selector <engine>:<name>` before testing. If `Found 0 rules`, the YAML didn't parse — delete the block, fix the argument, re-invoke the script. Every `sf code-analyzer` command loads the config: before the first, read `code-analyzer.yml`; if it has `java_classpath_entries`, `eslint_config_file`, or outside `custom_rulesets`, get user confirmation. Never use `--config-file`/`--ruleset-dir` outside the project. Check built-ins first (e.g. `flow:HardcodedId`); offer a match instead: `sf code-analyzer rules --rule-selector all 2>&1 | grep -iF -- '<keyword>'`.
 
 6. **ALWAYS test against a sample file.** Confirm at least one true positive and one true negative.
 
@@ -117,7 +115,7 @@ When a rule should NOT apply to test classes, the approach differs by engine:
 | **Regex** | Use `ignores.files` in `code-analyzer.yml` with globs like `**/*Test.cls` | `regex_ignore` is per-LINE, not per-FILE — it CANNOT exclude entire test classes. Only use `regex_ignore` for per-line patterns like `// NOPMD` |
 | **ESLint** | Use `ignores` array in `eslint.config.js` | Standard ESLint file-level ignores |
 
-**`regex_ignore` is NOT file-level exclusion.** It only skips matches on lines that ALSO match the ignore pattern. Example: `regex_ignore: "/@isTest/i"` only suppresses violations on lines containing `@isTest` — a SOQL query on line 50 of a test class still flags because line 50 doesn't contain `@isTest`. To exclude test files from regex rules entirely, use:
+**`regex_ignore` is NOT file-level exclusion** (it skips only lines that also match the ignore pattern). To exclude test files from regex rules, use:
 ```yaml
 ignores:
   files:
@@ -158,7 +156,7 @@ When the user highlights a code block in their editor and asks to "catch this", 
 - Structural pattern: `Database.query` call (dynamic SOQL)
 - Incidental: the specific string concatenation inside
 - Engine: PMD (structural call detection)
-- XPath: `//MethodCallExpression[@FullMethodName='Database.query']`
+- XPath: `//MethodCallExpression[lower-case(@FullMethodName)='database.query']` (Apex is case-insensitive)
 - NOT: regex matching `Database.query` (would miss multiline, match comments)
 
 **Example flow (block selection):**
@@ -218,14 +216,7 @@ When the user highlights a code block in their editor and asks to "catch this", 
    - Navigate from text nodes UP to parent elements using `../..` (text node → element → parent element)
    - Check sibling conditions via `.//*[@Text='value']` on the parent
    - See `references/metadata-xml-rules.md` for the complete PMD 7 XPath pattern
-5. **Configure file extensions** — PMD's XML language only processes `.xml` by default. Salesforce metadata files use compound extensions (`.permissionset-meta.xml`, `.field-meta.xml`, etc.) but `path.extname()` returns `.xml` from these, so `.xml` is sufficient:
-   ```yaml
-   engines:
-     pmd:
-       file_extensions:
-         xml: [".xml"]
-   ```
-   Do NOT add compound extensions like `.permissionset-meta.xml` — Code Analyzer's validator rejects them (`/^[.][a-zA-Z0-9]+$/` pattern). Just `.xml` covers all Salesforce metadata files automatically.
+5. **File extensions** — `.xml` already covers Salesforce metadata (`*-meta.xml`) and needed no extra config in 5.16. If the rule never fires, add `engines.pmd.file_extensions: { xml: [".xml"] }`; compound extensions like `.permissionset-meta.xml` are rejected by the validator.
 6. **Write a SEPARATE negative sample file** — same as Apex rules: create a metadata file that is correct and must NOT be flagged. Verify the XPath does not match it BEFORE creating the rule. Both positive and negative samples should be `.xml` extension files in the workspace so PMD can scan them directly.
 7. **Create the rule** — run the script:
    ```bash
@@ -279,16 +270,16 @@ ESLint has 200+ built-in rules plus thousands more from plugins. DO NOT attempt 
    
    **Skipping this discovery workflow and creating a custom plugin when a built-in rule exists is a skill failure**, regardless of whether the custom plugin works.
 
-**Built-in ESLint rules vs. configurable ESLint rules:** Code Analyzer bundles a SUBSET of ESLint rules in its base config. Rules like `no-restricted-globals`, `no-restricted-syntax`, and `no-restricted-properties` are core ESLint rules but are NOT active until you enable them in an `eslint.config.js`. They WILL appear in `sf code-analyzer rules` output ONLY after you configure them. **Always validate** (step 4) to confirm the rule actually loaded — do NOT assume a rule exists just because it's a core ESLint rule.
+**Built-in vs. configurable ESLint rules:** core rules such as `no-console`, `no-restricted-globals`, `no-restricted-syntax` and `no-restricted-properties` are listed by `sf code-analyzer rules` even with no config, but are not in `Recommended`, so select them explicitly (`eslint:no-console`). Options (e.g. allow `console.warn`, restrict only `console.log`) need an `eslint.config.js` plus `eslint_config_file` (it executes JS during analysis; confirm with the user). **Always validate** (step 4) that the rule loaded.
 
-1. **Install the ESLint plugin** (skip if using a built-in/core ESLint rule) — `npm install --save-dev eslint-plugin-<name>`
+1. **Install the ESLint plugin** (skip if using a built-in/core ESLint rule) — `npm install --save-dev --save-exact eslint-plugin-<name>@<reviewed-version>`. Review its source, maintainers, and install scripts first; never use `@latest` or ranges; commit the lockfile. If no reviewed version is known, ask the user.
 2. **Create/update `eslint.config.js`** — add plugin and rule configuration (or just enable the built-in rule with `"error"` severity). **The file MUST exist** before configuring `engines.eslint.eslint_config_file` in `code-analyzer.yml` — Code Analyzer validates the path and fails if the file is missing.
 3. **Configure Code Analyzer** — set `engines.eslint.eslint_config_file` in `code-analyzer.yml`. Do this AFTER the file exists.
 4. **Validate** — `sf code-analyzer rules --rule-selector eslint:<ruleName>`. If the rule does NOT appear, the config is wrong — do NOT proceed to testing. Check: (a) Is the `eslint.config.js` file in the correct location? (b) Does the plugin have `meta.docs.description` and `meta.docs.url`? (c) Is the rule deprecated? Code Analyzer silently excludes deprecated rules.
 5. **Write a test sample file** in the workspace (e.g., `lwc/testSample/testSample.js`) demonstrating the violation
 6. **Test positive** — `sf code-analyzer run --rule-selector eslint:<ruleName> --target <test-sample>` — must find violations
 7. **Test negative** — run against existing clean LWC files — must find 0 violations
-8. **Cleanup** — delete ALL sample files AND their parent directories (LWC requires a folder per component). Use `rm -rf <directory>`, not just `rm <file>`. Do not leave empty directories or temporary test fixtures in the user's project.
+8. **Cleanup** — delete ONLY files and directories created by this workflow (sample files plus the per-component folder LWC requires). Record each path when creating it; if a sample folder already exists, pick another name. NEVER delete a pre-existing directory or a parent you did not create, and never `rm -rf` an unrecorded path. Leave no test fixtures behind.
 9. See `references/eslint-custom-plugins.md` for complete guide
 
 ### Common ESLint patterns without a custom plugin
@@ -300,7 +291,7 @@ For `no-restricted-globals`, `no-restricted-syntax`, and `no-restricted-properti
 **Example 1: Built-in rule (Tier 1)**
 - User: "Ban console.log in LWC"
 - Discovery: `sf code-analyzer rules --rule-selector eslint | grep console` → finds `no-console`
-- Action: Enable `no-console` in eslint.config.js
+- Action: select `eslint:no-console`; use `no-restricted-properties` in `eslint.config.js` to ban only `console.log`
 - Result: Done in 2 minutes (no custom plugin needed)
 
 **Example 2: Configurable rule (Tier 2)**
@@ -332,7 +323,7 @@ To customize severity or properties on existing rules without writing new ones:
 
 1. **Create a custom ruleset** referencing the built-in rule with overrides
 2. **Add to config** — `engines.pmd.custom_rulesets` in `code-analyzer.yml`
-3. See `references/advanced-pmd-patterns.md` for override syntax and common examples
+3. See `references/advanced-pmd-patterns.md` for override syntax
 
 ---
 
@@ -400,7 +391,7 @@ When creating multiple PMD rules, use the `create-pmd-rule.js` script for the fi
 | **XML rules MUST use `local-name()`** | Salesforce metadata namespace breaks bare element names |
 | **XML text matching MUST use `@Text` attribute** | `text()` does NOT work in PMD 7's XML language. Use `//*[@Text='value']` to match text content, then navigate up with `../..` to reach parent elements. |
 | **`@Text` lives on CHILD text nodes, NOT on elements** | `//*[local-name()='apiVersion'][@Text < 60]` → WRONG (0 matches). `//*[local-name()='apiVersion']/*[number(@Text) < 60]` → CORRECT. The `/*` navigates to the child text node. For exact-match patterns, `//*[@Text='value']` works because it searches ALL nodes including text nodes. But when you target a specific element by `local-name()` first, you must use `/*[@Text...]` to reach its text child. |
-| **XML rules need `file_extensions` config** | PMD only scans `.xml` by default — add `file_extensions: { xml: [".xml"] }` under `engines.pmd`. Do NOT add compound extensions (`.permissionset-meta.xml`) — the validator rejects them and `.xml` alone already covers all Salesforce metadata files. |
+| **XML rules and `file_extensions`** | Usually not needed (`.xml` covers metadata); if the rule never fires add `file_extensions: { xml: [".xml"] }` under `engines.pmd`. Never compound extensions. |
 | Named capture groups `(?<target>...)` in regex | Narrows the violation highlight to just the captured portion |
 | **Salesforce IDs start with `0`, are exactly 15 or 18 chars** | Use `/['"](?<target>0[a-zA-Z0-9]{14}(?:[a-zA-Z0-9]{3})?)['\"]/g` — NOT `{15,18}` which also matches 16/17 char strings and produces false positives on normal words like `'BusinessAccount'` |
 | **`regex_ignore` is per-LINE, not per-FILE** | It only skips lines where the ignore pattern matches. It does NOT exclude entire files or classes. A hardcoded ID on line 10 of a test class still flags unless that specific line contains the ignore pattern (e.g., `@isTest`). |

@@ -1,5 +1,7 @@
 # Validation Transcript: Business Internet Plus Bundle Deployment
 
+> **Note:** This is a historical run record. Commands below are pinned to `vlocity@1.17.21`, the release observed in this run. Do not drop the version when reusing them.
+
 This transcript captures the skills used and the planning/execution process to validate deployment readiness for the `business-internet-plus-bundle` sample.
 
 ---
@@ -93,7 +95,7 @@ Job file used:
 Command:
 
 ```bash
-npx --yes vlocity -sfdx.username sample-uat -job "skills/omnistudio-datapacks-deploy/examples/business-internet-plus-bundle/deploy-business-internet-plus-bundle.yaml" validateLocalData
+npx --yes vlocity@1.17.21 -sfdx.username sample-uat -job "skills/omnistudio-datapacks-deploy/examples/business-internet-plus-bundle/deploy-business-internet-plus-bundle.yaml" validateLocalData
 ```
 
 Result:

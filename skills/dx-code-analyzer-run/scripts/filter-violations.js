@@ -142,13 +142,40 @@ class VendorDetector {
   }
 
   /**
+   * Resolve a path from the (untrusted) results file and return it only if it
+   * lies inside projectRoot; otherwise log and return null.
+   */
+  resolveInsideRoot(filePath) {
+    const projectRoot = path.resolve(this.projectRoot);
+    const resolved = path.resolve(projectRoot, String(filePath));
+    const inside = (p, root) => p === root || p.startsWith(root + path.sep);
+    if (inside(resolved, projectRoot)) {
+      // Also resolve symlinks: a link inside the project must not lead to a file outside it.
+      let realRoot = projectRoot;
+      try { realRoot = fs.realpathSync(projectRoot); } catch { /* keep lexical root */ }
+      let real;
+      try {
+        real = fs.realpathSync(resolved);
+      } catch {
+        return resolved; // does not exist: callers skip it, nothing is read
+      }
+      if (inside(real, realRoot)) {
+        return real;
+      }
+    }
+    console.error(`Skipping path outside project root: ${filePath}`);
+    return null;
+  }
+
+  /**
    * Score based on file content analysis (0-100)
    */
   scoreByContent(filePath) {
     try {
-      const absolutePath = path.isAbsolute(filePath)
-        ? filePath
-        : path.join(this.projectRoot, filePath);
+      const absolutePath = this.resolveInsideRoot(filePath);
+      if (!absolutePath) {
+        return 0; // Path escapes the project root; never read it
+      }
 
       if (!fs.existsSync(absolutePath)) {
         return 0; // Can't score if file doesn't exist
@@ -256,7 +283,19 @@ class VendorDetector {
  */
 function filterViolations(inputFile, outputFile, options = {}) {
   const results = JSON.parse(fs.readFileSync(inputFile, 'utf8'));
-  const projectRoot = results.runDir || process.cwd();
+  // Never trust a run directory recorded in the results file; always use the current directory.
+  const projectRoot = process.cwd();
+  const realOf = p => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+
+  // Vendor detection reads file contents relative to the current directory. If the scan was run
+  // from a different directory, say so instead of silently degrading to path-only heuristics.
+  if (typeof results.runDir === 'string' && results.runDir &&
+      realOf(results.runDir) !== realOf(projectRoot)) {
+    console.error(
+      `WARNING: results were produced in ${results.runDir} but the current directory is ${projectRoot}. ` +
+      'Run this script from the scanned project root; otherwise content-based vendor detection is limited.'
+    );
+  }
 
   const detector = new VendorDetector(projectRoot);
 
@@ -281,7 +320,9 @@ function filterViolations(inputFile, outputFile, options = {}) {
   };
 
   for (const [file, data] of Object.entries(fileViolations)) {
-    const classification = detector.classifyFile(file);
+    const classification = detector.resolveInsideRoot(file)
+      ? detector.classifyFile(file)
+      : { classification: 'uncertain', confidence: 50, reasons: ['outside the project root'] };
     data.classification = classification;
 
     const entry = {

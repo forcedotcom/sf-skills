@@ -1,0 +1,77 @@
+system:
+    instructions: |
+        You are the Northwind order assistant. Help callers check on their orders.
+        Keep each reply to one or two sentences. Put the answer first.
+        If the caller cuts in while you are speaking, stop. Treat what they just said as the current turn and answer it directly.
+        Don't resume or repeat the reply they interrupted, and don't ask again for anything they have already confirmed.
+        Vary how you acknowledge. Rotate between "Got it.", "Okay.", "Right.", "Sure.", and "Thanks."; never use the same one more than three times in a row. Keep it to a few words, before the answer.
+        Don't use dashes in what you say. Use commas and full stops for pauses.
+    messages:
+        welcome: "Hi, I'm Ava, Northwind's AI assistant. I can help with orders, deliveries, and returns. What do you need?"
+        error: "Sorry, something went wrong on my end."
+
+connection telephony:
+    adaptive_response_allowed: True
+
+modality voice:
+    outbound:
+        persona_id: "<catalog hash for the cast voice on this model>"   # [review needed] H09 casting
+        model:
+            id: "eleven_v3_conversational"
+            parameters:
+                stability: 0.65
+    additional_configs:
+        beepboop_config:
+            max_wait_time_ms: 500
+        speak_up_config:
+            speak_up_first_wait_time_ms: 10000
+            speak_up_follow_up_wait_time_ms: 10000
+            speak_up_message: "Take your time. I'm here when you're ready."
+
+variables:
+    order_number: mutable string = ""
+        description: "The order number the caller gave."
+    repair_attempts: mutable number = 0
+        description: "Counts turns where the caller could not be understood."
+    turn_unclear: mutable boolean = False
+        description: "True when this turn's caller input could not be made out."
+
+subagent Order_Status:
+    label: "Order Status"
+    description: "Look up the status of a caller's order."
+
+    reasoning:
+        instructions: ->
+            if @system_variables.last_reply.interrupted == True:
+                | The caller cut in. They only heard this much of your last reply: {!@system_variables.last_reply.interrupted_heard_text}
+                | If that's empty, they heard none of it. Answer what they said, and only bring back a part they missed if you still need it.
+                | Treat what they just said as the current turn and answer it directly. Don't resume your previous reply, and don't ask again for an order number you already have.
+                | If they cut in while you were reading the order number back, they've confirmed only the digits they heard. Read back just the digits they missed and ask them to confirm those before you look it up.
+            | Ask the caller for their order number.
+            | Repair by degrees, never blaming the caller:
+            |   - If nothing recognizable was heard, ask once: "Sorry?"
+            |   - If one digit group is unclear, read back what you have and ask for the rest.
+            |   - Then ask them to key the number in on their phone's keypad.
+            | When you have the order, tell them its status. Then offer one specific next step that follows from it, such as checking a second order, or close.
+
+        actions:
+            save_order: @utils.setVariables
+                description: "Store the order number the caller provided."
+                with order_number = ...
+            flag_unclear: @utils.setVariables
+                description: "Call only on a turn where you could not make out what the caller said. Never call it on any other turn."
+                with turn_unclear = True
+
+    after_reasoning:
+        if @variables.turn_unclear and @system_variables.last_reply.interrupted == False:
+            set @variables.repair_attempts = @variables.repair_attempts + 1
+        set @variables.turn_unclear = False
+        if @variables.repair_attempts >= 3:
+            transition to @subagent.handover
+
+subagent handover:
+    label: "Handover"
+    description: "Hand the call to a human agent with full state preserved."
+    reasoning:
+        actions:
+            to_human: @utils.escalate

@@ -13,7 +13,7 @@ Usage:
 Options:
     --port PORT       Server port (default: 8765)
     --no-browser      Don't auto-open browser
-    --pid-file PATH   PID file location (default: /tmp/mermaid-preview.pid)
+    --pid-file PATH   PID file location (default: <tmpdir>/mermaid-preview-<uid>/preview.pid)
 
 Examples:
     # Start preview for a diagram file
@@ -29,10 +29,15 @@ License: MIT
 """
 
 import argparse
+import html as html_lib
 import http.server
+import json
 import os
+import re
 import signal
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import webbrowser
@@ -42,8 +47,11 @@ from urllib.parse import urlparse
 
 # Default configuration
 DEFAULT_PORT = 8765
-DEFAULT_PID_FILE = "/tmp/mermaid-preview.pid"
-DEFAULT_WATCHED_FILE = "/tmp/mermaid-preview.mmd"
+# Per-user 0700 runtime dir: a shared, predictable /tmp path lets another local user
+# pre-plant files or symlinks where the PID/info/diagram files are written.
+DEFAULT_RUNTIME_DIR = os.path.join(tempfile.gettempdir(), f"mermaid-preview-{os.getuid()}")
+DEFAULT_PID_FILE = os.path.join(DEFAULT_RUNTIME_DIR, "preview.pid")
+DEFAULT_WATCHED_FILE = os.path.join(DEFAULT_RUNTIME_DIR, "preview.mmd")
 POLL_INTERVAL = 0.5  # seconds
 
 # Global state for file watching
@@ -59,7 +67,9 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Mermaid Preview - sf-diagram</title>
-  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.3/dist/mermaid.min.js"
+          integrity="sha384-R63zfMfSwJF4xCR11wXii+QUsbiBIdiDzDbtxia72oGWfkT7WHJfmD/I/eeHPJyT"
+          crossorigin="anonymous"></script>
   <style>
     :root {
       --bg: #f8fafc;
@@ -232,13 +242,13 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
   <script>
     // Store raw mermaid code for copy
-    const rawMermaidCode = `{{MERMAID_CODE_ESCAPED}}`;
+    const rawMermaidCode = {{MERMAID_CODE_JSON}};
 
     // Initialize Mermaid
     mermaid.initialize({
       startOnLoad: true,
       theme: window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'default',
-      securityLevel: 'loose'
+      securityLevel: 'strict'
     });
 
     // SSE for live reload
@@ -338,25 +348,35 @@ class MermaidPreviewHandler(http.server.BaseHTTPRequestHandler):
             try:
                 with open(_watched_file, "r") as f:
                     mermaid_code = f.read().strip()
-            except Exception as e:
-                mermaid_code = f"flowchart TB\n    Error[Error reading file: {e}]"
+            except Exception:
+                mermaid_code = f"flowchart TB\n    Error[Error reading file]"
         else:
             mermaid_code = "flowchart TB\n    A[No file specified]\n    A --> B[Use --file option]"
 
-        # Escape for JavaScript string
-        mermaid_escaped = mermaid_code.replace("\\", "\\\\").replace("`", "\\`").replace("$", "\\$")
+        # Diagram text and file name are untrusted: HTML-escape for the <pre>/<code> and
+        # JSON-encode for the script block (escaping < > & so "</script>" can't close it).
+        mermaid_json = (
+            json.dumps(mermaid_code)
+            .replace("<", "\\u003c")
+            .replace(">", "\\u003e")
+            .replace("&", "\\u0026")
+        )
 
-        # Generate HTML
-        html = HTML_TEMPLATE
-        html = html.replace("{{FILE_PATH}}", _watched_file or "No file")
-        html = html.replace("{{MERMAID_CODE}}", mermaid_code)
-        html = html.replace("{{MERMAID_CODE_ESCAPED}}", mermaid_escaped)
-        html = html.replace("{{PORT}}", str(self.server.server_address[1]))
+        # Generate HTML: one regex pass over the template, so substituted values are never
+        # rescanned for placeholders (a diagram containing "{{...}}" stays literal text).
+        values = {
+            "PORT": str(self.server.server_address[1]),
+            "FILE_PATH": html_lib.escape(_watched_file or "No file"),
+            "MERMAID_CODE_JSON": mermaid_json,
+            "MERMAID_CODE": html_lib.escape(mermaid_code),
+        }
+        html = re.sub(r"\{\{(\w+)\}\}", lambda m: values.get(m.group(1), m.group(0)), HTML_TEMPLATE)
 
         # Send response
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Length", len(html.encode()))
+        self.send_header("Content-Length", str(len(html.encode())))
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(html.encode())
 
@@ -368,7 +388,6 @@ class MermaidPreviewHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-cache")
         self.send_header("Connection", "keep-alive")
-        self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
 
         # Send initial connection event
@@ -409,6 +428,35 @@ def file_watcher():
         time.sleep(POLL_INTERVAL)
 
 
+def _ensure_runtime_dir(path: str) -> None:
+    """Create the default runtime dir 0700; refuse a symlink or a dir owned by someone else."""
+    if os.path.dirname(os.path.abspath(path)) != DEFAULT_RUNTIME_DIR:
+        return
+    os.makedirs(DEFAULT_RUNTIME_DIR, mode=0o700, exist_ok=True)
+    st = os.lstat(DEFAULT_RUNTIME_DIR)
+    if os.path.islink(DEFAULT_RUNTIME_DIR) or st.st_uid != os.getuid():
+        sys.exit(f"Refusing to use {DEFAULT_RUNTIME_DIR}: not a directory owned by you")
+    os.chmod(DEFAULT_RUNTIME_DIR, 0o700)
+
+
+def _is_preview_process(pid: int) -> bool:
+    """True only if pid is a mermaid_preview.py server, so a reused PID is never signalled."""
+    try:
+        out = subprocess.run(["ps", "-p", str(pid), "-o", "command="],
+                             capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return "mermaid_preview.py" in out and "_run" in out
+
+
+def _write_private(path: str, content: str) -> None:
+    """Write a file with 0600 permissions, refusing to follow a pre-planted symlink."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(content)
+
+
 def run_server_foreground(file_path: str, port: int, pid_file: str):
     """Run server in foreground (called by daemon subprocess)."""
     global _watched_file, _last_mtime
@@ -417,14 +465,12 @@ def run_server_foreground(file_path: str, port: int, pid_file: str):
     _last_mtime = os.path.getmtime(_watched_file) if os.path.exists(_watched_file) else 0
 
     # Write PID file
-    with open(pid_file, "w") as f:
-        f.write(str(os.getpid()))
+    _write_private(pid_file, str(os.getpid()))
 
     # Write info file
     try:
-        with open(f"{pid_file}.info", "w") as f:
-            f.write(f"PID: {os.getpid()}\nPort: {port}\nFile: {_watched_file}\n")
-    except:
+        _write_private(f"{pid_file}.info", f"PID: {os.getpid()}\nPort: {port}\nFile: {_watched_file}\n")
+    except OSError:
         pass
 
     # Ignore SIGHUP so we survive terminal close
@@ -435,7 +481,9 @@ def run_server_foreground(file_path: str, port: int, pid_file: str):
     watcher_thread.start()
 
     # Start HTTP server
-    server = http.server.HTTPServer(("", port), MermaidPreviewHandler)
+    # Loopback only; threaded so open SSE streams don't block page loads
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), MermaidPreviewHandler)
+    server.daemon_threads = True
 
     # Handle graceful shutdown
     def shutdown_handler(signum, frame):
@@ -462,7 +510,8 @@ def run_server_foreground(file_path: str, port: int, pid_file: str):
 
 def start_server(file_path: str, port: int, no_browser: bool, pid_file: str):
     """Start the preview server as a detached background process."""
-    import subprocess
+    _ensure_runtime_dir(pid_file)
+    _ensure_runtime_dir(file_path)
 
     # Check if already running
     if os.path.exists(pid_file):
@@ -486,8 +535,7 @@ def start_server(file_path: str, port: int, no_browser: bool, pid_file: str):
     # Create file if it doesn't exist
     if not os.path.exists(abs_file_path):
         os.makedirs(os.path.dirname(abs_file_path), exist_ok=True)
-        with open(abs_file_path, "w") as f:
-            f.write("flowchart TB\n    A[Edit this file]\n    A --> B[Browser will reload]")
+        _write_private(abs_file_path, "flowchart TB\n    A[Edit this file]\n    A --> B[Browser will reload]")
 
     # Launch server as completely detached subprocess
     script_path = os.path.abspath(__file__)
@@ -544,6 +592,11 @@ def stop_server(pid_file: str):
     try:
         with open(pid_file, "r") as f:
             pid = int(f.read().strip())
+
+        if not _is_preview_process(pid):
+            print(f"PID {pid} is not a mermaid preview server; not signalling it (removing stale PID file)")
+            os.remove(pid_file)
+            return
 
         os.kill(pid, signal.SIGTERM)
         print(f"Server stopped (PID: {pid})")

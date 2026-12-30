@@ -62,7 +62,9 @@
     <!-- Embedded Configuration -->
     <embeddedConfig>
         <allowedFileTypes>{COMMA_SEPARATED_EXTENSIONS}</allowedFileTypes>
+        <!-- Keep exactly one expiry: anonymousUserJwtExpirationTime for UnAuth (default 360), verifiedUserJwtExpirationTime for Auth (60-240) -->
         <anonymousUserJwtExpirationTime>{JWT_EXPIRATION_MINUTES}</anonymousUserJwtExpirationTime>
+        <!-- <verifiedUserJwtExpirationTime>{VERIFIED_JWT_EXPIRATION_MINUTES}</verifiedUserJwtExpirationTime> -->
         <authMode>{UnAuth|Auth}</authMode>
         <chatAbandonmentTimeout>{MINUTES}</chatAbandonmentTimeout>
         <isAbandonedChatsEnabled>{true|false}</isAbandonedChatsEnabled>
@@ -127,6 +129,11 @@
     <!-- <sessionHandlerFlow>{FLOW_API_NAME}</sessionHandlerFlow> -->
     <!-- <sessionHandlerQueue>{FALLBACK_QUEUE_NAME}</sessionHandlerQueue> -->
     <!-- <sessionHandlerType>Flow</sessionHandlerType> -->
+
+    <!-- Routing: User (requires a routing config; no fallback queue) -->
+    <!-- <queueRoutingConfig>{QUEUE_ROUTING_CONFIG_NAME}</queueRoutingConfig> -->
+    <!-- <sessionHandlerType>User</sessionHandlerType> -->
+    <!-- <sessionHandlerUser>{USERNAME}</sessionHandlerUser> -->
 
     <!-- Routing: Agentforce Service Agent (requires a fallback queue) -->
     <!-- NOTE: sessionHandlerAsa is REQUIRED at v67 — deploy fails with "Missing required Agentforce Service Agent" if omitted. -->

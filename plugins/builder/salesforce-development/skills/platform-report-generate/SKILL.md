@@ -7,10 +7,10 @@ metadata:
   minApiVersion: "60.0"
   relatedSkills:
     - "platform-custom-report-type-generate"
-  mcpTools:
-    salesforce-api-context:
-      tools: ["get_metadata_type_context", "get_metadata_type_sections", "get_metadata_type_shape"]
-      semver: ">=1.0.0"
+    - "platform-metadata-api-context-get"
+  cliTools:
+    - tool: ["sf"]
+      semver: ">=2.0.0"
 ---
 
 ## Overview
@@ -19,9 +19,11 @@ Lightning Reports define how Salesforce data is queried, grouped, filtered, and 
 
 ## Critical Rules (Read First)
 
+**REQUIRED before authoring XML:** Invoke `platform-metadata-api-context-get` and consume only the required sections of its `Report` entry (`fields`, relevant `sub_types`, and targeted schema/examples as needed). These assets describe XML structure, not the target org's report-type columns; use `references/column-names.md` or its report-type lookup for column names.
+
 **TOP DEPLOYMENT KILLERS — check these BEFORE generating any report:**
 1. **Grouping fields in columns** — Fields in `<groupingsDown>` or `<groupingsAcross>` must NEVER also appear in `<columns>`
-2. **Wrong column names (REQUIRED lookup)** — Before writing any `<columns>`, `<groupingsDown>`, `<groupingsAcross>`, filter `<column>`, or chart `<groupingColumn>`, take every name from the table for the chosen `<reportType>` in `references/column-names.md`, or confirm it with `get_metadata_type_sections`. NEVER derive a column name from the field's API name: `CASENUMBER`, `ISCLOSED`, `PHONE`, `MAILING_CITY` all fail (use `CASE_NUMBER`, a `STATUS` filter, `PHONE1`, `ADDRESS2_CITY`)
+2. **Wrong column names (REQUIRED lookup)** — Before writing any `<columns>`, `<groupingsDown>`, `<groupingsAcross>`, filter `<column>`, or chart `<groupingColumn>`, take every name from the table for the chosen `<reportType>` in `references/column-names.md`, or confirm it with the report-type lookup documented there. NEVER derive a column name from the field's API name: `CASENUMBER`, `ISCLOSED`, `PHONE`, `MAILING_CITY` all fail (use `CASE_NUMBER`, a `STATUS` filter, `PHONE1`, `ADDRESS2_CITY`)
 3. **Wrong scope** — LeadList uses `org`, not `organization`
 4. **Filter column dot notation** — Filter `<column>` values use FLAT names (`INDUSTRY`, `TYPE`) NOT dot notation (`ACCOUNT.INDUSTRY` is INVALID)
 5. **Multi-value picklist filters** — Use ONE `<criteriaItems>` with comma-separated `<value>` (e.g., `Technology,Financial Services`). Do NOT split into multiple criteriaItems with booleanFilter
@@ -41,7 +43,7 @@ Lightning Reports define how Salesforce data is queried, grouped, filtered, and 
 
 ### Rule 2: Use Platform Column Names
 
-Report metadata uses **platform report column names**, NOT raw API field names. **ALWAYS call `get_metadata_type_sections` or `get_metadata_type_context` to confirm valid column names.** See `references/column-names.md` for common mappings per report type.
+Report metadata uses **platform report column names**, NOT raw API field names. **ALWAYS confirm valid column names** using `references/column-names.md` or its report-type lookup. The required schema-context invocation above verifies XML structure, not report-type columns.
 
 ### Rule 3: Valid Report Type Required
 
@@ -95,6 +97,20 @@ Determine `<sourceDir>` from `sfdx-project.json` (commonly `force-app/main/defau
 
 Use `INTERVAL_CURRENT` for "this quarter", `INTERVAL_CURY` for "this year", `INTERVAL_LAST30` for last 30 days. Do NOT use `INTERVAL_CURQ` — it is not valid. See `references/date-intervals.md` for the full list.
 
+### Rule 16: Custom Summary Formulas Need Summary/Matrix + a Grouping Context
+
+`<aggregates>` (custom summary formulas, CSFs) evaluate **only** in `Summary`, `Matrix`, or `Joined` reports — never `Tabular`. Each CSF must declare where it is computed via `<downGroupingContext>` (and `<acrossGroupingContext>` for Matrix): use `GRAND_SUMMARY` for the report total, or a 0-based grouping level (`0`, `1`, …). A context that references a grouping level that does not exist is a deploy failure. See `references/summary-formulas-sorting-limits.md`.
+
+### Rule 17: Report-Level Sort Is `<sortColumn>` + `<sortOrder>`; Group Sort Lives on the Grouping
+
+- **Detail sort:** set top-level `<sortColumn>` (a platform column name that also appears in `<columns>`) plus `<sortOrder>` (`Asc` or `Desc`).
+- **Grouping sort:** do NOT use `<sortColumn>` — set `<sortOrder>` on the `<groupingsDown>` / `<groupingsAcross>` element. To sort a grouping by a measure, match `<sortType>` to what `<sortByName>` names: `<sortType>Aggregate</sortType>` with a summarized column name (e.g. `AMOUNT`, which must carry an `<aggregateTypes>`, or `RowCount`); `<sortType>CustomSummaryFormula</sortType>` with a CSF `<developerName>` (e.g. `FORMULA1`). Pairing `Aggregate` with a CSF name deploys but silently sorts by the grouping field instead. Default `<sortType>` is `Column`.
+- `<sortOrder>` is case-sensitive: `Asc` / `Desc` (not `ASC`/`Ascending`). See `references/summary-formulas-sorting-limits.md`.
+
+### Rule 18: Row Limit / Top-N Is Tabular-Only and Requires a Sort
+
+`<rowLimit>` (the "Row Limit" / top-N feature used for tabular dashboard components) is valid **only** on `Tabular` reports and **must** be paired with `<sortColumn>` + `<sortOrder>` that define what "top" means: `Desc` = top N, `Asc` = bottom N. Setting `<rowLimit>` on Summary/Matrix, or without a sort column, fails to deploy. Max 99. See `references/summary-formulas-sorting-limits.md`.
+
 ## Top-Level Elements
 
 | Element | Required | Notes |
@@ -105,8 +121,12 @@ Use `INTERVAL_CURRENT` for "this quarter", `INTERVAL_CURY` for "this year", `INT
 | `<scope>` | Recommended | `organization` (or `org` for LeadList) |
 | `<columns>` | Yes | Field columns — each has `<field>` and optional `<aggregateTypes>` |
 | `<filter>` | No | Contains `<criteriaItems>` with `<column>`, `<operator>`, `<value>` |
-| `<groupingsDown>` | Conditional | Row groupings: `<field>`, `<dateGranularity>`, `<sortOrder>` |
+| `<groupingsDown>` | Conditional | Row groupings: `<field>`, `<dateGranularity>`, `<sortOrder>`, and `<sortType>`/`<sortByName>` for measure sort |
 | `<groupingsAcross>` | Conditional | Column groupings (Matrix only) |
+| `<aggregates>` | No | Custom summary formulas (Summary/Matrix/Joined only) — see Rule 16 |
+| `<sortColumn>` | No | Platform column name to sort detail rows by; pair with `<sortOrder>`; required for `<rowLimit>` |
+| `<sortOrder>` | No | `Asc` or `Desc` (case-sensitive) — used at report level and on each grouping |
+| `<rowLimit>` | No | Tabular-only top-N (1–99); requires `<sortColumn>` + `<sortOrder>` — see Rule 18 |
 | `<timeFrameFilter>` | Recommended | `<dateColumn>`, `<interval>`, optional `<startDate>`/`<endDate>` |
 | `<chart>` | No | See `references/chart-types.md` |
 | `<buckets>` | No | Bucket field definitions |
@@ -144,7 +164,7 @@ Common operators: `equals`, `notEqual`, `lessThan`, `greaterThan`, `contains`, `
 
 1. **Gather Requirements** — object, fields, groupings, filters, chart needs
 2. **Determine Format** — no groupings → Tabular; row groupings → Summary; row + column → Matrix; multiple objects → Joined
-3. **Look Up Every Column Name (required)** — list every field the report needs, then take each name from the `references/column-names.md` table for the chosen `<reportType>` or confirm it with `get_metadata_type_sections`. Do not write XML until every column, grouping, filter column, and chart grouping column is looked up
+3. **Look Up Every Column Name (required)** — list every field the report needs, then take each name from the `references/column-names.md` table for the chosen `<reportType>` or confirm it with the report-type lookup documented there. Do not write XML until every column, grouping, filter column, and chart grouping column is looked up
 4. **Author Metadata** — start from closest example in `examples/` and adapt
 5. **Create Folder** — generate folder directory + `<FolderName>-meta.xml` with `<folderShares>`
 6. **Validate** — run through `references/verification-checklist.md`
@@ -159,6 +179,7 @@ Common operators: `equals`, `notEqual`, `lessThan`, `greaterThan`, `contains`, `
 | `references/filter-operations.md` | When building filters — complete operator reference |
 | `references/verification-checklist.md` | Step 6 — pre-deploy validation |
 | `references/errors-and-troubleshooting.md` | When fields are missing or deployment fails |
+| `references/summary-formulas-sorting-limits.md` | When adding custom summary formulas, sorting, or a row limit / top-N (Rules 16–18) |
 | `examples/TabularOpportunitiesReport.report-meta.xml` | Tabular report template |
 | `examples/OpportunitiesByStageReport.report-meta.xml` | Summary report with chart |
 | `examples/OpportunitiesByStageAndQuarter.report-meta.xml` | Matrix report template |

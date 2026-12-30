@@ -7,6 +7,11 @@ import re
 
 import sf_context
 
+try:
+    import codex_sandbox
+except Exception:  # fail open: the row is advisory
+    codex_sandbox = None
+
 
 def startup_surface(root: Path) -> str:
     """The session-start banner from local facts only.
@@ -31,7 +36,9 @@ def startup_surface(root: Path) -> str:
     org_group = [[('org: ', 'body'), (sf_context._clip(rest, 73), 'muted')]]
     return sf_context.render_degraded_banner(
         org_group, project=project, stats=stats, git_line='git status unprobed',
-        state=state, notice_lines=[], candidate=candidate)
+        state=state, notice_lines=[], candidate=candidate,
+        sensitivity_lines=(sf_context._plugin_match_sensitivity_notice_lines()
+                           + sf_context._skills_first_notice_lines(include_option=False)))
 
 
 def main():
@@ -39,13 +46,26 @@ def main():
     parser.add_argument('command', choices=('org', 'project', 'startup', 'status', 'welcome'))
     args = parser.parse_args()
     os.environ['SF_AGENT_CLIENT'] = 'codex'
-    cwd = Path.cwd().resolve()
-    root = next((p for p in (cwd, *cwd.parents) if (p / 'sfdx-project.json').is_file()), cwd)
-    os.chdir(root)
+    try:
+        cwd = Path.cwd().resolve()
+        root = next((p for p in (cwd, *cwd.parents) if (p / 'sfdx-project.json').is_file()), cwd)
+        os.chdir(root)
+    except OSError:
+        print("The working directory is unavailable. Reopen the Salesforce DX project.")
+        return
     if args.command == 'startup':
         surface = startup_surface(root)
     else:
         _, surface = sf_context._STATUS_FAMILY_PAINTERS['salesforce-development:' + args.command](root)
+        if args.command == 'status':
+            rows = sf_context._codex_launch_preflight_rows()
+            surface += '\n\nCurrent shell/local launch preflight (offline)\n'
+            surface += '\n'.join(row['name'] + ': ' + row['message'] for row in rows)
+            surface += '\nLocal readiness and endpoint health do not prove native startup or exposed tools; check the host MCP UI.'
+    if args.command in ('startup', 'status') and codex_sandbox is not None:
+        row = codex_sandbox.readiness_row()
+        if row:
+            surface += '\n' + row
     surface = surface.replace('/salesforce-development:setup to scaffold one',
                               'ask to create an SFDX project')
     surface = re.sub(r'/salesforce-development:([a-z][a-z-]*)',

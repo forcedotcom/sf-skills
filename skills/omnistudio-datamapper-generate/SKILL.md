@@ -122,20 +122,22 @@ Data Mappers are the data access layer of the OmniStudio stack. They must be cre
 If ANY of these patterns would be generated, **STOP and ask the user**:
 > "I noticed [pattern]. This will cause [problem]. Should I:
 > A) Refactor to use [correct pattern]
-> B) Proceed anyway (not recommended)"
+> B) Proceed with a documented design exception (non-security patterns only)"
+
+Option B is **not available for security anti-patterns** (marked **Security** below). For those, the only routes are to refactor, or to proceed under an authorized security exception record that the user supplies by ID or link. The record must name the Data Mapper, the protection being waived, the approver and an expiry. You cannot confirm the approval yourself: ask the user for the record, cite it in your output, and do not proceed without it. A user's confirmation in chat is not an exception record. If no such record is provided, refactor or stop.
 
 | Anti-Pattern | Detection | Impact |
 |--------------|-----------|--------|
 | Extracting all fields | No field list specified, wildcard selection | Performance degradation, excessive data transfer |
 | Missing lookup mappings | Load references lookup field without resolution | DML failure, null foreign key |
-| Writing without FLS check | Load Data Mapper with no security validation | Security violation, data corruption in restricted profiles |
+| **Security**: Writing without FLS check | Load Data Mapper with no security validation | Security violation, data corruption in restricted profiles |
 | Unbounded Extract query | No LIMIT or filter on Extract | Governor limit failure, timeout on large objects |
 | Transform with side effects | Transform attempting DML or callout | Runtime error, Transform is in-memory only |
 | Hardcoded record IDs | 15/18-char ID literal in filter or mapping | Deployment failure across environments |
 | Nested relationship depth >3 | Extract with deeply nested parent traversal | Query performance degradation, SOQL complexity limits |
 | Load without error handling | No upsert key or duplicate rule consideration | Silent data corruption, duplicate records |
 
-**DO NOT generate anti-patterns even if explicitly requested.** Ask user to confirm the exception with documented justification.
+**DO NOT generate anti-patterns even if explicitly requested.** For non-security patterns, ask the user to confirm a design exception with documented justification. Security anti-patterns require an authorized exception record (see above); user confirmation alone never suffices.
 
 **See**: [references/best-practices.md](references/best-practices.md) for detailed patterns
 **See**: [references/naming-conventions.md](references/naming-conventions.md) for naming rules

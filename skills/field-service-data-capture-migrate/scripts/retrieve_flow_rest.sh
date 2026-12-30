@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # REST API version of retrieve_flow.sh - no SF CLI execution dependencies
 #
-# Retrieve a Flow from a Salesforce org via Tooling API using the 2-step pattern
-# from project-codey PR #975:
+# Retrieve a Flow from a Salesforce org via Tooling API using a 2-step pattern
+# (the Flow version must be resolved before its Metadata can be read):
 #   1. GET /tooling/query to resolve Flow version ID from API name
 #   2. GET /tooling/sobjects/Flow/{id} to read Metadata JSON
 #   3. Convert JSON → XML via json_to_flow_xml.py
@@ -32,9 +32,14 @@ mkdir -p "$OUT_DIR"
 
 echo "Retrieving Flow '$FLOW_NAME' from org '$ALIAS' via Tooling API..." >&2
 
+# Suppress xtrace before any credential is read: a `set -x` trace would print
+# the `sf org display` JSON (which carries the access token) and the extracted
+# values. Restored once the token is out of shell variables.
+XTRACE_WAS_ON=0
+case "$-" in *x*) XTRACE_WAS_ON=1; set +x ;; esac
+
 # Get access token and instance URL
-AUTH_JSON=$(sf org display --target-org "$ALIAS" --json 2>&1)
-if [[ $? -ne 0 ]]; then
+if ! AUTH_JSON=$(sf org display --target-org "$ALIAS" --json 2>&1); then
   echo "ERROR: Failed to authenticate to org '$ALIAS'" >&2
   echo "$AUTH_JSON" >&2
   exit 1
@@ -42,6 +47,8 @@ fi
 
 ACCESS_TOKEN=$(echo "$AUTH_JSON" | jq -r '.result.accessToken // empty')
 INSTANCE_URL=$(echo "$AUTH_JSON" | jq -r '.result.instanceUrl // empty')
+unset AUTH_JSON
+INSTANCE_URL="${INSTANCE_URL%/}"
 
 if [[ -z "$ACCESS_TOKEN" || "$ACCESS_TOKEN" == "null" ]]; then
   echo "ERROR: Could not get access token for org '$ALIAS'" >&2
@@ -54,6 +61,15 @@ if [[ -z "$INSTANCE_URL" || "$INSTANCE_URL" == "null" ]]; then
   exit 1
 fi
 
+# The bearer token is sent to this host, so only Salesforce-owned HTTPS hosts
+# are accepted (*.salesforce.com covers *.my.salesforce.com and sandbox/scratch
+# domains; *.force.com covers Experience/legacy instance hosts).
+if ! [[ "$INSTANCE_URL" =~ ^https://[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.(salesforce|force)\.com$ ]]; then
+  echo "ERROR: Refusing to send credentials to non-Salesforce instance URL: '$INSTANCE_URL'" >&2
+  echo "Expected https://<host>.salesforce.com or https://<host>.force.com" >&2
+  exit 1
+fi
+
 # Put the auth header in a curl config file rather than -H argv: command-line
 # arguments are visible to any local user via `ps`/`/proc` and would leak the
 # access token, and argv would also show up in a `set -x` trace.
@@ -62,8 +78,6 @@ TEMP_JSON=""
 CURL_CFG=$(mktemp -t flow-curl-cfg.XXXXXX)
 cleanup() { rm -f "${CURL_CFG:-}" "${TEMP_JSON:-}" 2>/dev/null || true; }
 trap cleanup EXIT
-XTRACE_WAS_ON=0
-case "$-" in *x*) XTRACE_WAS_ON=1; set +x ;; esac
 {
   printf 'header = "Authorization: Bearer %s"\n' "$ACCESS_TOKEN"
   echo 'header = "Content-Type: application/json"'

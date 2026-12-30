@@ -146,15 +146,14 @@ verify, the query / API field, the pass condition, and the exact Setup remediati
 
 1. **Swarming Collaboration Tool** — Setup → Swarming → Select a Collaboration Tool → must be **Teams** (manual verification).
 2. **Microsoft Auth Provider** — must exist with full metadata
-   - SOQL: `SELECT Id, DeveloperName, FriendlyName, ProviderType, ConsumerKey, ConsumerSecret FROM AuthProvider WHERE DeveloperName = 'microsoft_auth_provider' LIMIT 1`
-   - `ProviderType = Microsoft`; `ConsumerKey` = Azure AD Client ID, `ConsumerSecret` = Azure AD Client Secret (both readable via SOQL — SOAP returns a placeholder)
+   - SOQL: `SELECT Id, DeveloperName, FriendlyName, ProviderType, ConsumerKey FROM AuthProvider WHERE DeveloperName = 'microsoft_auth_provider' LIMIT 1`
+   - `ProviderType = Microsoft`; `ConsumerKey` = Azure AD Client ID. **Never select or display `ConsumerSecret`** — whether the secret is set/valid is a manual check (see check 3).
    - `CallbackUrl` is NOT a SOQL field — construct it as `{orgUrl}/services/authcallback/microsoft_auth_provider`
-3. **Azure AD App Verification** *(requires Azure AD Tenant ID)*
-   - Get a Graph token: `POST https://login.microsoftonline.com/<tenantId>/oauth2/v2.0/token` (client credentials, using `ConsumerKey` + `ConsumerSecret`). If it fails → the client secret is invalid; report the exact `AADSTS...` error.
-   - Look up the app: `GET https://graph.microsoft.com/v1.0/servicePrincipals?$filter=appId eq '<clientId>'` (use `/servicePrincipals`, not `/applications` — the latter needs `Application.Read.All`).
-   - Validate: **Client ID match** (`appId` == `ConsumerKey`); **Client Secret** valid (token issued); **Multi-tenant** (`signInAudience = AzureADMultipleOrgs`); **Redirect URI** (the constructed callback URL is in `replyUrls`); and **17 delegated API permissions** granted (`GET /v1.0/servicePrincipals/{id}/oauth2PermissionGrants`):
+3. **Azure AD App Verification** — `MANUAL_CHECK_REQUIRED` (MANUAL). This skill does not mint Microsoft tokens or call Microsoft Graph with the org's client secret.
+   - Give the admin these items to verify in Azure Portal → App Registrations → *(the app whose Application (client) ID equals `ConsumerKey`)*. If a Tenant ID was provided, include it in the instructions.
+   - Verify: **Client ID match** (`appId` == `ConsumerKey`); **Client Secret** not expired (Certificates & secrets) and matches the value entered in Setup → Auth. Providers → microsoft_auth_provider; **Multi-tenant** (`signInAudience = AzureADMultipleOrgs`); **Redirect URI** (the constructed callback URL is listed under Authentication); and **17 delegated API permissions** granted with admin consent (API permissions):
      `Channel.Create`, `Channel.ReadBasic.All`, `ChannelMember.Read.All`, `ChannelMember.ReadWrite.All`, `ChannelMessage.Edit`, `ChannelMessage.Read.All`, `ChannelMessage.ReadWrite`, `ChannelMessage.Send`, `email`, `Group.Read.All`, `Group.ReadWrite.All`, `offline_access`, `openid`, `profile`, `Team.Create`, `Team.ReadBasic.All`, `User.Read`
-   - If Tenant ID not provided: `MANUAL_CHECK_REQUIRED` (MANUAL) — not a failure.
+   - This check is always MANUAL — not a failure.
 
 ---
 
@@ -172,22 +171,21 @@ When an app is named, also run the app's login checklist (`LOGIN_DESK` or `LOGIN
    - `GET /services/data/v65.0/setup/org/values/SLACK_PREFERRED_SITE` → site Id
    - `GET /services/data/v62.0/connect/communities/{siteId}` → status `Live`; construct the **full site URL** from `baseUrl` + `urlPathPrefix` (e.g. `https://<org>.my.site.com/ITSMPortal`) — used for the Azure callback + Graph extension checks.
    - If failed: Setup → Digital Experiences → All Sites → configure the preferred site; ensure it's published and Live.
-4. **Auth Provider: `microsoft_auth_provider`** — Microsoft type, ClientId/Secret set, **Registration Handler = `MsTeamsItsmSSOHandler`**, **Execute As = System Administrator**
-   - `SELECT Id, DeveloperName, ProviderType, ConsumerKey, ConsumerSecret, RegistrationHandlerId, ExecutionUserId FROM AuthProvider WHERE DeveloperName = 'microsoft_auth_provider' LIMIT 1`
+4. **Auth Provider: `microsoft_auth_provider`** — Microsoft type, ClientId set, **Registration Handler = `MsTeamsItsmSSOHandler`**, **Execute As = System Administrator**
+   - `SELECT Id, DeveloperName, ProviderType, ConsumerKey, RegistrationHandlerId, ExecutionUserId FROM AuthProvider WHERE DeveloperName = 'microsoft_auth_provider' LIMIT 1`
+   - **Never select or display `ConsumerSecret`.** Whether the client secret is set is a manual check: Setup → Auth. Providers → microsoft_auth_provider → Consumer Secret is populated.
    - Resolve: `SELECT Name FROM ApexClass WHERE Id = '<RegistrationHandlerId>'` and `SELECT Profile.Name FROM User WHERE Id = '<ExecutionUserId>'`
    - If misconfigured: Setup → Auth. Providers → microsoft_auth_provider → Edit → Registration Handler Type = Apex class, Registration Handler = `MsTeamsItsmSSOHandler`, Execute Registration As = an admin (System Administrator profile) → Save.
-5. **Azure AD App (multi-tenant, callback URLs, perms)** *(requires Tenant ID)*
-   - `POST https://login.microsoftonline.com/{tenantId}/oauth2/v2.0/token` then `GET https://graph.microsoft.com/v1.0/applications?$filter=appId eq '{clientId}'`
-   - Expect `signInAudience = AzureADMultipleOrgs`; `web.redirectUris` contains **both** the org callback (`{orgUrl}/services/authcallback/microsoft_auth_provider`) and the site callback (`{siteFullUrl}/services/authcallback/microsoft_auth_provider`); `requiredResourceAccess` includes `Organization.ReadWrite.All` (application permission).
-   - If failed: Azure Portal → App Registrations → your app → Authentication (add redirect URIs, set Multitenant) → API Permissions (add `Organization.ReadWrite.All`, grant admin consent).
-   - If Tenant ID not provided: `MANUAL_CHECK_REQUIRED` (MANUAL).
+5. **Azure AD App (multi-tenant, callback URLs, perms)** — `MANUAL_CHECK_REQUIRED` (MANUAL). This skill does not mint Microsoft tokens with the org's client secret.
+   - Give the admin these items to verify in Azure Portal → App Registrations → *(the app whose client ID equals `ConsumerKey`)*: `signInAudience = AzureADMultipleOrgs`; redirect URIs contain **both** the org callback (`{orgUrl}/services/authcallback/microsoft_auth_provider`) and the site callback (`{siteFullUrl}/services/authcallback/microsoft_auth_provider`); API permissions include `Organization.ReadWrite.All` (application permission) with admin consent.
+   - If wrong: Azure Portal → App Registrations → your app → Authentication (add redirect URIs, set Multitenant) → API Permissions (add `Organization.ReadWrite.All`, grant admin consent).
 6. **Named Credential: `MSGraphApplicationNC`** + External Credential `MSTeamsClientCredentialsEC`
    - NC exists, URL = `https://graph.microsoft.com`, linked to EC `MSTeamsClientCredentialsEC`.
    - EC: protocol `OAuth`, flow **Client Credentials with Client Secret**, scope `https://graph.microsoft.com/.default`, IdP URL `https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token`, principal `NamedAuthPrincipal`, **Authentication Status `Configured`**.
    - Read: SOAP `readMetadata(NamedCredential, 'MSGraphApplicationNC')` + `readMetadata(ExternalCredential, 'MSTeamsClientCredentialsEC')`; and `GET /services/data/v65.0/named-credentials/external-credentials?externalCredential=MSTeamsClientCredentialsEC` to confirm the principal's Authentication Status is `Configured`.
    - If status ≠ Configured: Setup → External Credentials → MSTeamsClientCredentialsEC → Principals → NamedAuthPrincipal → set Client ID + Client Secret from the Azure app.
-7. **Microsoft Graph Organization Extension** *(requires Tenant ID)*
-   - `GET https://graph.microsoft.com/v1.0/organization/{tenantId}/extensions` → extension id matching `{tenant}-*`; `sfOrgUrl` matches the org URL, `sfSiteUrl` matches the full PREFERRED_SITE URL (no trailing slashes).
+7. **Microsoft Graph Organization Extension** — `MANUAL_CHECK_REQUIRED` (MANUAL); requires a Graph token this skill does not mint.
+   - Ask the admin to check (e.g. in Graph Explorer, signed in as themselves) `GET https://graph.microsoft.com/v1.0/organization/{tenantId}/extensions` → extension id matching `{tenant}-*`; `sfOrgUrl` matches the org URL, `sfSiteUrl` matches the full PREFERRED_SITE URL (no trailing slashes). Give them both expected URLs.
    - If failed: the extension is created/updated via the SSO setup flow; org + site URLs must match exactly.
 8. **ApexClass: `MsTeamsItsmSSOHandler`** — exists and Active
    - `SELECT Id, Name, ApiVersion, Status FROM ApexClass WHERE Name = 'MsTeamsItsmSSOHandler' LIMIT 1` → `Status = Active`
@@ -205,7 +203,7 @@ When an app is named, also run the app's login checklist (`LOGIN_DESK` or `LOGIN
 2. **`Teams_AgentForce` Embedded Service Deployment** — exists, `DeploymentType = API`, `IsEnabled = true`
    - Read via **SOAP `readMetadata(EmbeddedServiceConfig, 'Teams_AgentForce')`** — this one call returns `deploymentType`, `isEnabled`, and the nested `<messagingChannel>` name (Tooling SOQL can't reach the nested `embeddedServiceMessagingChannel` block). A quick existence check is Tooling `SELECT Id FROM EmbeddedServiceConfig WHERE DeveloperName='Teams_AgentForce'`.
    - **If this returns 0 rows, the ESD is MISSING — this is the #1 cause of "IT Service login works but the agent never replies."** The Teams client loads the deployment by `esDeveloperName=Teams_AgentForce`; if it doesn't exist, the agent can't respond even when the channel, flow, agent, and permsets are all correct. Remediation: create + publish it (Metadata-deploy an API-type ESD, then Connect `POST /connect/embeddedservice/embeddedserviceconfig/publish/<esdId>`) — see `service-itsm-teams-employee-agent-configure`'s "Create + publish the `Teams_AgentForce` ESD headlessly (verified)".
-   - **Published state is not readable via any query field** — no field distinguishes published vs unpublished for API-type EmbeddedMessaging deployments. The publish *call* returning `{"isSuccess": true}` is the only confirmation; if in doubt, re-run publish (idempotent).
+   - **Published state is not readable via any query field** — no field distinguishes published vs unpublished for API-type EmbeddedMessaging deployments. Record the published state as **UNVERIFIABLE** and render it as `MANUAL_CHECK_REQUIRED` (MANUAL), with the action "confirm the deployment was published via `service-itsm-teams-employee-agent-configure`". **This skill does not publish** — never call the publish endpoint from a diagnostic run.
 3. **Linked Messaging Channel exists and is active** — channel `DeveloperName` from `<messagingChannel>` (any name; extracted dynamically); REST `MessagingChannel WHERE DeveloperName = '<name>'`, `IsActive = true`.
 4. **Messaging Channel Configuration** — `MessageType`/`ConsentType` (REST); `sessionHandlerType`/`sessionHandlerFlow`/`sessionHandlerQueue` (SOAP v62); flow active via Tooling `FlowDefinition.ActiveVersionId`; queue exists via REST `Group WHERE Type='Queue'`.
 5. **Only one ESD, and it is `Teams_AgentForce` (type API)** — verified live (Aug 19 2026): there is a **single** `EmbeddedServiceConfig` for this integration, `Teams_AgentForce`, `DeploymentType = API`, `site = null`. **Do NOT look for a second, Web-type ESD keyed on the channel's DeveloperName** — none exists, and querying for one produces a false FAIL. The custom-client deployment is stored as `API` even though the Setup wizard flow is labelled "Web / custom client." If check #2 found the `Teams_AgentForce` ESD (type API, enabled), this check is satisfied.
@@ -216,7 +214,9 @@ When an app is named, also run the app's login checklist (`LOGIN_DESK` or `LOGIN
 > For the runtime "agent joins then leaves / won't reply" fix — auth mode **ON** backed by a
 > **`JWKS_URL` Key Set** (`jwksEndPoint = {orgUrl}/id/keys`, `jwtIssuer` = the Employee Site URL),
 > plus the **Agent Access** permission set on the portal user — hand off to
-> `service-itsm-teams-employee-agent-configure`. (A build with auth ON but **no** Key Set attached
+> `service-itsm-teams-employee-agent-configure`. Hand off only to the copy of that skill shipped in
+> this same repository revision (`skills/service-itsm-teams-employee-agent-configure/`); if it isn't
+> available, report the remediation and stop — don't improvise the fix from this diagnostic skill. (A build with auth ON but **no** Key Set attached
 > is the one that produces the scrt2 "Set the auth mode to false" error — attach the Key Set, don't
 > turn auth off.)
 
@@ -249,14 +249,13 @@ When an app is named, also run the app's login checklist (`LOGIN_DESK` or `LOGIN
 | User PSL assignment (IT Service/UEL) | REST: `PermissionSetLicenseAssign` | `AssigneeId`, `PermissionSetLicense.DeveloperName = 'TeamsForEmployeePsl'` |
 | Allow OAuth for employees | SOAP v62: `listMetadata(ProfileSessionSetting)` → `readMetadata` on fullName containing `unified` | `allowOauthForEmployees` — `true`=ENABLED, `false`=DISABLED, absent=NOT CONFIGURED |
 | Microsoft Auth Provider (Swarming) | REST: `AuthProvider` | `DeveloperName = 'microsoft_auth_provider'`, `ProviderType`, `ConsumerKey` (= Azure ClientId) |
-| Microsoft Auth Provider (SSO) | REST: `AuthProvider` | + `ConsumerSecret`, `RegistrationHandlerId`, `ExecutionUserId` → resolve `ApexClass.Name` and `User.Profile.Name` |
-| Azure AD App — multi-tenant + callbacks + perms | MS Graph: `GET /v1.0/applications?$filter=appId eq '<clientId>'` | `signInAudience` (`AzureADMultipleOrgs`), `web.redirectUris` (org + site callbacks), `requiredResourceAccess` (`Organization.ReadWrite.All`) |
-| Azure AD App — API perms (Swarming) | MS Graph: `GET /v1.0/servicePrincipals/{id}/oauth2PermissionGrants` | `scope` (space-separated delegated permission names) |
-| Auth Provider secret | SOQL: `AuthProvider` | `ConsumerSecret` (readable via SOQL; SOAP returns `Placeholder_Value`) |
+| Microsoft Auth Provider (SSO) | REST: `AuthProvider` | + `RegistrationHandlerId`, `ExecutionUserId` → resolve `ApexClass.Name` and `User.Profile.Name` (never select `ConsumerSecret`) |
+| Azure AD App — multi-tenant + callbacks + perms | Manual (Azure Portal) | `signInAudience` (`AzureADMultipleOrgs`), redirect URIs (org + site callbacks), API permissions (`Organization.ReadWrite.All`) |
+| Azure AD App — API perms (Swarming) | Manual (Azure Portal → API permissions) | 17 delegated permission names, admin consent granted |
 | Auth Provider org callback URL | Constructed | `{SF_BASE_URL}/services/authcallback/microsoft_auth_provider` |
 | Auth Provider site callback URL | Constructed from PREFERRED_SITE | `{SITE_FULL_URL}/services/authcallback/microsoft_auth_provider` |
 | PREFERRED_SITE full URL | REST: `GET /services/data/v62.0/connect/communities/{siteId}` | `baseUrl` + `urlPathPrefix` |
-| MS Graph Organization Extension | MS Graph: `GET /v1.0/organization/{tenantId}/extensions` | extension id `{tenant}-*`, `sfOrgUrl`, `sfSiteUrl` |
+| MS Graph Organization Extension | Manual (Graph Explorer as the admin): `GET /v1.0/organization/{tenantId}/extensions` | extension id `{tenant}-*`, `sfOrgUrl`, `sfSiteUrl` |
 | ApexClass: MsTeamsItsmSSOHandler | REST: `ApexClass` | `SELECT Id, Name, ApiVersion, Status ... WHERE Name = 'MsTeamsItsmSSOHandler'` — `Status = Active` |
 | User Mapping (FederationIdentifier) | REST: `User` | `SELECT Id, Username, Email, FederationIdentifier, IsActive ... WHERE Username = '<username>'` — `FederationIdentifier` set (= Azure AD UPN) |
 | Embedded Service Deployment + channel name | SOAP v62: `readMetadata EmbeddedServiceConfig` | `deploymentType`, `isEnabled`, `<messagingChannel>` |
