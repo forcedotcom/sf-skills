@@ -135,7 +135,7 @@ Verify: <test or rerun step>
 
 | Pitfall | Resolution |
 |---------|------------|
-| Log truncated at 2 MB | Reduce debug levels (e.g., `ApexCode: INFO`, `ApexProfiling: FINE`) and re-capture |
+| Log truncated at 20 MB | Reduce debug levels (e.g., `ApexCode: INFO`, `ApexProfiling: FINE`) and re-capture |
 | Same issue appears as both SOQL and CPU problem | Fix SOQL-in-loop first — it typically drives the CPU spike as a secondary effect |
 | No logs appear after trace flag is set | Verify the trace flag `ExpirationDate` is in the future and the correct user is traced |
 | Async context changes limit values | CPU limit is 60,000 ms async vs 10,000 ms sync — check transaction type before flagging limits |

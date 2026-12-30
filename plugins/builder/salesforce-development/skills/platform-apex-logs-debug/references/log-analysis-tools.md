@@ -156,19 +156,24 @@ rg "SOQL_EXECUTE_BEGIN" debug.log | sort | uniq -c | sort -rn | head -10
 
 ```bash
 # Find queries returning many rows
-rg "SOQL_EXECUTE_END.*\[\d{4,} rows\]" debug.log
+rg "SOQL_EXECUTE_END.*Rows:\d{4,}" debug.log
 ```
 
 ### Check Governor Limits
 
 ```bash
-# Find limit snapshots
-rg "LIMIT_USAGE" debug.log | tail -20
+# Find plain limit snapshots (the numbers are on the lines below the heading).
+# The pipes keep this from matching LIMIT_USAGE_FOR_NS namespace blocks.
+rg -A 12 '\|LIMIT_USAGE\|' debug.log
 
-# Find approaching limits (>80%)
-rg "CPU_TIME" debug.log | tail -5
-rg "HEAP_SIZE" debug.log | tail -5
+# Find CPU and heap usage as written in real logs
+rg "Maximum (CPU time|heap size)" debug.log
+
+# Find limits close to their maximum
+rg "CLOSE TO LIMIT" debug.log
 ```
+
+> `rg` exit code 1 means no match was found (for example, no limit was close), not that usage was zero. Exit code 2 is a real error.
 
 ### Find Exceptions
 
@@ -224,8 +229,8 @@ For quick checks directly in Salesforce:
 | SOQL in Loop | `SOQL_EXECUTE_BEGIN` | Same query repeated many times |
 | DML in Loop | `DML_BEGIN` | Same DML repeated many times |
 | Slow Query | `SOQL_EXECUTE_END` | Large row count |
-| CPU Issue | `CPU_TIME` | Approaching 10,000ms |
-| Heap Issue | `HEAP_SIZE` | Approaching 6,000,000 |
+| CPU Issue | `Maximum CPU time` | Approaching 10,000ms |
+| Heap Issue | `Maximum heap size` | Approaching 6,000,000 |
 | Exception | `EXCEPTION_THROWN` | Stack trace |
 
 ---

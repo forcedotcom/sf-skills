@@ -36,14 +36,14 @@ Example:
 **Analysis Pattern:**
 ```text
 |SOQL_EXECUTE_BEGIN|[45]|SELECT Id, Name FROM Account WHERE...
-|SOQL_EXECUTE_END|[3 rows]
+|SOQL_EXECUTE_END|[12]|Rows:3
 ```
 - Line 45 in source code
 - Query returned 3 rows
 
 **Warning Signs:**
 - Same query appearing multiple times → SOQL in loop
-- `[100000 rows]` → Non-selective query
+- `Rows:100000` → Non-selective query
 - Query without WHERE clause → Full table scan
 
 ### DML Events
@@ -69,16 +69,17 @@ Example:
 
 | Event | Description | Format |
 |-------|-------------|--------|
-| `LIMIT_USAGE` | Current limit usage | `LIMIT_NAME|used|max` |
-| `LIMIT_USAGE_FOR_NS` | Per-namespace limits | `LIMIT_NAME|used|max|namespace` |
-| `CUMULATIVE_LIMIT_USAGE` | End of transaction | Summary of all limits |
+| `LIMIT_USAGE` | Current limit usage | Plain heading, followed by `Maximum ...: used out of max` lines |
+| `LIMIT_USAGE_FOR_NS` | Per-namespace limits | Namespace heading, followed by `Maximum ...: used out of max` lines |
+| `CUMULATIVE_LIMIT_USAGE` | End of transaction | Heading, followed by `Maximum ...: used out of max` lines |
 
 **Example:**
 ```text
-|LIMIT_USAGE|SOQL_QUERIES|25|100
-|LIMIT_USAGE|DML_STATEMENTS|45|150
-|LIMIT_USAGE|CPU_TIME|3500|10000
-|LIMIT_USAGE|HEAP_SIZE|2500000|6000000
+|LIMIT_USAGE|
+Maximum SOQL queries: 25 out of 100
+Maximum DML statements: 45 out of 150
+Maximum CPU time: 3500 out of 10000
+Maximum heap size: 2500000 out of 6000000
 ```
 
 ### Exception Events
@@ -120,11 +121,11 @@ Example:
 |LOOP_BEGIN|
   |ITERATION_BEGIN|
     |SOQL_EXECUTE_BEGIN|[45]|SELECT...
-    |SOQL_EXECUTE_END|[1 rows]
+    |SOQL_EXECUTE_END|[12]|Rows:1
   |ITERATION_END|
   |ITERATION_BEGIN|
     |SOQL_EXECUTE_BEGIN|[45]|SELECT...  ← Same query repeating!
-    |SOQL_EXECUTE_END|[1 rows]
+    |SOQL_EXECUTE_END|[12]|Rows:1
   |ITERATION_END|
 |LOOP_END|
 ```
@@ -216,8 +217,8 @@ System: DEBUG
 | SOQL Rows | 50,000 | `SOQL_ROWS` |
 | DML Statements | 150 | `DML_STATEMENTS` |
 | DML Rows | 10,000 | `DML_ROWS` |
-| CPU Time | 10,000 ms | `CPU_TIME` |
-| Heap Size | 6 MB | `HEAP_SIZE` |
+| CPU Time | 10,000 ms | `Maximum CPU time` |
+| Heap Size | 6 MB | `Maximum heap size` |
 | Callouts | 100 | `CALLOUTS` |
 | Future Calls | 50 | `FUTURE_CALLS` |
 
@@ -247,14 +248,14 @@ System: DEBUG
 |LOOP_BEGIN|
 |ITERATION_BEGIN|
 |SOQL_EXECUTE_BEGIN|[45]|SELECT Id FROM Contact WHERE AccountId = '001xxx'
-|SOQL_EXECUTE_END|[1 rows]
+|SOQL_EXECUTE_END|[12]|Rows:1
 |ITERATION_END|
 |ITERATION_BEGIN|
 |SOQL_EXECUTE_BEGIN|[45]|SELECT Id FROM Contact WHERE AccountId = '001yyy'
-|SOQL_EXECUTE_END|[1 rows]
+|SOQL_EXECUTE_END|[12]|Rows:1
 |ITERATION_END|
 ... (repeats 100 times)
-|LIMIT_USAGE|SOQL_QUERIES|100|100  ← LIMIT HIT!
+Maximum SOQL queries: 100 out of 100 ******* CLOSE TO LIMIT
 |FATAL_ERROR|System.LimitException: Too many SOQL queries: 101
 ```
 
@@ -267,7 +268,7 @@ System: DEBUG
 |DML_END|[1 rows]
 |ITERATION_END|
 ... (repeats 150 times)
-|LIMIT_USAGE|DML_STATEMENTS|150|150  ← LIMIT HIT!
+Maximum DML statements: 150 out of 150 ******* CLOSE TO LIMIT
 |FATAL_ERROR|System.LimitException: Too many DML statements: 151
 ```
 
@@ -275,21 +276,21 @@ System: DEBUG
 
 ```text
 |SOQL_EXECUTE_BEGIN|[23]|SELECT Id FROM Lead WHERE Status = 'Open'
-|SOQL_EXECUTE_END|[250000 rows]  ← Large result set!
+|SOQL_EXECUTE_END|[23]|Rows:250000  ← Large result set!
 ```
 
 ### Pattern 4: CPU Limit Approaching
 
 ```text
 |CUMULATIVE_LIMIT_USAGE|
-|CPU_TIME|9500|10000  ← 95% used!
+Maximum CPU time: 9500 out of 10000 ******* CLOSE TO LIMIT
 ```
 
 ### Pattern 5: Null Pointer Exception
 
 ```text
 |SOQL_EXECUTE_BEGIN|[45]|SELECT Id FROM Account WHERE Id = '001xxx'
-|SOQL_EXECUTE_END|[0 rows]  ← No results!
+|SOQL_EXECUTE_END|[45]|Rows:0  ← No results!
 |METHOD_EXIT|getAccount|
 |EXCEPTION_THROWN|[47]|System.NullPointerException|Attempt to de-reference a null object
 ```
@@ -301,7 +302,7 @@ System: DEBUG
 ### Quick Scan
 
 1. **Search for `FATAL_ERROR`** - Find the exception
-2. **Search for `LIMIT_USAGE`** - Check governor limits
+2. **Search for the plain `|LIMIT_USAGE|` heading** - Check governor limits without matching namespace blocks
 3. **Search for `SOQL_EXECUTE_BEGIN`** - Count queries
 4. **Search for `DML_BEGIN`** - Count DML operations
 5. **Search for `LOOP_BEGIN`** - Check for operations in loops
@@ -310,7 +311,7 @@ System: DEBUG
 
 1. **Trace the call stack** - Use `CODE_UNIT_STARTED` events
 2. **Find the hotspot** - Use `Apex Profiling: FINEST` for method timing
-3. **Identify large queries** - Look for `[N rows]` in SOQL_EXECUTE_END
+3. **Identify large queries** - Look for `Rows:N` in SOQL_EXECUTE_END
 4. **Check callout timing** - Look for slow `CALLOUT_EXTERNAL_EXIT`
 5. **Monitor heap growth** - Track `HEAP_ALLOCATE` events
 
