@@ -34,16 +34,19 @@ Request: "Run all tests and show coverage report for org dev"
 
 ```bash
 # Run single test class
-sf apex run test --class-names MyClassTest --code-coverage --result-format json --target-org [alias]
+sf apex run test --class-names MyClassTest --code-coverage --result-format json --synchronous --target-org [alias]
 
-# Run all local tests
-sf apex run test --test-level RunLocalTests --code-coverage --result-format json --target-org [alias]
+# Run all local tests (fresh output directory; check the exit code before
+# reading any result files)
+output_dir=$(mktemp -d)
+sf apex run test --test-level RunLocalTests --code-coverage --result-format json --output-dir "$output_dir" --wait 30 --target-org [alias]
 
 # Run specific methods
-sf apex run test --tests MyClassTest.testMethod1 --target-org [alias]
+sf apex run test --tests MyClassTest.testMethod1 --synchronous --target-org [alias]
 
-# Run with output directory
-sf apex run test --class-names MyClassTest --output-dir test-results --target-org [alias]
+# Run with a fresh output directory (avoids reading stale results)
+output_dir=$(mktemp -d)
+sf apex run test --class-names MyClassTest --output-dir "$output_dir" --synchronous --target-org [alias]
 ```
 
 ## Scoring System (120 Points)
